@@ -4,6 +4,10 @@
 
 ### PR #65 독립 검토 보완
 
+- 후속 재리뷰(34bb231 기준): 구조화된 타인 답변이 배열 형태만으로 unknown에서 제외되어 본문 매칭 여부가 삭제 가능 여부에 드러나는 추가 Important를 확인했다. 현재 `granular.ts`는 본인 소유·승인 대기 아님·엄격한 입력/인용 형태·현재/과거 원본 ACL을 먼저 검사한다. 읽을 수 없는 미선택 답변은 본문과 무관한 고정 UNKNOWN_REFERENCE이며, 자동 후보 목록/잘림 계산에서도 제외한다. 본인 읽기 가능한 답변의 정상 참조 검사는 유지한다.
+- 판단/권한: 명시적 선택 대상의 기존 Admin/전체 계보 검사는 유지하며 검토자가 답변 작성자여야 한다는 조건은 추가하지 않는다. 함께 선택한 답변·종료 작업은 같은 트랜잭션에서 지우는 대상이므로 서로를 미선택 소비자로 분류하지 않는다. 타인의 미선택 비공개 답변은 관련 없는 정리도 보수적으로 차단할 수 있으며 검토자의 읽기 범위가 다르면 재검토가 필요하다. 이 제약을 삭제 성공으로 숨기지 않는다. hold-class/서명 원장/132 migration/운영 구성은 이번 후속에서 바꾸지 않았다.
+- 후속 검증: 3유형 본문 불변성, source ACL 회수, 승인 대기, 타인/본인 목록, 차단 영수증, private-answer 복구 차단의 RED를 확인했다. 수정 후 native granular41·OIDC/CSRF HTTP1·retention30 총72시험과 전체 `npm run check`가 통과했다. 이전 signed 실제 10복원 checkpoint와 INSERT/UPDATE fence도 같은 granular 파일에서 재검증했다. 공개 push는 부모가 알린 자동 승인 거부/사용자 승인 대기 때문에 시도하지 않고 로컬 커밋으로 남긴다.
+
 - LIF-005/VER-012와 North Star 불변식 1·3·5·6·8: `server/retention/{granular,inventory}.ts`, `server/operations/recovery.ts`, 신규 migration `132-retention-artifact-identity.sql` 및 `granular.test.ts`를 보완했다. 소비자 ID·테이블·개수와 본문 매칭 사유 차이를 제거하면서 fail-closed 삭제 차단/현재 접근 검사를 유지한다.
 - 기존 공통 signed-ledger import의 충돌 무시(기준 a98c6cd에도 존재)를 거부하도록 수정하고, 이번 새 runtime 유형은 별도 전체 행 `identity_hash`로 복원 내용까지 바인딩한다. CAS `hashes`와 분리하고 종료 실행 timestamp를 UTC로 정규화한다. 구형 ID-only 원장은 현재 복원 내용의 삭제 근거로 사용하지 않는다. 서명된 전체 inventory에 없는 복원 tombstone도 거부한다. 충돌 시 자료와 기동 격리를 보존한다.
 - RED→GREEN: 비공개 ID 2개, 본문 매칭 oracle 1개, signed actual dump/restore 3유형과 timezone 사례를 재현했다. granular 32·native HTTP 1시험과 전체 `npm run check`(프런트 215, Node 48, import 16, 평가 41, 요구사항 251, 타입/빌드/smoke)가 통과했다. 각 유형의 정확/변경/원장충돌과 unsigned 추가 tombstone의 총 10복원 checkpoint와 INSERT/UPDATE fence를 실제 PostgreSQL17.6에서 확인한다. 새 실제 복구 시험의 기본 5초 초과를 숨기지 않고 해당 시험만 30초로 정했다. 최종 영향 범위 native 20파일 194시험도 통과했다. 실제 dump/restore와 현재 권한/보존/법정 삭제/공통 CAS/첨부 회귀를 포함한다.

@@ -153,9 +153,9 @@ test("exact attachment retirement needs independent approval, preserves head and
     ),
   ).rejects.toThrow("RETENTION_ARTIFACT_RETIRED");
 });
-test("typed runtime answers and finished jobs can be individually retired without deleting other actors records", async () => {
+test("explicit answer/job selection supports independent approval and preserves an unselected other actor's terminal job", async () => {
   await f.pool.query(
-    "INSERT INTO runtime_answers VALUES($1,'answer-old','editor',$2),($1,'answer-other','reader',$3)",
+    "INSERT INTO runtime_answers VALUES($1,'answer-old','editor',$2)",
     [
       f.workspaceId,
       {
@@ -164,16 +164,10 @@ test("typed runtime answers and finished jobs can be individually retired withou
         citations: [],
         inputEnvelope: { pageIds: [], sourceIds: [] },
       },
-      {
-        id: "answer-other",
-        answer: "other",
-        citations: [],
-        inputEnvelope: { pageIds: [], sourceIds: [] },
-      },
     ],
   );
   await f.pool.query(
-    "INSERT INTO runtime_jobs(id,workspace_id,principal_id,operation,status,result_id) VALUES('job-old',$1,'editor','query','succeeded','answer-old')",
+    "INSERT INTO runtime_jobs(id,workspace_id,principal_id,operation,status,result_id) VALUES('job-old',$1,'editor','query','succeeded','answer-old'),('job-other',$1,'reader','query','succeeded',NULL)",
     [f.workspaceId],
   );
   const p = await plan([
@@ -197,7 +191,14 @@ test("typed runtime answers and finished jobs can be individually retired withou
         [f.workspaceId],
       )
     ).rows,
-  ).toEqual([{ id: "answer-other" }]);
+  ).toEqual([]);
+  expect(
+    (
+      await f.pool.query("SELECT id FROM runtime_jobs WHERE workspace_id=$1", [
+        f.workspaceId,
+      ])
+    ).rows,
+  ).toEqual([{ id: "job-other" }]);
   await expect(
     f.pool.query(
       "INSERT INTO runtime_answers VALUES($1,'answer-old','editor','{}')",
@@ -1014,4 +1015,260 @@ test("restored terminal job identity is independent of the recovery session time
     await db.query("ROLLBACK");
     db.release();
   }
+});
+
+test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
+  "other principal's structured answer cannot reveal private body membership for %s",
+  async (kind) => {
+    const selected =
+      kind === "attachment-version"
+        ? await attachment()
+        : { kind, id: "selected-artifact" };
+    if (kind === "runtime-answer")
+      await f.pool.query(
+        "INSERT INTO runtime_answers VALUES($1,'selected-artifact','fixture-owner',$2)",
+        [
+          f.workspaceId,
+          {
+            id: "selected-artifact",
+            answer: "selected own answer",
+            citations: [],
+            inputEnvelope: { pageIds: [], sourceIds: [] },
+          },
+        ],
+      );
+    if (kind === "runtime-job")
+      await f.pool.query(
+        "INSERT INTO runtime_jobs(id,workspace_id,principal_id,operation,status) VALUES('selected-artifact',$1,'fixture-owner','query','succeeded')",
+        [f.workspaceId],
+      );
+    const privateId = "other-principal-private-consumer";
+    await f.pool.query(
+      "INSERT INTO runtime_answers VALUES($1,$2,'reader',$3)",
+      [
+        f.workspaceId,
+        privateId,
+        {
+          id: privateId,
+          answer: "PRIVATE_UNRELATED_BODY",
+          citations: [],
+          inputEnvelope: { pageIds: [], sourceIds: [] },
+        },
+      ],
+    );
+    const before = await service.previewPruning(actor(), {
+      selection: [selected],
+    });
+    const statusBefore = await service.listPruning(actor());
+    await f.pool.query(
+      "UPDATE runtime_answers SET data=jsonb_set(data,'{answer}',to_jsonb($3::text)) WHERE workspace_id=$1 AND id=$2",
+      [
+        f.workspaceId,
+        privateId,
+        kind === "attachment-version" ? "old-file" : "selected-artifact",
+      ],
+    );
+    const after = await service.previewPruning(actor(), {
+      selection: [selected],
+    });
+    expect(after.records[0].reasons).toEqual(before.records[0].reasons);
+    expect(after.records[0].eligible).toBe(before.records[0].eligible);
+    expect(before.records[0]).toMatchObject({
+      eligible: false,
+      reasons: ["UNKNOWN_REFERENCE"],
+      retainedBy: [],
+    });
+    await expect(
+      service.planPruning(actor(), {
+        selection: [selected],
+        previewHash: after.hash,
+        policyRevision: after.policyRevision,
+      }),
+    ).rejects.toThrow("RETENTION_SELECTION_BLOCKED");
+    for (const response of [
+      before,
+      after,
+      statusBefore,
+      await service.listPruning(actor()),
+      await service.receipts(actor()),
+    ]) {
+      expect(JSON.stringify(response)).not.toContain(privateId);
+      expect(JSON.stringify(response)).not.toContain("PRIVATE_UNRELATED_BODY");
+    }
+  },
+);
+
+test("own readable structured answer keeps body-aware protection and appears in own candidate status", async () => {
+  const selected = await attachment();
+  await f.pool.query(
+    "INSERT INTO runtime_answers VALUES($1,'own-readable-answer','fixture-owner',$2)",
+    [
+      f.workspaceId,
+      {
+        id: "own-readable-answer",
+        answer: "unrelated own body",
+        citations: [],
+        inputEnvelope: { pageIds: [], sourceIds: [] },
+      },
+    ],
+  );
+  expect(
+    (await service.previewPruning(actor(), { selection: [selected] }))
+      .records[0].eligible,
+  ).toBe(true);
+  expect(
+    (await service.listPruning(actor())).items.some(
+      (r) =>
+        r.selection.kind === "runtime-answer" &&
+        r.selection.id === "own-readable-answer",
+    ),
+  ).toBe(true);
+  await f.pool.query(
+    "UPDATE runtime_answers SET data=jsonb_set(data,'{answer}','\"old-file\"') WHERE workspace_id=$1 AND id='own-readable-answer'",
+    [f.workspaceId],
+  );
+  expect(
+    (await service.previewPruning(actor(), { selection: [selected] }))
+      .records[0],
+  ).toMatchObject({
+    eligible: false,
+    reasons: ["UNKNOWN_REFERENCE"],
+    retainedBy: [],
+  });
+});
+
+test("revoked current source access makes an own structured answer an opaque blocker independent of body", async () => {
+  const selected = await attachment();
+  await f.pool.query(
+    "INSERT INTO resources(workspace_id,kind,id) VALUES($1,'source','consumer-source')",
+    [f.workspaceId],
+  );
+  await f.pool.query(
+    "INSERT INTO resource_readers VALUES($1,'source','consumer-source','fixture-owner')",
+    [f.workspaceId],
+  );
+  await f.pool.query(
+    "INSERT INTO runtime_answers VALUES($1,'own-revoked-answer','fixture-owner',$2)",
+    [
+      f.workspaceId,
+      {
+        id: "own-revoked-answer",
+        answer: "unrelated private body",
+        citations: [],
+        inputEnvelope: { pageIds: [], sourceIds: ["consumer-source"] },
+      },
+    ],
+  );
+  expect(
+    (await service.previewPruning(actor(), { selection: [selected] }))
+      .records[0].eligible,
+  ).toBe(true);
+  await f.pool.query(
+    "DELETE FROM resource_readers WHERE workspace_id=$1 AND resource_id='consumer-source' AND principal_id='fixture-owner'",
+    [f.workspaceId],
+  );
+  const before = await service.previewPruning(actor(), {
+    selection: [selected],
+  });
+  await f.pool.query(
+    "UPDATE runtime_answers SET data=jsonb_set(data,'{answer}','\"old-file\"') WHERE workspace_id=$1 AND id='own-revoked-answer'",
+    [f.workspaceId],
+  );
+  const after = await service.previewPruning(actor(), {
+    selection: [selected],
+  });
+  expect(before.records[0].eligible).toBe(false);
+  expect(after.records[0].reasons).toEqual(before.records[0].reasons);
+  expect(JSON.stringify(await service.listPruning(actor()))).not.toContain(
+    "own-revoked-answer",
+  );
+});
+
+test("pending own structured answer is opaque and absent from candidate enumeration", async () => {
+  const selected = await attachment();
+  await f.pool.query(
+    "INSERT INTO runtime_answers VALUES($1,'pending-own-answer','fixture-owner',$2)",
+    [
+      f.workspaceId,
+      {
+        id: "pending-own-answer",
+        answer: "unrelated hidden body",
+        requestAuthorizationPending: true,
+        citations: [],
+        inputEnvelope: { pageIds: [], sourceIds: [] },
+      },
+    ],
+  );
+  expect(
+    (await service.previewPruning(actor(), { selection: [selected] }))
+      .records[0].eligible,
+  ).toBe(false);
+  expect(JSON.stringify(await service.listPruning(actor()))).not.toContain(
+    "pending-own-answer",
+  );
+});
+
+test.each([false, true])(
+  "recovery keeps an unselected private structured answer protected independent of attachment mention=%s",
+  async (mentions) => {
+    await attachment();
+    await f.pool.query(
+      "INSERT INTO runtime_answers VALUES($1,'private-replay-answer','reader',$2)",
+      [
+        f.workspaceId,
+        {
+          id: "private-replay-answer",
+          answer: mentions ? "old-file" : "unrelated private body",
+          citations: [],
+          inputEnvelope: { pageIds: [], sourceIds: [] },
+        },
+      ],
+    );
+    const db = await f.pool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query("SELECT pg_advisory_xact_lock(822025)");
+      await db.query(
+        "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,'attachment-version','file-slot/1/old-file',$2,$3,'fixture-owner')",
+        [f.workspaceId, JSON.stringify([blobHash("a")]), "a".repeat(64)],
+      );
+      await expect(
+        replayRetentionTombstones(db, f.workspaceId),
+      ).rejects.toThrow("RETENTION_REPLAY_REFERENCE_CONFLICT");
+      expect(
+        (
+          await db.query(
+            "SELECT 1 FROM storage_blobs WHERE workspace_id=$1 AND id='old-file'",
+            [f.workspaceId],
+          )
+        ).rowCount,
+      ).toBe(1);
+    } finally {
+      await db.query("ROLLBACK");
+      db.release();
+    }
+  },
+);
+
+test("an own answer with malformed citations remains an opaque consumer", async () => {
+  const selected = await attachment();
+  await f.pool.query(
+    "INSERT INTO runtime_answers VALUES($1,'own-malformed-answer','fixture-owner',$2)",
+    [
+      f.workspaceId,
+      {
+        id: "own-malformed-answer",
+        answer: "unrelated private body",
+        citations: "not-an-array",
+        inputEnvelope: { pageIds: [], sourceIds: [] },
+      },
+    ],
+  );
+  expect(
+    (await service.previewPruning(actor(), { selection: [selected] }))
+      .records[0].eligible,
+  ).toBe(false);
+  expect(JSON.stringify(await service.listPruning(actor()))).not.toContain(
+    "own-malformed-answer",
+  );
 });

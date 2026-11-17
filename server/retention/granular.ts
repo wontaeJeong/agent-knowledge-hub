@@ -125,7 +125,11 @@ async function currentPolicy(db: PoolClient, workspaceId: string) {
   ).rows[0];
   return r ?? { revision: 0, policy: null };
 }
-async function assertAccess(db: PoolClient, ctx: Context, c: Candidate) {
+async function assertAccess(
+  db: PoolClient,
+  ctx: Context,
+  c: Pick<Candidate, "lineage">,
+) {
   for (const r of c.lineage) {
     await authorizeActionDb(db, ctx, "knowledge.read", r);
     if (r.kind === "page")
@@ -140,6 +144,56 @@ async function assertAccess(db: PoolClient, ctx: Context, c: Candidate) {
           version: v.number,
         });
   }
+}
+/** A typed envelope is not permission to inspect a private answer. Only the
+ * current owner with readable ancestry may use body-dependent reference checks. */
+async function readableAnswerIds(db: PoolClient, ctx: Context) {
+  const visible = new Set<string>();
+  const answers = (
+    await db.query(
+      `SELECT id,jsonb_typeof(data->'citations') AS citation_type,data->'requestAuthorizationPending' AS pending,jsonb_build_object('pageIds',data->'inputEnvelope'->'pageIds','sourceIds',data->'inputEnvelope'->'sourceIds','citations',(SELECT coalesce(jsonb_agg(jsonb_build_object('pageId',c->'pageId','version',c->'version')),'[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(data->'citations')='array' THEN data->'citations' ELSE '[]'::jsonb END) c)) AS lineage FROM runtime_answers WHERE workspace_id=$1 AND principal_id=$2`,
+      [ctx.workspaceId, ctx.principalId],
+    )
+  ).rows;
+  for (const answer of answers) {
+    const parsed = z
+      .object({
+        pageIds: z.array(id),
+        sourceIds: z.array(id),
+        citations: z.array(
+          z.object({ pageId: id, version: z.number().int().positive() }),
+        ),
+      })
+      .safeParse(answer.lineage);
+    if (answer.pending || answer.citation_type !== "array" || !parsed.success)
+      continue;
+    const lineage: Resource[] = [
+      ...new Set([
+        ...parsed.data.pageIds,
+        ...parsed.data.citations.map((c) => c.pageId),
+      ]),
+    ].map((id) => ({ kind: "page", id }));
+    lineage.push(
+      ...parsed.data.sourceIds.map((id) => ({ kind: "source" as const, id })),
+    );
+    try {
+      await assertAccess(db, ctx, { lineage });
+      for (const citation of parsed.data.citations)
+        await authorizeActionDb(db, ctx, "knowledge.read", {
+          kind: "page",
+          id: citation.pageId,
+          version: citation.version,
+        });
+      visible.add(answer.id);
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !["NOT_FOUND", "FORBIDDEN"].includes(error.message)
+      )
+        throw error;
+    }
+  }
+  return visible;
 }
 async function pruningGraph(db: PoolClient, ctx: Context) {
   const rows = (await inventory(db, ctx.workspaceId)).filter(
@@ -185,6 +239,7 @@ async function pruningGraph(db: PoolClient, ctx: Context) {
     shares,
     acl,
     accessPolicy,
+    readableAnswers: await readableAnswerIds(db, ctx),
   };
 }
 /** Exact supported artifact classes only. All unknown schemas and unlineaged private consumers fail closed. */
@@ -206,6 +261,7 @@ export async function previewPruning(
     shares,
     acl,
     accessPolicy,
+    readableAnswers,
   } = graph ?? (await pruningGraph(db, ctx));
   const chosen = rows.filter((r) => d.selection.some((s) => targetRow(r, s)));
   const records: Candidate[] = [];
@@ -368,7 +424,11 @@ export async function previewPruning(
         )
       )
         reasons.push("RETAINED_RESULT");
-      excluded = chosen.filter((r) => r.table === "runtime_jobs");
+      // Its explicitly co-selected answer is removed in the same transaction,
+      // rather than a retained private consumer of the terminal job.
+      excluded = chosen.filter(
+        (r) => r.table === "runtime_jobs" || r.table === "runtime_answers",
+      );
     }
     const minimumClass =
       s.kind === "attachment-version"
@@ -426,24 +486,10 @@ export async function previewPruning(
       (r) =>
         !excluded.includes(r) &&
         (opaqueTables.has(r.table) ||
-          (unknownPrivateReference(r) && r.table !== "runtime_answers")),
+          (unknownPrivateReference(r) &&
+            (r.table !== "runtime_answers" ||
+              !readableAnswers.has(String(r.data.id))))),
     );
-    // Other structured answers have a complete typed input envelope; malformed ones remain unknown.
-    const otherAnswers = (
-      await db.query(
-        "SELECT id FROM runtime_answers WHERE workspace_id=$1 AND NOT (coalesce(jsonb_typeof(data->'inputEnvelope'->'pageIds'),'null')='array' AND coalesce(jsonb_typeof(data->'inputEnvelope'->'sourceIds'),'null')='array' AND coalesce(jsonb_typeof(data->'citations'),'null')='array')",
-        [ctx.workspaceId],
-      )
-    ).rows;
-    if (
-      otherAnswers.some(
-        (a) =>
-          !chosen.some(
-            (r) => r.table === "runtime_answers" && r.data.id === a.id,
-          ),
-      )
-    )
-      reasons.push("UNKNOWN_REFERENCE");
     // Whether a private body mentions the selection must not become an oracle.
     // One bounded category covers both opaque inventory and matched consumers.
     if (unknown.length || rawReferences.length)
@@ -756,7 +802,10 @@ export async function listPruning(db: PoolClient, ctx: Context) {
         slotId: String(r.data.slot_id),
         revision: Number(r.data.revision),
       });
-    if (r.table === "runtime_answers")
+    if (
+      r.table === "runtime_answers" &&
+      graph.readableAnswers.has(String(r.data.id))
+    )
       selection.push({ kind: "runtime-answer", id: String(r.data.id) });
     if (r.table === "runtime_jobs")
       selection.push({ kind: "runtime-job", id: String(r.data.id) });
