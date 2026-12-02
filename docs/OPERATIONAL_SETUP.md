@@ -30,7 +30,10 @@ bun install --frozen-lockfile
 bun scripts/k8s/local.mjs up
 bun scripts/k8s/local.mjs status
 bun scripts/k8s/local.mjs logs
+bun scripts/k8s/e2e.mjs --output /tmp/knowledge-hub-kind-e2e.json
 ```
+
+합성 E2E는 세 역할의 Keycloak 로그인으로 읽기·거절과 지식 순환을 검사한다. 편입·질문·점검 요청마다 멱등 키로 지속 작업을 접수하고, 같은 사용자의 작업이 성공해 반환한 결과를 검증한다. 출력 파일에는 완료한 단계와 실패 위치가 기록된다. 운영 SSO와 실제 모델 검증에는 각각 사이트 계정과 승인된 모델 설정이 필요하다.
 
 앱 `http://localhost:28080`, IdP `http://localhost:28081`을 사용한다. 다른 프로젝트가 쓰던18080은 점유하지 않는다. 로컬 합성 계정은 `reviewer`, `writer`, `reader`이고 비밀번호는 모두 `local-test-only`다. `disabled`는 로그인 거부 사례다. 이 계정·HTTP·Keycloak `start-dev`는 **로컬 overlay에만** 존재한다. 운영에 복사하지 않는다.
 
