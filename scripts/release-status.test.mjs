@@ -26,8 +26,11 @@ test("all 251 original acceptance rows remain visible and unproven rows never pa
     result.items.find((r) => r.id === "IAM-001").implementationStatus,
     "개별 구현·검증 근거 확인 필요",
   );
-  for (let i = 0; i < baseline.length; i++)
-    assert.equal(result.items[i].acceptance, baseline[i].acceptance);
+  for (const [i, row] of [...baseline, ...core].entries()) {
+    assert.equal(result.items[i].acceptance, row.acceptance);
+    assert.equal(result.items[i].ownerRole, row.owner_role);
+    assert.equal(result.items[i].productionApproval, null);
+  }
 });
 
 const release = { commit: "1".repeat(40), environment: "acceptance-site" };

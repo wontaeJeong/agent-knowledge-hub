@@ -8,7 +8,7 @@
 
 ## 릴리즈별 근거 조회
 
-`node scripts/release-status.mjs /tmp/knowledge-release.json`은 전체 기준과 부분 근거를 출력한다. EDT-001의 문서 왕복과 CORE-006의 답변 재편입은 [근거 목록](operational-evidence.json)의 확인 커밋·구현·시험·기록·남은 조건에서 찾을 수 있다.
+`node scripts/release-status.mjs /tmp/knowledge-release.json`은 전체 기준과 부분 근거를 출력한다. 각 행의 `ownerRole`은 기준 원문의 책임 역할이고, 특정 환경·커밋의 실제 승인자는 `productionApproval.approvedBy`에서 확인한다. 2차 릴리즈 번호는 각 행의 `releaseItems`에 있다. 구현·회귀·화면·측정 파일은 `sourceCommit`의 트리에서 확인한다. `verifiedScope`는 기록된 실행 범위이고 `limitations`는 해당 수용 기준의 미확인 조건이다. 이전 근거는 `priorEvidence`, 별도 커밋에서 수행한 추가 시험은 `supplementalVerification`에 기록한다. EDT-001의 문서 왕복과 CORE-006의 답변 재편입은 [근거 목록](operational-evidence.json)의 확인 커밋·구현·시험·기록·남은 조건에서 찾을 수 있다.
 
 운영 인수 집계에는 `--commit=<40자리 SHA> --environment=<인수 환경명>`을 함께 지정한다. 제품·운영 담당자가 기존 승인 기록을 확인한 뒤 해당 요구사항의 `approvals` 배열에 requirementId, 원문 acceptance, 실제 배포 commit, environment, approvedBy, 시간대가 포함된 approvedAt, 승인 증거 위치 record를 검토 PR로 등록한다. 생성기는 지정한 환경·커밋·원문에 맞는 결정만 집계한다. 현재 저장소에는 운영 승인 기록이 없다. 승인권자의 신원·권한과 외부 증거 내용 검토는 해당 인수 절차에서 수행한다. 공개 저장소에는 내부 문서 본문이나 접근 자격을 기록하지 않는다.
 
