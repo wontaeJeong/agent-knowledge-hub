@@ -4,10 +4,15 @@ import type { ImportComparison, ParsedImport } from "../../src/domain/imports";
 
 /** Enrich only the owner's preview. Model and disclosure inputs use the original records. */
 export async function compareImport(
-  db: PoolClient, ctx: Context, importId: string, namespace: string,
-  parsed: ParsedImport, offset: number,
+  db: PoolClient,
+  ctx: Context,
+  importId: string,
+  namespace: string,
+  parsed: ParsedImport,
+  offset: number,
 ): Promise<ParsedImport> {
-  const {rows} = await db.query<{id:string; comparison:ImportComparison}>(`
+  const { rows } = await db.query<{ id: string; comparison: ImportComparison }>(
+    `
     WITH input AS MATERIALIZED (
       SELECT r->>'id' AS id, keys.* FROM jsonb_array_elements($5::jsonb) r
       CROSS JOIN LATERAL import_comparison_keys($4,r) keys
@@ -29,9 +34,23 @@ export async function compareImport(
       ELSE 'new' END AS comparison
     FROM input i LEFT JOIN latest stable ON stable.key=i.message_key
     LEFT JOIN latest exact ON exact.key=i.file_key LEFT JOIN latest weak ON weak.key=i.possible_key
-    LEFT JOIN latest legacy ON legacy.key='r:'||i.id`, [ctx.workspaceId,ctx.principalId,importId,namespace,JSON.stringify(parsed.records)]);
-  const labels = new Map(rows.map(r=>[r.id,r.comparison]));
-  const comparisonCounts={new:0,modified:0,processed:0,suspected:0};
+    LEFT JOIN latest legacy ON legacy.key='r:'||i.id`,
+    [
+      ctx.workspaceId,
+      ctx.principalId,
+      importId,
+      namespace,
+      JSON.stringify(parsed.records),
+    ],
+  );
+  const labels = new Map(rows.map((r) => [r.id, r.comparison]));
+  const comparisonCounts = { new: 0, modified: 0, processed: 0, suspected: 0 };
   for (const row of rows) comparisonCounts[row.comparison]++;
-  return {...parsed, comparisonCounts, records:parsed.records.slice(offset,offset+50).map(r=>({...r,comparison:labels.get(r.id)}))};
+  return {
+    ...parsed,
+    comparisonCounts,
+    records: parsed.records
+      .slice(offset, offset + 50)
+      .map((r) => ({ ...r, comparison: labels.get(r.id) })),
+  };
 }
