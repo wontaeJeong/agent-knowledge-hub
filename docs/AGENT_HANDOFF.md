@@ -25,6 +25,12 @@ UXC-10 / SRH-002·009, UX-001·004. `SavedViews.tsx`가 예시를 열 때마다 
 - `views.test.tsx`에서 두 값이 폐기 후에도 남는 실패를 재현한 뒤 수정했다. 전체 `npm run check`는 프런트엔드 572, Node 48, 수집 16, 평가 41개, 요구사항 251개와 타입 검사·빌드·HTTP smoke를 통과했다.
 - 기존 C11 Chromium 시나리오에 키보드 재선택을 추가해 1440/390px 밝음·어두움에서 실행했다. 이번 브라우저는 PostgreSQL 16.14의 실제 합성 런타임을 사용했다. 별도 서버 회귀 150개는 같은 서버 트리에서 실행한 C11 PostgreSQL 17.11 결과를 재사용했다. 물리 IME와 운영 배포는 미검증이다. [화면·실행 기록](ui-validation/2026-11-18-saved-views/README.md)
 
+## 2026-12-02 릴리즈 02 검색 권한
+
+SRH-002·009, ACL-008. `server/questions/search.ts`는 마지막 외부 세션 확인 뒤 공간 트랜잭션 안에서 다시 검색하고 현재 권한으로 정렬·연속 커서를 구성한다. 버전별 고정 근거의 열람 여부와 교체 문서의 현재 계보 접근을 각각 확인한다. `server/runtime/knowledge.ts`의 목록도 권한과 교체 상태를 같은 읽기에서 취합한다.
+
+`server/agents/search-regression.test.ts`를 포함한 PostgreSQL 16 합성 검색·질문·REST/MCP 회귀 7파일 76건, Node 24의 `npm run check` 통과. 운영 자격·자료와 사내 부하 인수는 남아 있다. 세션 검색은 최종 재검증을 위해 쿼리를 다시 수행하며 운영 규모 성능은 이 시험에서 측정하지 않았다.
+
 ## 2026-11-18 C11 최종 전체 리뷰 수정
 
 UXC-10 / SRH-002·009, UX-001·004, ACL-008. `OperationalApi`의 개인 응답은 동일 주체·공간·세션과 후속 `/me`의 현재 `knowledge.read`를 확인한다. `App`은 읽기 권한 상실을 확인하면 개인 화면을 비우고 접근 안내를 표시한다. 이름과 모든 조건은 저장 중 잠기며, `NavigationProtection`이 이탈 시 실제 미저장 입력을 검사한다. 저장 성공 이동과 권한 회수는 확인창 없이 처리한다.
