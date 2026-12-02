@@ -56,7 +56,7 @@ jobs:
         if: always()
         run: |
           set +e
-          kubectl --context kind-knowledge-hub-dev -n agent-knowledge-hub-local logs deployment/knowledge-app | grep -oE 'KIND_AUTH_DIAGNOSTIC (STALE_DIRECTORY_PROOF|UNAUTHENTICATED|DIRECTORY_IDENTITY_MISMATCH|FORBIDDEN|INVALID_SESSION_POLICY|OTHER_DENIAL)' | sort | uniq -c
+          kubectl --context kind-knowledge-hub-dev -n agent-knowledge-hub-local logs deployment/knowledge-app | grep -oE 'KIND_AUTH_DIAGNOSTIC (NEWER_PROOF_ALREADY_COMMITTED|STALE_DIRECTORY_PROOF|UNAUTHENTICATED|DIRECTORY_IDENTITY_MISMATCH|FORBIDDEN|INVALID_SESSION_POLICY|OTHER_DENIAL)' | sort | uniq -c
           kubectl --context kind-knowledge-hub-dev -n agent-knowledge-hub-local get pods,jobs
           kubectl --context kind-knowledge-hub-dev -n agent-knowledge-hub-local get events --sort-by=.lastTimestamp -o custom-columns='REASON:.reason,KIND:.involvedObject.kind,NAME:.involvedObject.name' | tail -35
           kind delete cluster --name knowledge-hub-dev

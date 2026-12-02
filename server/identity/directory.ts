@@ -166,7 +166,10 @@ export async function syncDirectoryMemberships(
   WHERE identity_directory_proofs.verified_at<=EXCLUDED.verified_at RETURNING principal_id`,
     [principalId, proof.issuer, proof.verifiedAt, proof.validUntil],
   );
-  if (!recorded.rowCount) throw Error("STALE_DIRECTORY_PROOF");
+  if (!recorded.rowCount) {
+    console.error("KIND_AUTH_DIAGNOSTIC NEWER_PROOF_ALREADY_COMMITTED");
+    throw Error("STALE_DIRECTORY_PROOF");
+  }
   await db.query(
     `DELETE FROM identity_directory_edges e USING identity_directory_bindings b WHERE e.binding_id=b.id AND e.principal_id=$1 AND b.issuer=$2`,
     [principalId, proof.issuer],
