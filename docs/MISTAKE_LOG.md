@@ -217,6 +217,15 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 첫 실제 capture는 Next의 native disabled blur가 body로 이동한 뒤 focus 복구를 놓쳤다. JSDOM은 disabled button.blur도 무시하여 첫 재현 fixture가 실패했고, 실제 Chromium blur를 enabled→blur→disabled로 명시 모사해 의도한 null-focus RED를 확인했다. pending 중 새로운 outside focus/pointer/window blur/pagehide만 취소하고 current DOM queue로 복구하도록 수정했다. empty는 통과했지만 stale-error focus는 추가 RED였고 같은 경계로 보완했다. focus 없는 programmatic click/disabled 외부 input을 의도로 취급한 fixture도 실제 focusable 외부 버튼과 선행 focus로 바로잡았다.
 - 중간 fullcheck424/native249는 첫 capture 이전 bytes다. 실제 focus 제품 변경 후 client26/fullcheck429를 다시 검증했으며 backend 동일249는 반복하지 않았다. 실제 final capture/runtime/manifest/cleanup과 현재 최종 숫자는 evidence/report에 별도 확정한다. 합성 실행은 운영/품질 인수를 뜻하지 않는다.
 
+### 2026-12-02 — 릴리즈 18 제안 입력 고정과 정련 조회·보존 호환
+
+- 최초 재판정이 모든 스냅숏을 사용해 기존 문서의 근거가 선택된 반증에 섞였다. 변경집합에 실제 선택 집합을 고정했다. 여러 등급이 함께 인용되면 약한 반증도 별도 검토한다.
+- 초기 UI의 정련 문서 형식이 고정 버전 DTO와 달라 타입 검사가 실패했다. 기존 요약·전체 형식을 모두 수용했다. 최초 수동 예외 시험은 승인 대기안과 충돌했다. 기존 반려 절차를 거쳐 실제 편집 제안 경로를 사용한다.
+- 독립 검토에서 같은 원본 ID의 v2 분류가 이전 v1 분류 조회를 가리는 경우가 확인됐다. 고정된 해시별 최신 판정과 발행 당시 원본 스냅숏을 사용한다. 합성 원본 두 버전/재분류와 약한 새 판본의 제안 거절을 실제 DB에서 검사한다.
+- 이력이 없는 초기 문서에서는 현재 원본의 새 등급이 과거 등급처럼 표시되고 동급 제안이 승격될 수 있었다. 서로 다른 두 판본을 실제 DB에서 대조하고, 발행 스냅숏이 없는 기준에는 현재 참조 표시와 최상위 이외 근거의 별도 사람 검토를 적용했다.
+- 정련의 기존 authority 문자열과 같은 이름을 써서 시점별 조회에서 새 근거 등급이 가려졌다. evidenceAuthority로 분리하고 기존 검토 후보 값과 새 이력의 동시 보존을 검사한다.
+- 새 테이블이 보존 인벤토리의 분류에 빠져 예약 발행·삭제 통합 시험이 실패했다. 두 테이블과 비공개 문구의 해시 투영, 법정 삭제 처리를 추가했다. [검사 범위와 한계](ui-validation/2026-12-02-domain-authority/README.md)
+
 ### 2026-12-02 — 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
 
 첫 업로드의 완료 응답을 지연시킨 뒤 다음 자료를 입력하자 제출하지 않은 메모가 빈 문자열로 바뀌었다. 파일과 메모의 변경 여부를 독립적으로 확인해 이전 제출에서 소비된 입력만 지우도록 수정했다. 실제 Chromium에서 두 번 전송한 내용과 파일 목록을 검증했다.

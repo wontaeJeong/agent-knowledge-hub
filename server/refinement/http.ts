@@ -24,6 +24,10 @@ export async function handleRefinementRoute(
     if (route === "outcomes") return reply(await service.outcomes(ctx));
   }
   if (method !== "POST") return false;
+  if (route === "authority-policy")
+    return reply(await service.authorityPolicy(ctx, body));
+  if (route === "authority-policy/revisions")
+    return reply(await service.authorityPolicy(ctx, body, true), 201);
   if (route === "source-snapshot")
     return reply(await service.sourceSnapshot(ctx, body));
   if (route === "evidence")
