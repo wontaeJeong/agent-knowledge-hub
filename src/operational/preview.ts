@@ -112,7 +112,8 @@ export class PreviewApi extends OperationalApi {
       else if (/^\/usage\?days=(7|14|30|90)$/.test(path))
         result = previewUsage(Number(path.split("=")[1]));
       else {
-        const match = /^\/pages\/([^/]+)\/versions\/(\d+)$/.exec(path);
+        const pinned = /^\/versions\/pages\/([^/]+)\/(\d+)$/.exec(path);
+        const match = pinned ?? /^\/pages\/([^/]+)\/versions\/(\d+)$/.exec(path);
         const page =
           match &&
           this.state.pages.find((p) => p.id === decodeURIComponent(match[1]));
@@ -120,7 +121,10 @@ export class PreviewApi extends OperationalApi {
           page && page.versions.find((v) => v.number === Number(match![2]));
         if (!page || !version)
           throw new ApiError("목업에 없는 버전입니다.", 404);
-        result = { title: page.title, version };
+        result = pinned
+          ? { pageId: page.id, number: version.number, content: version.content, at: version.at,
+              isCurrentVersion: current(page).number === version.number, metadata: {known:false, snapshot:null} }
+          : { title: page.title, version };
       }
     } else if (method === "POST") {
       if (path === "/sources") {
