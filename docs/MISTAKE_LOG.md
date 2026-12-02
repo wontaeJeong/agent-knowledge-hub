@@ -124,6 +124,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 
 
 
+### 2026-12-02 — 공통 대화상자 키보드 초점과 복귀 (릴리즈 17)
+
+릴리즈 검토 17의 공통 Modal에는 포커스 관리가 없었지만 데모 App 자체에 전역 키 처리기가 있었다. Chromium에서 기존 모달이 브라우저의 모달 레이어에 진입하지 않는 것을 확인했다. 공통 컴포넌트에서 처리한 뒤 실제 두 화면 폭에서 초점 순환과 복귀를 검증했다. 브라우저 접근성 트리 검사로 물리 보조기기 인수를 대체하지 않았다.
+
 ### 2026-11-18: C8 references, final authorization and answer clock
 
 - Early positional pages INSERT assumed column order and failed NOT NULL; explicit columns fixed the fixture. c8-links-red.log is setup failure, not behavioral RED. Actual missing-service/metadata RED is red2(8 failed); replacement/erasure red3(3 failed); final async identity refresh ACL revocation final-acl-red(1 failed). JSON.stringify incorrectly compared JSONB key order; structural equality fixed false STALE_VERSION. Actual body-link removal and tombstone gaps were corrected.
