@@ -150,6 +150,16 @@ node scripts/k8s/verify-restore.mjs /external/private-backups/knowledge-TIMESTAM
 
 현재 도구는 **DB 백업/로컬 복원 검증**이다. 새 편입 원본은 제한된 DB bytea 조각이므로 이 DB 백업에 포함되며, 향후 외부 객체 저장소 어댑터를 붙이면 별도 원자성/복원 경계가 필요하다. 외부 blob과 일관된 manifest·독립 스토리지 자동 보관·스케줄/보관·삭제 tombstone 재적용·사내 복원 시간 측정까지 제공됐다고 주장하지 않는다. 같은 디스크의 파일/PVC만으로 운영 백업 완료가 아니다. 실제 운영 인수에서 이 미충족 조건을 해결해야 한다.
 
+## DB 밖에서 준비 상태와 알림 전달 감시
+
+앱·DB와 다른 장애 영역의 단일 감독 프로세스에서 아래 명령을 실행한다. `APP_ORIGIN`은 사이트의 HTTPS 원점, `AKH_METRICS_TOKEN`은 조회 전용 토큰, `AKH_ALERT_RELAY_URL`·`AKH_ALERT_ALLOWED_ORIGINS`·`AKH_ALERT_RELAY_TOKEN`은 승인된 독립 수신처다. `AKH_EXTERNAL_MONITOR_STATE`는 서비스 계정만 쓸 수 있는 영속 디렉터리의 사이트별 절대 파일 경로로 설정한다.
+
+```sh
+node --import tsx scripts/k8s/external-monitor.mjs
+```
+
+기본 검사 주기는 30초, 통계·알림 허용 지연은 180초다. 사이트 목표에 따라 `AKH_EXTERNAL_MONITOR_INTERVAL_MS`와 `AKH_EXTERNAL_MONITOR_MAX_AGE_SECONDS`를 설정한다. 감시 프로세스는 DB에 연결하지 않고 HTTP 준비 응답과 보호된 지표를 확인한다. 실패 및 복구 전이는 독립 relay가 받으며 같은 이벤트 ID를 중복 제거해야 한다. 감시 프로세스 자체의 종료·전송 실패 로그도 외부 감독 대상이다. 사내 환경에서는 수신 시각·복구 시각과 실제 담당자 수신 기록을 남긴다.
+
 ## 제한의 보고
 
 원래 251개 기준별 남은 구현 작업·검증 사례·외부/소프트웨어 차단은 [operational-backlog.json](requirements/operational-backlog.json)에 있다. 각 행의 수용 기준은 원문과 같으며 전체 상태는 open이다. 이 작업표의 존재도 구현·인수 완료가 아니다.
