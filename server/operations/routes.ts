@@ -1,3 +1,4 @@
+import { classHoldMirrorIds } from "../retention/legal-holds";
 import { z } from "zod";
 import type { Context } from "../service";
 import { OperationsService, appendOperationalAudit } from "./service";
@@ -163,8 +164,8 @@ export function operationsRoutes(
           else if (d.resource.id !== ctx.workspaceId) throw Error("NOT_FOUND");
           const id = randomUUID();
           await db.query(
-            "UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND resource_kind=$2 AND resource_id=$3",
-            [ctx.workspaceId, d.resource.kind, d.resource.id],
+            "UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND resource_kind=$2 AND resource_id=$3 AND NOT (resource_kind='workspace' AND id=ANY($4::text[]))",
+            [ctx.workspaceId, d.resource.kind, d.resource.id, classHoldMirrorIds],
           );
           if (d.active)
             await db.query(

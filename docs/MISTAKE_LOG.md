@@ -1307,3 +1307,40 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+
+### 2026-11-17 — Task 11 검증 fixture와 영수증 화면 보완
+
+- 맥락: LIF-005/VER-012 개별 삭제·이력 정리 개발. 실제 사용자 자료/운영 DB 삭제는 수행하지 않았다.
+- 사실과 원인: 첫 새 시험에서 legacy `access` 모듈을 canonical `access/index`로 오인하고 API 메서드/버전 필드를 잘못 사용해 fixture가 실패했다. canonical API와 schema를 확인한 뒤 수정하고 실제 미구현 메서드/원장 유형의 RED를 확인했다. 동일 합성 CAS 해시를 여러 workspace에 재사용해 정상 shared-reference 보호가 시험끼리 충돌했으며 workspace별 합성 해시로 분리했다. 계획의 의도 행을 자기 참조로 읽어 승인 해시가 바뀌는 경로를 실제 시험으로 찾아, 정확한 SQL schema를 고정한 typed intent만 제품 근거와 구별했다.
+- 검증 환경: 초기 sandbox `npm test`는 기존 소켓 시험 10개가 EPERM으로 실패했다. 허용된 로컬 소켓 권한으로 재실행해 통과했다. 관리 worktree 도구 입력 필드 추정/첫 fetch 권한 오류와 자동 편집 assertion 실패는 상태 확인 후 올바른 스키마/권한/실제 파일 내용에 맞춰 수정했다. 오류를 제품 성공으로 표시하지 않았다.
+- 브라우저 사실: 기준 브랜치 App bootstrap에서 pool 6의 동시 인증 후 세션 폐기를 재현했고 fixture pool 24에서도 최종 reviewer 재진입이 간헐적으로 실패했다. pool 24는 캡처용 합성 fixture에만 적용했으며 운영 설정은 바꾸지 않았다. 별도 PR 54가 다루는 알려진 인증 문제로 전달했다. 해당 반복의 완료 assertion은 실패로 남기고 현재 선택/미리보기 캡처만 최종 증거로 사용한다.
+- UI 보완: 앞선 실제 합성 실행은 완료됐지만 상위 보존 영수증 수가 0에 머물렀다. 실행 후 상위 영수증 재조회를 연결하고 callback을 제거하면 실패/복원하면 통과하는 실제 React 상태 회귀를 확인했다. Playwright의 확인창 중단/지연 응답은 화면과 저장 파일을 다시 확인했으며 미확인 완료를 주장하지 않았다.
+- 상태/검증: 새 DB 회귀 22개, 실제 OIDC/CSRF HTTP 흐름, 전체 check 및 보존/법정 삭제/격리/저장/첨부 회귀를 통과했다. 실제 운영 인수와 PR 54를 포함한 최종 App 재검증은 별도다. 최소 보존 기간과 직접 replay gate의 누락은 RED로 재현 후 수정했다.
+
+- 최종 수용 대조에서 보존 충돌로 계획 생성이 거부된 요청의 영구 기록 누락을 RED로 재현했다. 정확한 typed selection과 차단 사유의 비본문 영수증을 별도 권한 재검사 트랜잭션으로 기록하도록 보완했다. range formatter가 기존 class까지 포맷한 변경은 최종 diff에서 제거했다.
+
+
+### 2026-11-17 — Task 11 비공개 참조 메타데이터와 서명 복구 충돌
+
+- 맥락/관련 PR: #65 독립 검토 후속. 원본 체크아웃 대신 기존 격리 worktree에서 합성 자료와 UUID별 시험 DB만 사용했다. 실제 사용자 자료 영향은 확인하지 않았다.
+- 사실/원인: preview의 권한 검사는 선택한 계보에만 적용됐지만 `retainedBy`는 전체 공간 소비자의 ID·테이블을 반환해 비공개 게시판 규칙을 우회했다. ID를 지운 뒤에도 본문 매칭에 따른 `RETAINED_REFERENCE` 추가가 metadata oracle이 되는 RED를 발견했다. 공통 복구 import의 `ON CONFLICT DO NOTHING`은 기존 기준 a98c6cd부터 있었고, 새 granular 재생은 복원된 상이한 tombstone으로 첨부를 삭제하거나 ID가 같은 다른 runtime 내용을 삭제할 수 있었다. 실제 signed dump/restore로 확인했다.
+- 조치: 소비자 ID/테이블/개수를 반환하지 않고 하나의 고정 범주로 차단한다. 서명과 복원 tombstone의 해시/내용 지문/승인 메타데이터 충돌을 거부한다. 후속 actual restore RED로 서명에 없는 추가 tombstone도 재생되는 것을 확인하고 서명된 전체 key inventory 밖의 행을 거부했다. migration132의 runtime `identity_hash`는 CAS `hashes`와 분리하며 구형 미바인딩 원장은 내용 삭제를 승인하지 않는다. 전체 row 지문의 timezone 의존성도 RED로 찾아 UTC timestamp 정규화로 수정했다. FK/trigger 비활성화 없이 정확한 복원과 INSERT/UPDATE 재생성 차단을 확인했다.
+- 시험 도중 확인/수정: 첫 복구 fixture는 replay 실패 후 롤백되는 reader 삭제까지 영구 반영된다고 잘못 기대했다. 커밋되는 기동 격리와 실제 startup 거부를 검사하도록 고쳤다. 임시 자동 편집의 본문 assertion 실패는 파일 변경 없이 종료됐고 실제 포맷을 읽어 적용했다. 깨진 자신의 untracked dependency symlink만 제거해 worktree 자체 `npm ci`를 실행했다. 기본 5초를 넘은 새 실제 다회 복구 시험 3개는 실패로 기록하고 해당 시험만 30초 subprocess 예산으로 재검증했다. 제품/전역 timeout은 변경하지 않았다.
+- 검증: 비공개 ID/매칭 oracle, signed 복원 3유형, timezone의 RED를 확인한 뒤 granular32·OIDC/CSRF HTTP1과 전체 `npm run check`를 통과했다. 최종 영향 범위 native 20파일 194시험이 통과했다. 독립 재리뷰와 최종 원격 CI는 부모 통합 작업에서 별도 확인한다. 기존 큰 번들 경고와 설치 시 표시된 2 moderate dependency audit 항목을 보안 통과로 표현하지 않는다.
+- 남은 조건: 구형 미바인딩 원장/충돌은 자동 해소하지 않는다. 큰 공간/100건 초과 복구 분할·외부 사본·전체 App 통합 및 운영 인수는 별도다. 기존 North Star/요구사항을 축소하지 않는다.
+
+
+### 2026-11-17 — Task 11 구조화된 비공개 답변의 추가 본문 oracle
+
+- 맥락/관련 PR: #65의 34bb231 후속 독립 재리뷰. 이전 수정은 게시판과 불명확한 소비자를 고정 범주로 합쳤지만 구조화된 답변을 예외로 둔 경로가 남았다. 실제 사용자 영향은 확인하지 않았다.
+- 확인된 사실/원인: runtime 답변은 주체별 비공개 자료인데 배열 형태가 맞으면 unknown에서 제외했다. privateMentions가 여전히 본문을 검사하여 타인의 본문만 unrelated→선택 토큰으로 바꾸면 eligible/reasons가 달라졌다. 3유형, 본인 source ACL 회수, 승인 대기, 복구 replay의 RED 6개로 확인했다. 앞선 게시판 회귀가 이 유형까지 검증한다는 가정은 잘못이었다.
+- 조치: 본인·현재 계보 접근·대기 상태·엄격한 형태를 먼저 분류하고 읽을 수 없는 미선택 답변은 본문과 무관하게 차단한다. 자동 후보에서 비공개 답변을 제외한 뒤 개수 한도를 계산한다. 명시 선택/독립 검토의 기존 권한은 유지하며 함께 선택된 답변/작업은 같은 원자적 삭제 대상이다.
+- 추가 시험 사실: 초기 GREEN에서 예전 양성 fixture가 타인 비공개 답변의 무시에 의존해 실패했다. 보호 기대를 완화하지 않고 타인 종료 작업 보존 양성과 타인 답변 차단 음성을 구분했다. 새 계보 projection이 잘못된 citations를 빈 배열로 바꾸는 경로도 추가 RED로 확인하고 원래 타입을 검사하도록 보완했다.
+- 검증/상태: 최종 native granular41·OIDC/CSRF HTTP1·retention30 총72시험과 전체 `npm run check` 통과. 기존 실제 10복원 및 INSERT/UPDATE fence도 확인했다. hold-class에 대한 미확인 우려는 변경하지 않았다. 공개 push는 부모가 알린 자동 승인 거부와 사용자 승인 대기로 시도하지 않았으며 로컬 검토용 커밋을 유지한다. 독립 재리뷰/공개 반영/통합 App 인수는 별도다.
+
+### 2026-12-02 — PR #65 통합 검증 환경
+
+- 호스트 기본 Node 26으로 격리 worktree의 `npm ci --offline`을 실행해 프로젝트의 Node 22/24 엔진 검사에서 중단됐다. Node 24.22.2로 같은 설치를 다시 실행했고 main 기준 프런트 572·Node 48건과 통합 후 `npm run check`가 통과했다. 엔진 검사를 그대로 유지했다.
+- 선행 통합본 `1d0d0ad` 첫 전체 서버 실행은 컨테이너에 `openssl`이 없어 TLS fixture 16건이 실패한 뒤 종료 코드 130으로 끝났다. 검증 이미지에 도구를 설치한 뒤 해당 파일 19건, 전체 182파일 1,514건이 종료 코드 0으로 통과했다. 이 수치는 선행 통합본의 결과다.
+- #65의 macOS 호스트→PostgreSQL 경로에서 24파일 실행 중 비공개 버전 판정, 최종 권한 갱신 뒤 영수증 조회, 본인 답변 이력 세 항목이 각각 기본 5초를 넘겨 종료 코드 1이었다. 같은 소스와 기본 시간 제한으로 DB와 같은 Linux 네트워크에서 재실행했다. PostgreSQL 17.11 컨테이너에서 보존·복구·C10 회귀 24파일 232건이 기본 시간 제한으로 통과했다. 기능 코드나 시간 제한은 두 실행 사이에 변경하지 않았다.

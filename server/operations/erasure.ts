@@ -1,3 +1,4 @@
+import { currentLegalHoldAuthority } from "../retention/legal-holds";
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
@@ -562,6 +563,50 @@ async function eraseCollaborationSubscription(db: PoolClient, row: ProductRow) {
   await db.query("DELETE FROM collaboration_subscriptions WHERE ctid=$1::tid",[row.locator]);
   return true;
 }
+async function redactProductRow(
+  db: PoolClient,
+  row: ProductRow,
+  columns: readonly { name: string; type: string }[],
+) {
+  const replacements: Record<string, unknown> = {};
+  for (const c of columns) {
+    if ((identityColumns.test(c.name) && !(row.table === "model_usage_events" && ["model", "deployment_id"].includes(c.name))) || (row.table === "agent_outcomes" && c.name === "result") || (row.table === "version_restore_previews" && c.name === "hash")) continue;
+    if(row.table === "durable_jobs" && c.name === "lane") continue; // Closed queue enum, never content.
+    if(row.table === "durable_jobs" && c.name === "idempotency_key") { replacements[c.name]="erased:"+row.data.id;continue; }
+    const value = row.data[c.name];
+    if (c.type === "jsonb" || c.type === "json")
+      replacements[c.name] = row.table === "workflow_draft_disclosures" && c.name === "submission" ? null : scrubProductColumn(row, c.name, value);
+    else if (
+      (c.type === "text" || c.type === "character varying") &&
+      value !== null
+    )
+      replacements[c.name] = c.name === "nonce" && ["question_turns", "question_feedback"].includes(row.table)
+      ? await erasedNonce(db, row) : "[법정 삭제]";
+  }
+  if (!Object.keys(replacements).length) return;
+  await db.query(
+    "SELECT operations_privileged_product_redaction($1,$2::tid,$3::jsonb)",
+    [row.table, row.locator, JSON.stringify(replacements)],
+  );
+}
+async function retireSelectedJobs(db:PoolClient, workspaceId:string, selected:ProductRow[]) {
+  const jobs = selected
+    .filter((r) => r.table === "durable_jobs")
+    .map((r) => r.data.id);
+  if (jobs.length)
+    await db.query(
+      "UPDATE durable_jobs SET status='cancelled',fence=fence+1,lease_until=NULL,checkpoint=NULL,result=NULL,error_code='LEGAL_ERASURE' WHERE workspace_id=$1 AND id=ANY($2::text[])",
+      [workspaceId, jobs],
+    );
+  const legacyJobs = selected
+    .filter((r) => r.table === "runtime_jobs")
+    .map((r) => r.data.id);
+  if (legacyJobs.length)
+    await db.query(
+      "UPDATE runtime_jobs SET status='failed',error_code='LEGAL_ERASURE',finished_at=now() WHERE workspace_id=$1 AND id=ANY($2::text[])",
+      [workspaceId, legacyJobs],
+    );
+}
 /** Trusted restore-only replay of independently signed, previously approved deletion records. Never an HTTP input. */
 export async function replayProductErasure(
   db: PoolClient,
@@ -584,7 +629,7 @@ export async function replayProductErasure(
     );
   const held = (
     await db.query(
-      "SELECT resource_kind,resource_id FROM operations_legal_holds WHERE workspace_id=$1 AND active",
+      `SELECT resource_kind,resource_id FROM (${currentLegalHoldAuthority}) current_holds WHERE workspace_id=$1 AND active`,
       [workspaceId],
     )
   ).rows;
@@ -617,26 +662,10 @@ export async function replayProductErasure(
       if(!isPersonalViewTable(row.table))counts[row.table] = (counts[row.table] ?? 0) + 1;
       continue;
     }
-    const replacements: Record<string, unknown> = {};
-    for (const c of all.columns.get(row.table) ?? []) {
-      if ((identityColumns.test(c.name) && !(row.table === "model_usage_events" && ["model", "deployment_id"].includes(c.name))) || (row.table === "agent_outcomes" && c.name === "result") || (row.table === "version_restore_previews" && c.name === "hash")) continue;
-      const value = row.data[c.name];
-      if (c.type === "jsonb" || c.type === "json")
-        replacements[c.name] = row.table === "workflow_draft_disclosures" && c.name === "submission" ? null : scrubProductColumn(row, c.name, value);
-      else if (
-        (c.type === "text" || c.type === "character varying") &&
-        value !== null
-      )
-        replacements[c.name] = c.name === "nonce" && ["question_turns", "question_feedback"].includes(row.table)
-          ? await erasedNonce(db, row) : "[법정 삭제]";
-    }
-    if (Object.keys(replacements).length)
-      await db.query(
-        "SELECT operations_privileged_product_redaction($1,$2::tid,$3::jsonb)",
-        [row.table, row.locator, JSON.stringify(replacements)],
-      );
+    await redactProductRow(db, row, all.columns.get(row.table) ?? []);
     counts[row.table] = (counts[row.table] ?? 0) + 1;
   }
+  await retireSelectedJobs(db, workspaceId, selected);
   if (entireWorkspace) await retireErasedCredentials(db, workspaceId);
   const opaque = entireWorkspace ? 0 : unresolvedProductRows(all.rows, selected);
   if (opaque || (!entireWorkspace && unresolvedPersonalInput(all.rows,selected)) || storage.shared) throw Error("RECOVERY_ERASURE_INCOMPLETE");
@@ -670,7 +699,7 @@ async function calculate(db: PoolClient, ctx: Context, input: unknown) {
   for (const r of selected) if(!isPersonalViewTable(r.table))counts[r.table] = (counts[r.table] ?? 0) + 1;
   const held = (
     await db.query(
-      "SELECT resource_kind,resource_id FROM operations_legal_holds WHERE workspace_id=$1 AND active",
+      `SELECT resource_kind,resource_id FROM (${currentLegalHoldAuthority}) current_holds WHERE workspace_id=$1 AND active`,
       [ctx.workspaceId],
     )
   ).rows;
@@ -832,44 +861,10 @@ export async function executeErasure(
         // Privileged append-only refinement redaction happens only inside this explicit, preview-bound operation.
         for (const row of p.selected) {
           if (await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) continue;
-          const replacements: Record<string, unknown> = {};
-          for (const c of p.all.columns.get(row.table) ?? []) {
-            if ((identityColumns.test(c.name) && !(row.table === "model_usage_events" && ["model", "deployment_id"].includes(c.name))) || (row.table === "agent_outcomes" && c.name === "result") || (row.table === "version_restore_previews" && c.name === "hash")) continue;
-            if(row.table === "durable_jobs" && c.name === "lane") continue; // Closed queue enum, never content.
-            if(row.table === "durable_jobs" && c.name === "idempotency_key") { replacements[c.name]="erased:"+row.data.id;continue; }
-            const value = row.data[c.name];
-            if (c.type === "jsonb" || c.type === "json")
-              replacements[c.name] = row.table === "workflow_draft_disclosures" && c.name === "submission" ? null : scrubProductColumn(row, c.name, value);
-            else if (
-              (c.type === "text" || c.type === "character varying") &&
-              value !== null
-            )
-              replacements[c.name] = c.name === "nonce" && ["question_turns", "question_feedback"].includes(row.table)
-              ? await erasedNonce(db, row) : "[법정 삭제]";
-          }
-          if (!Object.keys(replacements).length) continue;
-          await db.query(
-            "SELECT operations_privileged_product_redaction($1,$2::tid,$3::jsonb)",
-            [row.table, row.locator, JSON.stringify(replacements)],
-          );
+          await redactProductRow(db, row, p.all.columns.get(row.table) ?? []);
         }
         if (d.scope === "workspace") await retireErasedCredentials(db, ctx.workspaceId);
-        const jobs = p.selected
-          .filter((r) => r.table === "durable_jobs")
-          .map((r) => r.data.id);
-        if (jobs.length)
-          await db.query(
-            "UPDATE durable_jobs SET status='cancelled',fence=fence+1,lease_until=NULL,checkpoint=NULL,result=NULL,error_code='LEGAL_ERASURE' WHERE workspace_id=$1 AND id=ANY($2::text[])",
-            [ctx.workspaceId, jobs],
-          );
-        const legacyJobs = p.selected
-          .filter((r) => r.table === "runtime_jobs")
-          .map((r) => r.data.id);
-        if (legacyJobs.length)
-          await db.query(
-            "UPDATE runtime_jobs SET status='failed',error_code='LEGAL_ERASURE',finished_at=now() WHERE workspace_id=$1 AND id=ANY($2::text[])",
-            [ctx.workspaceId, legacyJobs],
-          );
+        await retireSelectedJobs(db, ctx.workspaceId, p.selected);
         await db.query(
           "UPDATE storage_tickets SET revoked=true WHERE workspace_id=$1",
           [ctx.workspaceId],

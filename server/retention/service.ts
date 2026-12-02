@@ -1,3 +1,4 @@
+import * as granular from "./granular";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -9,7 +10,6 @@ import { membership } from "../repository";
 import { fingerprint } from "../provenance";
 import { appendOperationalAudit } from "../operations/service";
 import { selectErasureRows } from "../operations/erasure";
-import { isPersonalViewTable } from "../convenience/views-schema";
 import { contains, inventory, unknownPrivateReference } from "./inventory";
 import { allContentReferences } from "../../scripts/k8s/operations-storage-graph.mjs";
 import { draftRetirementId, replayRetentionTombstones } from "./drafts";
@@ -78,16 +78,23 @@ export class ContentRetentionService {
   ) {
     this.clock = options.clock ?? Date.now;
   }
-  private async run<T>(ctx: Context, work: (db: PoolClient) => Promise<T>) {
+  private async run<T>(
+    ctx: Context,
+    work: (db: PoolClient) => Promise<T>,
+    recheckRead = false,
+  ) {
     await ctx.authorization?.revalidate();
-    const result = await retentionTransaction(this.pool, ctx.workspaceId, async (db) => {
+    const execute = () => retentionTransaction(this.pool, ctx.workspaceId, async (db) => {
       await membership(db, ctx);
       await ctx.authorization?.assertSession(db);
       await this.authorize(db, ctx, "space.admin");
       return work(db);
     });
+    const result = await execute();
     await ctx.authorization?.revalidate();
-    return result;
+    // Only opt-in read projections may run again after an asynchronous identity
+    // refresh. Mutations return the receipt of their single committed operation.
+    return recheckRead ? execute() : result;
   }
   private async current(db: PoolClient, workspaceId: string) {
     const row = (
@@ -126,9 +133,30 @@ export class ContentRetentionService {
       return { revision: d.expectedRevision + 1, policy: d.policy };
     });
   }
-  private async preview(db: PoolClient, workspaceId: string) {
+  private async preview(db: PoolClient, workspaceId: string, viewer?: Context, includeAllRecords = false) {
     const current = await this.current(db, workspaceId);
     const rows = await inventory(db, workspaceId);
+    // Private receipt, session and workflow consumers affect the deletion decision
+    // and its consent hash. Only independently readable knowledge appears in the DTO.
+    const visible = new Set<(typeof rows)[number]>();
+    const readableResources = new Set<string>();
+    const readableAnswers = viewer && rows.some(row => row.table === "runtime_answers")
+      ? await granular.readableAnswerIds(db,viewer) : new Set<string>();
+    if (viewer) for (const row of rows) {
+      if (!["sources", "pages", "versions"].includes(row.table)) continue;
+      const version = row.table === "versions";
+      try {
+        await authorizeActionDb(db, viewer, "knowledge.read", {
+          kind: row.table === "sources" ? "source" : "page",
+          id: String(version ? row.data.page_id : row.data.id),
+          ...(version ? {version:Number(row.data.number)} : {}),
+        });
+        visible.add(row);
+        if (!version) readableResources.add((row.table === "sources" ? "source:" : "page:") + row.data.id);
+      } catch (error) {
+        if (!(error instanceof Error) || !["NOT_FOUND","FORBIDDEN"].includes(error.message)) throw error;
+      }
+    }
     const storage = (await allContentReferences(db)).filter(
       (r: { workspace_id: string }) => r.workspace_id === workspaceId,
     );
@@ -146,6 +174,7 @@ export class ContentRetentionService {
       )
     ).rows;
     const records: RecordPreview[] = [];
+    const displayed: RecordPreview[] = [];
     const cutoff = this.clock();
     for (const row of rows) {
       let kind: Kind, at: unknown;
@@ -258,21 +287,28 @@ export class ContentRetentionService {
           : {}),
         eligible: reasons.length === 0,
         reasons,
-        retainedBy: dependencies.filter(r=>!isPersonalViewTable(r.table)).map((r) => ({
+        retainedBy: dependencies.filter(r=>visible.has(r)).map((r) => ({
           table: r.table,
           id: String(r.data.id ?? r.data.page_id ?? r.locator),
         })),
       });
+      // Administrators retain the existing draft management metadata. Private runtime
+      // results and archived source snapshots follow the current resource/owner check.
+      if (!viewer || visible.has(row) || row.table === "workflow_drafts" ||
+          (row.table === "storage_snapshots" && readableResources.has("source:" + row.data.source_id)) ||
+          (row.table === "runtime_answers" && readableAnswers.has(id)) ||
+          (["runtime_jobs","runtime_lints"].includes(row.table) && row.data.principal_id === viewer.principalId))
+        displayed.push(records[records.length-1]);
     }
     const counts = {
-      eligible: records.filter((r) => r.eligible).length,
-      blocked: records.filter((r) => !r.eligible).length,
-      drafts: records.filter((r) => r.kind === "drafts").length,
-      publishedVersions: records.filter((r) => r.kind === "publishedVersions")
+      eligible: displayed.filter((r) => r.eligible).length,
+      blocked: displayed.filter((r) => !r.eligible).length,
+      drafts: displayed.filter((r) => r.kind === "drafts").length,
+      publishedVersions: displayed.filter((r) => r.kind === "publishedVersions")
         .length,
-      sourceVersions: records.filter((r) => r.kind === "sourceVersions").length,
-      runtimeResults: records.filter((r) => r.kind === "runtimeResults").length,
-      storageReferences: storage.length,
+      sourceVersions: displayed.filter((r) => r.kind === "sourceVersions").length,
+      runtimeResults: displayed.filter((r) => r.kind === "runtimeResults").length,
+      storageReferences: viewer ? storage.filter(ref => ref.owner_kind === "resource" && readableResources.has(ref.parent_kind + ":" + ref.owner_id)).length : storage.length,
     };
     // Includes actual reference rows, including newly arrived/out-of-order jobs.
     // Excludes wall-clock milliseconds: only eligibility boundary transitions matter.
@@ -283,18 +319,18 @@ export class ContentRetentionService {
       holds,
       classHolds,
       shares,
-      records,
+      records: records.map(({retainedBy: _display, ...record}) => record),
     });
     return {
       hash,
       policyRevision: current.revision,
       policy: current.policy,
       counts,
-      records,
+      records: includeAllRecords ? records : displayed,
     };
   }
   async previewRetention(ctx: Context) {
-    return this.run(ctx, (db) => this.preview(db, ctx.workspaceId));
+    return this.run(ctx, (db) => this.preview(db, ctx.workspaceId, ctx), true);
   }
   private async assertCandidateAccess(db: PoolClient, ctx: Context | undefined, preview: Awaited<ReturnType<ContentRetentionService["preview"]>>) {
     const eligible = preview.records.filter(r=>r.eligible);
@@ -426,7 +462,7 @@ export class ContentRetentionService {
     try {
       return await this.run(ctx, async (db) => {
         authorized = true;
-        const preview = await this.preview(db, ctx.workspaceId);
+        const preview = await this.preview(db, ctx.workspaceId, ctx, true);
         if (preview.policyRevision !== d.policyRevision)
           throw Error("STALE_VERSION");
         if (preview.hash !== d.previewHash)
@@ -583,14 +619,104 @@ export class ContentRetentionService {
     }
   }
   async receipts(ctx: Context) {
-    return this.run(ctx, async (db) => ({
-      items: (
-        await db.query(
-          "SELECT id,preview_hash,policy_revision,status,actor,details,created_at FROM content_retention_receipts WHERE workspace_id=$1 ORDER BY created_at DESC LIMIT 500",
-          [ctx.workspaceId],
-        )
-      ).rows,
-    }));
+    return this.run(ctx, async db => {
+      const canSee = granular.currentSelectionVisibility(db,ctx);
+      const items = [];
+      let before: {at:string; id:string}|undefined;
+      while (items.length < 500) {
+        const page = (await db.query(
+          `SELECT id,preview_hash,policy_revision,status,actor,details,created_at,created_at::text AS cursor_at
+           FROM content_retention_receipts WHERE workspace_id=$1 AND
+           ($2::timestamptz IS NULL OR (created_at,id) < ($2::timestamptz,$3::text))
+           ORDER BY created_at DESC,id DESC LIMIT 100`,
+          [ctx.workspaceId,before?.at ?? null,before?.id ?? ""],
+        )).rows;
+        for (const {cursor_at,...receipt} of page) {
+          // These immutable blocked receipts record exact selectors and per-selector
+          // reasons. A previous authorization cannot release them after revocation.
+          if (!receipt.details || typeof receipt.details !== "object" || Array.isArray(receipt.details)) continue;
+          if ("selection" in receipt.details || "reasons" in receipt.details) {
+            if (!(await canSee(receipt.details.selection))) continue;
+          }
+          // Historic ordinary receipts carry a workspace-wide blocked count. Current
+          // readers cannot reconstruct which old candidates they could still inspect.
+          const {blocked:_workspaceBlocked, ...details} = receipt.details;
+          items.push({...receipt, details});
+          if (items.length === 500) break;
+        }
+        if (page.length < 100) break;
+        const last=page[page.length-1];
+        before={at:last.cursor_at,id:last.id};
+      }
+      return {items};
+    }, true);
+  }
+  async previewPruning(ctx: Context, input: unknown) {
+    return this.run(ctx, (db) => granular.previewPruning(db, ctx, input), true);
+  }
+  async planPruning(ctx: Context, input: unknown) {
+    try { return await this.run(ctx, (db) => granular.planPruning(db, ctx, input)); }
+    catch (error) {
+      if (error instanceof Error && error.message === "RETENTION_SELECTION_BLOCKED")
+        await this.run(ctx, async db => {
+          const d=z.object({selection:z.unknown(),previewHash:z.string().regex(/^[a-f0-9]{64}$/),policyRevision:z.number().int().nonnegative()}).strict().parse(input);
+          const selection=granular.selectionSchema.parse({selection:d.selection}).selection;
+          const current=await granular.previewPruning(db,ctx,{selection});
+          await db.query("INSERT INTO content_retention_receipts(workspace_id,id,preview_hash,policy_revision,status,actor,details) VALUES($1,$2,$3,$4,'blocked',$5,$6)",[ctx.workspaceId,randomUUID(),d.previewHash,d.policyRevision,ctx.principalId,{code:"RETENTION_SELECTION_BLOCKED",selection,reasons:current.records.map(r=>({selection:r.selection,reasons:r.reasons})),allCopiesErased:false}]);
+          await appendOperationalAudit(db,ctx,{operation:"retention.pruning.blocked"});
+        });
+      throw error;
+    }
+  }
+  async reviewPruning(ctx: Context, input: unknown) {
+    return this.run(ctx, (db) => granular.reviewPruning(db, ctx, input));
+  }
+  async executePruning(ctx: Context, input: unknown) {
+    let admitted = false;
+    try {
+      return await this.run(ctx, async (db) => {
+        admitted = true;
+        return granular.executePruning(db, ctx, input);
+      });
+    } catch (error) {
+      if (admitted)
+        await this.run(ctx, async (db) => {
+          const d = z
+            .object({
+              planId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+              previewHash: z.string().regex(/^[a-f0-9]{64}$/),
+            })
+            .strict()
+            .safeParse(input);
+          if (!d.success) return;
+          const plan = (
+            await db.query(
+              "SELECT policy_revision FROM content_retention_plans WHERE workspace_id=$1 AND id=$2 AND requested_by=$3",
+              [ctx.workspaceId, d.data.planId, ctx.principalId],
+            )
+          ).rows[0];
+          if (!plan) return;
+          const code =
+            error instanceof Error && /^[A-Z_]+$/.test(error.message)
+              ? error.message
+              : "RETENTION_EXECUTION_FAILED";
+          await db.query(
+            "INSERT INTO content_retention_receipts(workspace_id,id,preview_hash,policy_revision,status,actor,details) VALUES($1,$2,$3,$4,'failed',$5,$6)",
+            [
+              ctx.workspaceId,
+              randomUUID(),
+              d.data.previewHash,
+              plan.policy_revision,
+              ctx.principalId,
+              { planId: d.data.planId, code, allCopiesErased: false },
+            ],
+          );
+        });
+      throw error;
+    }
+  }
+  async listPruning(ctx: Context) {
+    return this.run(ctx, (db) => granular.listPruning(db, ctx), true);
   }
   async replayRetirements(db: PoolClient, workspaceId: string) {
     return replayRetentionTombstones(db, workspaceId);
