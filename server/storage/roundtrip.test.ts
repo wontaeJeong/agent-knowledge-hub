@@ -479,6 +479,30 @@ test("v2 default personal parent remains a valid absent parent dependency and pu
   }
 });
 
+test("archived merge decisions and imported operational evidence retain destination dependencies", async () => {
+  const { historicalReferences } = await import("./roundtrip");
+  const snapshot = { workflowData: { replacementId: "original-target" } };
+  const refs = historicalReferences({
+    snapshots:[{snapshot}],
+    events:[{before_snapshot:snapshot,after_snapshot:{workflowData:{replacementId:"new-target"}}}],
+    importedEvidence:[{page:{data:{},versions:[],operational:{data:{replacementId:"imported-target"}}}}],
+  });
+  expect(refs.pageIds.sort()).toEqual(["imported-target","new-target","original-target"]);
+});
+
+test("a complete export requires current permission on the merged destination of the old document", async () => {
+  const f = await setup();
+  try {
+    await tree(f);
+    await f.pool.query("UPDATE workflow_document_state SET data=data || $2::jsonb WHERE workspace_id=$1 AND page_id='topic'",
+      [f.workspaceId,{replacementId:"child",reason:"통합 검토"}]);
+    const archive = await f.storage.export(f.editor, { pageIds:["topic"] });
+    expect(archive.pages.map(p=>p.id)).toContain("child");
+    await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='page' AND resource_id='child' AND principal_id='editor'",[f.workspaceId]);
+    await expect(f.storage.export(f.editor,{pageIds:["topic"]})).rejects.toThrow("NOT_FOUND");
+  } finally { await f.close(); }
+});
+
 test("export refuses inaccessible historical parents even when the current tree is detached", async () => {
   const f = await setup();
   try {
