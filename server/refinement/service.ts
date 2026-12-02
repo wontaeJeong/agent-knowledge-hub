@@ -1448,8 +1448,8 @@ export class RefinementService {
               .object({ page_id: id, version: z.number().int().positive() })
               .strict(),
           )
-          .min(1)
           .max(100),
+        knowledge_status: z.literal("not_found").optional(),
         result: z.enum(["success", "failure", "unknown"]),
         observations: z.string().min(1).max(100000),
         evidence: z
@@ -1469,6 +1469,7 @@ export class RefinementService {
         independentExecution: z.literal(false),
       })
       .strict()
+      .refine(d => d.knowledge_status === "not_found" ? d.used_versions.length === 0 : d.used_versions.length > 0)
       .parse(row.rows[0].data);
     if (row.rows[0].result !== d.result) throw Error("EVIDENCE_INVALID");
     const roots = new Map<

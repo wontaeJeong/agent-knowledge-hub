@@ -262,7 +262,10 @@ export function createRuntimeHandler(options: {
       const c7Operation=credential?await structureCredentialOperation(options.pool,credential):null;
       if(c7Operation && !(req.method==="POST" && ["/mcp",`/api/v1/convenience/pages/${c7Operation}`].includes(path)))throw Error("FORBIDDEN");
       if (credential) {
-        if (options.jobs) await options.jobs.revalidateCredential(credential);
+        if (options.jobs) await options.jobs.revalidateCredential(
+          credential,
+          req.method === "POST" && ["/api/v1/agent/outcomes", "/api/v1/agent/mcp"].includes(path),
+        );
         else if (
           (
             await options.pool.query(

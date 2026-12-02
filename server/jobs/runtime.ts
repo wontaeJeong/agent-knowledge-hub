@@ -1425,7 +1425,7 @@ export function createRuntimeJobs(
       directoryProviderId: options.directoryProviderId ?? null,
       semanticLintConfigured: !!options.semanticLint,
     }),
-    revalidateCredential: async (ctx: Context): Promise<void> => {
+    revalidateCredential: async (ctx: Context, allowReportScope = false): Promise<void> => {
       Object.freeze(ctx);
       if (!ctx.credentialId) throw Error("UNAUTHENTICATED");
       const actor = (
@@ -1452,7 +1452,7 @@ export function createRuntimeJobs(
         await authority.refresh(identity);
       await transaction(pool, ctx.workspaceId, async (db) => {
         if (actor.kind === "service" || internal)
-          await authority.resolve(db, identity);
+          await authority.resolve(db, identity, allowReportScope);
         else {
           const access = await effectiveAccess(db, ctx);
           if (!access.role) throw Error("UNAUTHENTICATED");
