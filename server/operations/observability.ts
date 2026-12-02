@@ -1,3 +1,4 @@
+import { assertSchemaCurrent } from "../database";
 import type { Pool } from "pg";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
@@ -14,6 +15,7 @@ export async function operationalTelemetry(pool: Pool) {
  (SELECT count(*) FROM durable_jobs WHERE status IN ('queued','running','cancel_requested'))::text AS queue_depth,
  (SELECT count(*) FROM durable_jobs WHERE status='running' AND lease_until<now())::text AS expired_leases,
  (SELECT max(completed_at) FROM operations_backups WHERE status='complete') AS last_backup,
+ (SELECT extract(epoch FROM now()-min(created_at)) FROM operations_alert_outbox WHERE state<>'sent') AS oldest_alert_seconds,
  (SELECT sum(input_tokens) FROM durable_model_calls) AS input_tokens,
  (SELECT sum(output_tokens) FROM durable_model_calls) AS output_tokens,
  (SELECT sum(cost_micros) FROM durable_model_calls) AS cost_micros,
@@ -40,6 +42,7 @@ export async function operationalTelemetry(pool: Pool) {
     importExpiredLeases = Number(native.expired);
   }
   return {
+    oldestAlertSeconds: Number(r.oldest_alert_seconds ?? 0),
     databaseBytes: Number(r.bytes),
     queueDepth: Number(r.queue_depth) + importQueueDepth,
     expiredLeases: Number(r.expired_leases) + importExpiredLeases,
@@ -55,6 +58,22 @@ export async function operationalTelemetry(pool: Pool) {
     requestP95Ms: r.request_p95_ms === null ? null : Number(r.request_p95_ms),
   };
 }
+export async function databaseReady(pool: Pool) {
+  const db = await pool.connect();
+  try {
+    await assertSchemaCurrent(db, true);
+  } catch (error) {
+    db.release(true);
+    throw error;
+  }
+  db.release();
+  return true;
+}
+
+export interface TelemetrySample {
+  capturedAt: number;
+  value: Awaited<ReturnType<typeof operationalTelemetry>> | null;
+}
 export interface ProbeConfig {
   pool: Pool;
   shutdown: ShutdownController;
@@ -63,6 +82,8 @@ export interface ProbeConfig {
   contentDirectory: string;
   minimumAvailableBytes: number;
   maxBackupAgeMs?: number;
+  telemetry?: TelemetrySample;
+  telemetryPool?: Pool;
 }
 export function operationsProbeHandler(c: ProbeConfig) {
   return async function handleOperationsProbe(
@@ -91,32 +112,31 @@ export function operationsProbeHandler(c: ProbeConfig) {
         res.end();
         return true;
       }
-    let t: Awaited<ReturnType<typeof operationalTelemetry>> | null = null;
-    try {
-      t = await operationalTelemetry(c.pool);
-    } catch {}
+    if (path === "/readyz") {
+      const ready = !c.shutdown.draining && await databaseReady(c.pool).catch(() => false);
+      res.writeHead(ready ? 200 : 503, {
+        "content-type": "application/json", "cache-control": "no-store",
+      });
+      res.end(JSON.stringify({ ready }));
+      return true;
+    }
+    const t = c.telemetry?.value;
     const health = await healthSnapshot({
-      database: async () => t !== null,
-      model: path === "/readyz" ? async () => null : c.modelProbe,
+      database: () => databaseReady(c.pool),
+      model: c.modelProbe,
       queue: async () => t?.queueDepth ?? null,
       backup: async () => t?.lastBackup ?? null,
       draining: c.shutdown.draining,
       maxBackupAgeMs: c.maxBackupAgeMs,
     });
-    if (path === "/readyz") {
-      res.writeHead(health.ready ? 200 : 503, {
-        "content-type": "application/json",
-        "cache-control": "no-store",
-      });
-      res.end(JSON.stringify({ ready: health.ready }));
-      return true;
-    }
     const capacity = await capacitySnapshot(
       c.contentDirectory,
       c.minimumAvailableBytes,
     );
     let text = metricsText(health);
     for (const [name, value] of Object.entries({
+      oldest_pending_alert_seconds: t?.oldestAlertSeconds ?? null,
+      telemetry_age_seconds: c.telemetry?.capturedAt ? Math.max(0, (Date.now() - c.telemetry.capturedAt) / 1000) : null,
       database_bytes: t?.databaseBytes ?? null,
       expired_leases: t?.expiredLeases ?? null,
       durable_queue_depth: t?.durableQueueDepth ?? null,
@@ -160,10 +180,14 @@ export async function monitorOnce(
     throw Error("INVALID_ALERT_THRESHOLDS");
   let t: Awaited<ReturnType<typeof operationalTelemetry>> | null = null;
   try {
-    t = await operationalTelemetry(c.pool);
+    t = await operationalTelemetry(c.telemetryPool ?? c.pool);
   } catch {}
+  if (c.telemetry) {
+    c.telemetry.value = t;
+    if (t) c.telemetry.capturedAt = Date.now();
+  }
   const health = await healthSnapshot({
-    database: async () => t !== null,
+    database: () => databaseReady(c.pool),
     model: c.modelProbe,
     queue: async () => t?.queueDepth ?? null,
     backup: async () => t?.lastBackup ?? null,
@@ -176,6 +200,7 @@ export async function monitorOnce(
     ),
     codes: string[] = [];
   if (!health.database) codes.push("DATABASE_UNAVAILABLE");
+  else if (!t) codes.push("TELEMETRY_UNAVAILABLE");
   if (health.model === false) codes.push("MODEL_UNAVAILABLE");
   if (health.backupHealthy !== true)
     codes.push(
