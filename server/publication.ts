@@ -1,3 +1,7 @@
+import {
+  authorityComparisons,
+  type AuthorityComparison,
+} from "./refinement/authority";
 import { publishedReferences, replacePublishedLinks } from "./convenience/links";
 import { effectiveReferenceIds, referenceOrigin } from "./workflows/references";
 import { createHash } from "node:crypto";
@@ -80,8 +84,14 @@ const batchHash = ({
   reviewFeedback?: { reason: string; recordedAt: string; recordedBy: string };
 }) => digest(content);
 type RuntimeBatch = Batch & {
+  authorityComparisons?: AuthorityComparison[];
+  candidates?: ProposalCandidate[];
+  authoritySelectedSourceIds?: string[];
   referenceOrigin?: string;
-  versionMetadataChanges?: {pageId:string;relationChanges?:{induced:string[]}}[];
+  versionMetadataChanges?: {
+    pageId: string;
+    relationChanges?: { induced: string[] };
+  }[];
   reviewFeedback?: { reason: string; recordedBy: string; recordedAt: string };
   producer?: NonNullable<import("../src/domain/types").Version["producer"]>;
   responsibleUserId?: string;
@@ -93,6 +103,16 @@ type RuntimeBatch = Batch & {
   inputEnvelope?: InputEnvelope;
 };
 
+function authorityApplies(batch: RuntimeBatch) {
+  return (
+    batch.mode === "model" ||
+    Boolean(batch.importRunId) ||
+    Boolean(batch.authorityComparisons?.some((item) => item.humanExceptionReason)) ||
+    ["structural", "api-submission", "import"].includes(
+      batch.producer?.kind ?? "",
+    )
+  );
+}
 /** Model answer reintegration must never modify a page currently marked protected. */
 export async function assertUnprotectedModelTargets(
   db: PoolClient,
@@ -285,6 +305,7 @@ export async function propose(
     answerId?: string;
     candidates?: ProposalCandidate[];
     evolutionReason?: string;
+    humanExceptionReason?: string;
     inputEnvelope?: InputEnvelope;
     requestAuthorizationPending?: boolean;
     producer?: NonNullable<import("../src/domain/types").Version["producer"]>;
@@ -459,6 +480,24 @@ export async function propose(
       } catch {
         throw Error("VALIDATION_FAILED");
       }
+      const humanReason = !ctx.agent && !ctx.credentialId && options?.producer?.kind === "user-submission"
+        ? options.humanExceptionReason : undefined;
+      if (humanReason || authorityApplies(batch as RuntimeBatch)) {
+        const comparison = await authorityComparisons(
+          db,
+          ctx.workspaceId,
+          state,
+          updates,
+          sourceIds,
+          options?.candidates,
+          humanReason,
+        );
+        if (comparison.length)
+          Object.assign(batch, {
+            authorityComparisons: comparison,
+            authoritySelectedSourceIds: [...new Set(sourceIds)].sort(),
+          });
+      }
       const hash = batchHash(batch);
       await db.query("INSERT INTO batches VALUES($1,$2,$3,$4)", [
         ctx.workspaceId,
@@ -511,6 +550,7 @@ async function checkedBatch(
   ctx: Context,
   id: string,
   hash: string,
+  enforceAuthority = false,
 ) {
   if ((await membership(db, ctx)) !== "reviewer") throw Error("FORBIDDEN");
   const r = await db.query(
@@ -703,6 +743,34 @@ async function checkedBatch(
     true,
     projections,
   );
+  if (
+    enforceAuthority &&
+    batch.status !== "published" &&
+    authorityApplies(batch as RuntimeBatch) &&
+    ((batch as RuntimeBatch).authorityComparisons?.length ||
+      (
+        await db.query(
+          "SELECT 1 FROM refinement_authority_policies WHERE workspace_id=$1 LIMIT 1",
+          [ctx.workspaceId],
+        )
+      ).rowCount)
+  ) {
+    const pinned = (batch as RuntimeBatch).authorityComparisons ?? [];
+    const fresh = await authorityComparisons(
+      db,
+      ctx.workspaceId,
+      await loadState(db, ctx.workspaceId),
+      batch.updates,
+      (batch as RuntimeBatch).authoritySelectedSourceIds ??
+        batch.snapshots.map((s) => s.id),
+      (batch as RuntimeBatch).candidates,
+      pinned.find((item) => item.humanExceptionReason)?.humanExceptionReason,
+    );
+    if (digest(fresh) !== digest(pinned)) throw Error("APPROVAL_STALE");
+    if (fresh.some((c) => c.needsHumanProposal &&
+      (!c.humanExceptionReason || (batch as RuntimeBatch).proposedBy === ctx.principalId)))
+      throw Error("AUTHORITY_REVIEW_REQUIRED");
+  }
   if (hash !== r.rows[0].hash || hash !== batchHash(batch))
     throw Error("APPROVAL_STALE");
   return batch;
@@ -871,6 +939,9 @@ export async function authorizedChangesetDetailDb(
   const sourceIds = [
     ...new Set([
       ...(batch.snapshots ?? []).map((s) => s.id),
+      ...(batch.authorityComparisons ?? []).flatMap((c) =>
+        [...c.baseline, ...c.proposed].map((s) => s.id),
+      ),
       ...batch.updates.flatMap((d) => d.sourceIds),
       ...(batch.inputEnvelope?.sourceIds ?? []),
     ]),
@@ -900,11 +971,21 @@ export async function authorizedChangesetDetailDb(
       hash: row.hash,
       status: batch.status,
       updates: batch.updates,
-      ...(batch.versionMetadataChanges ? {restoreRelationChanges:batch.versionMetadataChanges
-        .filter(p=>p.relationChanges?.induced.length)
-        .map(p=>({pageId:p.pageId,relationChanges:{induced:p.relationChanges!.induced}}))} : {}),
+      ...(batch.versionMetadataChanges
+        ? {
+            restoreRelationChanges: batch.versionMetadataChanges
+              .filter((p) => p.relationChanges?.induced.length)
+              .map((p) => ({
+                pageId: p.pageId,
+                relationChanges: { induced: p.relationChanges!.induced },
+              })),
+          }
+        : {}),
       proposedBy: row.author_id ?? batch.proposedBy,
       readOnly: own || !["pending", "approved"].includes(batch.status),
+      ...(batch.authorityComparisons
+        ? { authorityComparisons: batch.authorityComparisons }
+        : {}),
       ...(batch.reviewFeedback ? { reviewFeedback: batch.reviewFeedback } : {}),
     },
   };
@@ -932,7 +1013,7 @@ export async function approve(
     pool,
     ctx.workspaceId,
     async (db) => {
-      await checkedBatch(db, ctx, id, hash);
+      await checkedBatch(db, ctx, id, hash, true);
       const qualification = await reviewQualification(db, ctx, id, true);
       const state = await loadState(db, ctx.workspaceId);
       // Additional reviewers and re-review after a policy change sign the same fixed content.
@@ -1003,7 +1084,7 @@ export async function preparePublicationDb(
   key: string,
 ) {
   if (!key.trim() || key.length > 200) throw Error("VALIDATION_FAILED");
-  const batch = await checkedBatch(db, ctx, id, hash);
+  const batch = await checkedBatch(db, ctx, id, hash, true);
   const qualification = await reviewQualification(db, ctx, id, false);
   const requestHash = digest([id, hash]);
   const replay = await db.query(

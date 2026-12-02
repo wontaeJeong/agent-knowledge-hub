@@ -64,6 +64,10 @@
 
 기존 비관리자 작성자 화면은 본인만 독자로 표시했고 이전 검토자를 요청에 남겼다. 입력을 읽을 수 없는 팀원과 철회 후 승인을 포함한 DB 시험, 검토자를 바꾸는 화면 시험을 고정했다. 회귀는 수정 뒤 통과했다. 공간·원본 범위가 같아야 하는 제약과 발행 전 별도 승인을 유지한다.
 
+### 2026-12-02 — 서버 런타임 파일 누락과 이미지 회귀 검사
+
+릴리스 01. 분리된 PostgreSQL에서 수정 전 최종 이미지의 마이그레이션이 DB 접근 전에 `ERR_MODULE_NOT_FOUND`로 종료됐다. 최종 stage가 서버에서 쓰는 운영 그래프·평가 모듈과 진입 경로 상수를 누락했고 기존 CI는 정적 이미지 HTTP만 검사했다. 이미지와 실제 시작 명령을 CI에 연결했다. 최초 로컬 시험은 Colima에 공유되지 않은 임시 경로의 TLS fixture 때문에 실패해 이미 공유된 작업공간의 이웃 경로에서 생성·정리하도록 바꿨다. Docker에서 빈 DB와 v147 이관·인증 읽기를 통과했다. 운영 registry digest 인수는 남아 있다.
+
 ### 2026-11-18 — 같은 저장 보기 예시를 다시 선택하면 폐기한 입력이 남음
 
 - C11 독립 리뷰에서 ‘최근 변경’의 이름과 조건을 고친 뒤 같은 예시 선택과 폐기를 수락해도 이전 입력 두 개가 남았다. API 쓰기가 발생하기 전 편집 폼에서 재현됐다.
@@ -103,6 +107,10 @@
 - 법정 보류 중에 소유자 삭제가 성공했다. 일반 변경 경로가 법정 보류를 확인하지 않아 기존 자유 입력을 잃을 수 있었다. 소유자와 기준 revision을 검사한 뒤 같은 트랜잭션에서 보류를 확인한다. 실제 PostgreSQL에서 일반 삭제와 전체 공간 법정 삭제가 모두 거부되고, 보류 해제 후 정의와 영수증이 제거됐다.
 - 개인 목록에 저장 보기 링크를 중복해서 추가하면서 기존 문서 링크 순서와 초점 회복 테스트 12개가 실패했다. 개인 목록의 기존 마크업을 복원하고 PersonalLibrary의 섹션 분기로 연결했다. 전체 프런트엔드 회귀 554개가 통과했다.
 - 상위 문서 권한 테스트가 정본 열 대신 메타데이터 JSON에 부모를 넣어 계층을 만들지 못했다. 실제 `workflow_document_state.parent_id`로 부모·자식을 연결한 뒤 권한 회수 전 1건, 회수 후 0건을 확인했다. 초기 DTO 유니언과 테스트 Promise 타입 오류도 명시적 명령 구분과 fixture 응답 타입으로 고쳤다.
+
+### 2026-12-02 — STG 희망 이미지와 복원 디렉터리 잔존
+
+릴리스 05. 기존 승격 조건은 STG 희망 이미지만 읽어 실패 세대를 구분하지 못했고 verify-restore는 정상 검증 후 DB만 정리하고 복원 파일을 남겼다. 세대·업무 읽기·독립 복원 근거를 연결하고 평문 전체를 기본 정리한다. 첫 훈련 시 합성 독자의 membership 누락이 FK에 거절됐고, 기본 16GiB 평문 예산은 로컬 여유 용량 가드에 거절됐다. 실제 membership을 먼저 생성하고 작은 fixture에 32MiB 한도를 명시한 후 두 DB 클러스터에서 성공했다. 초기 승격 가드에서 RPO 15분을 복원 훈련에도 적용한 오류는 2시간 복원·별도 새 사본 회귀로 수정했다. 사이트별 담당자 훈련과 독립 보관 경로 검증은 남는다.
 
 ### 2026-11-18 — PR 76 PostgreSQL 전체 CI의 20분 한도
 
@@ -213,6 +221,15 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - native RED5(목록2/fence3)를 확인하고 기존 GET의 bounded continuation/exact lookup 및 기존 fence 적용으로 수정했다. 초기 경계 시험은 Vitest에서 제거된 test(name,fn,options) signature, LegacyAccessService import, 수십 실제 요청의 기본5초 budget으로 실패했다. options 위치·canonical index import·해당 다량 요청 시험만30/60초로 정정했다. 실패 로그 c6-finalwave-*를 보존하며 no-tests/type failure를 GREEN으로 세지 않는다.
 - 첫 실제 capture는 Next의 native disabled blur가 body로 이동한 뒤 focus 복구를 놓쳤다. JSDOM은 disabled button.blur도 무시하여 첫 재현 fixture가 실패했고, 실제 Chromium blur를 enabled→blur→disabled로 명시 모사해 의도한 null-focus RED를 확인했다. pending 중 새로운 outside focus/pointer/window blur/pagehide만 취소하고 current DOM queue로 복구하도록 수정했다. empty는 통과했지만 stale-error focus는 추가 RED였고 같은 경계로 보완했다. focus 없는 programmatic click/disabled 외부 input을 의도로 취급한 fixture도 실제 focusable 외부 버튼과 선행 focus로 바로잡았다.
 - 중간 fullcheck424/native249는 첫 capture 이전 bytes다. 실제 focus 제품 변경 후 client26/fullcheck429를 다시 검증했으며 backend 동일249는 반복하지 않았다. 실제 final capture/runtime/manifest/cleanup과 현재 최종 숫자는 evidence/report에 별도 확정한다. 합성 실행은 운영/품질 인수를 뜻하지 않는다.
+
+### 2026-12-02 — 릴리즈 18 제안 입력 고정과 정련 조회·보존 호환
+
+- 최초 재판정이 모든 스냅숏을 사용해 기존 문서의 근거가 선택된 반증에 섞였다. 변경집합에 실제 선택 집합을 고정했다. 여러 등급이 함께 인용되면 약한 반증도 별도 검토한다.
+- 초기 UI의 정련 문서 형식이 고정 버전 DTO와 달라 타입 검사가 실패했다. 기존 요약·전체 형식을 모두 수용했다. 최초 수동 예외 시험은 승인 대기안과 충돌했다. 기존 반려 절차를 거쳐 실제 편집 제안 경로를 사용한다.
+- 독립 검토에서 같은 원본 ID의 v2 분류가 이전 v1 분류 조회를 가리는 경우가 확인됐다. 고정된 해시별 최신 판정과 발행 당시 원본 스냅숏을 사용한다. 합성 원본 두 버전/재분류와 약한 새 판본의 제안 거절을 실제 DB에서 검사한다.
+- 이력이 없는 초기 문서에서는 현재 원본의 새 등급이 과거 등급처럼 표시되고 동급 제안이 승격될 수 있었다. 서로 다른 두 판본을 실제 DB에서 대조하고, 발행 스냅숏이 없는 기준에는 현재 참조 표시와 최상위 이외 근거의 별도 사람 검토를 적용했다.
+- 정련의 기존 authority 문자열과 같은 이름을 써서 시점별 조회에서 새 근거 등급이 가려졌다. evidenceAuthority로 분리하고 기존 검토 후보 값과 새 이력의 동시 보존을 검사한다.
+- 새 테이블이 보존 인벤토리의 분류에 빠져 예약 발행·삭제 통합 시험이 실패했다. 두 테이블과 비공개 문구의 해시 투영, 법정 삭제 처리를 추가했다. [검사 범위와 한계](ui-validation/2026-12-02-domain-authority/README.md)
 
 ### 2026-12-02 — 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
 

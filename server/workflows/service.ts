@@ -553,6 +553,7 @@ export class WorkflowService {
         referenceOrigin: this.origin,
         expectedStateHash: prepared.fingerprint,
         inputEnvelope: prepared.envelope,
+        humanExceptionReason: edit.reason,
         producer: {
           kind: ctx.credentialId ? "api-submission" : "user-submission",
           principalId: ctx.principalId,
