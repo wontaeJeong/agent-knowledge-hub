@@ -3,24 +3,30 @@ import { readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { acquireSharedMutationGate } from "./operations/gate.ts";
 
-/** Read-only compatibility gate: the web process must never apply migrations. */
-export async function assertSchemaCurrent(pool: Pool): Promise<void> {
+const migrationDirectory = new URL("./migrations/", import.meta.url);
+async function migrationManifest() {
+  const names = (await readdir(migrationDirectory)).filter(name => /^\d+-.*\.sql$/.test(name));
+  return Promise.all(names.map(async name => ({
+    version: Number(name.split("-")[0]),
+    hash: createHash("sha256").update(await readFile(new URL(name, migrationDirectory))).digest("hex"),
+  })));
+}
+let manifest: ReturnType<typeof migrationManifest> | undefined;
+
+/** Compare live DB state each time. The release image's local SQL files are immutable. */
+export async function assertSchemaCurrent(
+  pool: Pick<Pool, "query">, checkQuarantine = false,
+): Promise<void> {
   try {
-    const directory = new URL("./migrations/", import.meta.url);
-    const expected = await Promise.all(
-      (await readdir(directory))
-        .filter((n) => /^\d+-.*\.sql$/.test(n))
-        .sort()
-        .map(async (name) => ({
-          version: Number(name.split("-")[0]),
-          hash: createHash("sha256")
-            .update(await readFile(new URL(name, directory), "utf8"))
-            .digest("hex"),
-        })),
-    );
-    const actual = await pool.query(
-      "SELECT version,hash FROM schema_migrations",
-    );
+    const expected = await (manifest ??= migrationManifest());
+    const filter = checkQuarantine
+      ? " WHERE NOT EXISTS (SELECT 1 FROM operations_tombstones WHERE id='restore-quarantine')"
+      : "";
+    const query = {
+      text: "SELECT version,hash FROM schema_migrations" + filter + " LIMIT $1",
+      values: [expected.length + 1], query_timeout: 1500,
+    };
+    const actual = await pool.query(query);
     if (
       actual.rows.length !== expected.length ||
       expected.some(
