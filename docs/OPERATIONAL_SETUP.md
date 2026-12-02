@@ -121,7 +121,7 @@ node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
 node scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg --apply
 
 # STG의 실사용 SSO 로그인/권한/모델/Ingress/CNI/백업·복원/합성 부하 인수 후
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod --apply --approve-prod
+node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod --apply --approve-prod --stage-evidence="$STG_EVIDENCE" --prod-backup="$PROD_RESTORE_RECEIPT"
 ```
 
 운영 스크립트는 리소스가 실제 네임스페이스 1곳을 가리키는지, 기본 격리·허용 네트워크 정책·리소스 제한·TLS·이미지 digest/앱 1·DB 1 상태인지 정적으로 확인한다. `--apply` 때 **대상 컨텍스트/네임스페이스의 Secret 존재와 DB URL의 역할·목적지·비밀번호 분리**를 먼저 확인한다. PROD는 같은 컨텍스트의 STG Deployment App 이미지 digest와 다르면 차단한다. 이후 인프라 적용→DB StatefulSet 준비→**별도 migration Job 성공**→App 배포/rollout 순서로 실행한다. Migration Job은 서버와 같은 이미지·네트워크 경계에서 `migrate:server`를 실행하되 DATABASE_URL과 선택적 ACCESS_BOOTSTRAP_JSON만 참조한다. 전체 앱 Secret/envFrom·모델/감사 키·운영 PVC·probe는 상속하지 않는다. 실패하면 새 App 배포를 진행하지 않는다.
@@ -138,17 +138,41 @@ CI에서는 비밀 없이 `deploy/fixtures/site-ci-*.json`만 렌더링하여 �
 - `modelEgress`는 네트워크 허용일 뿐 원본 반출 승인이 아니다. 선택적 `modelTransmissionDestinations`는 신뢰된 운영자가 리뷰한 전체 registry 배열(`id`, 정확한 최종 `url`, `purposes`, 명시적 `classifications`, `active`)이며 기본값은 `[]`다. 선택적 `modelDestinationId`는 그중 활성 항목을 선택한다. URL에는 자격증명/query/fragment를 넣지 않는다. 원본별 인간 Admin 승인·현재 권한/원본 상한·정확한 목적지/입력 계보 검사는 별도로 필요하며 업로드나 전역 모델 연결이 이를 승인하지 않는다.
 - `node scripts/k8s/test.mjs`는 native Kind + 전용 DB가 필요한 `operations-backup-db.test.mjs`만 명시적으로 미실행 처리하고 나머지 K8s/operations 단위를 모두 실행한다. 이 CI job은 native Kind 백업/복원 인수 근거가 아니다.
 
-## DB 백업과 폐기용 복원 검증
+## 승격 근거와 격리 복원
+
+STG의 특정 Deployment UID·세대가 동일 digest에서 관측되고, 단일 replica가 updated·ready·available이어야 한다. 승격 담당자가 생성한 immutable ConfigMap에는 사본으로 시험한 DB·파일 백업, **그 digest를 pull한 최종 이미지**의 신규·업그레이드 기동 검사, 인증된 canary 문서의 실제 버전 읽기 결과가 연결된다. 이 ConfigMap을 생성할 권한은 신뢰한 검증 담당자에게만 부여한다. PROD 승인은 별도 권한으로 수행한다. 승인 전 해당 PVC의 기존 PROD 데이터에 대해서도 최근에 격리 복원한 독립 사본이 필요하다. 기본 유효 시간은 캡처부터 15분이다. 시간이 지나면 새 백업·검사 기록으로 갱신한다.
+
+### 백업 생성과 복원 시험
+
+1. 원본 사이트의 백업 역할로 접속할 `DATABASE_URL`, 읽기 전용 blob 저장소 `CONTENT_DIRECTORY`, 독립 쓰기 대상 디렉터리를 준비한다. 대상 경로가 서로 겹치지 않아야 한다. 비밀 저장소에서 `AGENT_KNOWLEDGE_HUB_BACKUP_KEY`와 `BACKUP_KEY_ID`를 공급한다. 모든 변경 경로가 같은 mutation gate를 사용하는지 확인한 뒤 `BACKUP_MUTATION_GATE_CONFIRMED=true`를 설정한다. 충분한 여유 공간을 확인하고 `BACKUP_MAX_PLAINTEXT_BYTES`를 정한다.
+2. `node scripts/k8s/backup.mjs "$CONTEXT" "$NAMESPACE" "$INDEPENDENT_BACKUP_MOUNT"`를 실행한다. 기본 AKH3 아카이브는 DB 덤프와 참조 blob을 함께 암호화한다. 백업 원장에 기록한 ID·완료 시각과 SHA-256을 보관한다.
+3. 복원 직전 원본에서 `AUDIT_EXPORT_KEY`, `AUDIT_SIGNING_KEY`를 공급하고 `node --import tsx scripts/k8s/operations-recovery-ledger.mts "$RECOVERY_LEDGER_FILE"`를 실행한다. 삭제와 최신 접근 제한이 포함된 서명·암호화 원장은 독립 보관한다.
+4. 원본과 PostgreSQL system identifier가 다른 격리 클러스터를 준비한다. 제품 트래픽을 차단한다. 폐기용 DB를 만들 수 있는 전용 `knowledge_restore` 로그인에 maintenance DB `postgres`에서 `pg_control_system()` 실행 권한을 부여한다. 승인된 터널을 루프백 주소에 열어 이 역할의 `DATABASE_URL`을 `127.0.0.1:포트/postgres`로 설정한다. 원본 버전을 지원하는 createdb, dropdb, pg_restore, psql을 PATH에 둔다.
+5. 복원 프로세스에 아카이브 키링 `BACKUP_KEYS_JSON`, 두 감사 키, `RECOVERY_LEDGER_FILE`, 전용 사설 임시 디렉터리 `RESTORE_STAGING_DIRECTORY`, 아카이브와 같은 바이트 상한, `RESTORE_TARGET=ISOLATED_RECOVERY_CLUSTER`, 새 `RESTORE_RECEIPT_FILE` 경로를 공급한다. `node scripts/k8s/verify-restore.mjs "$ARCHIVE"`가 빈 격리 DB를 생성하고 원장·ACL·삭제를 재적용하며 blob 해시·크기와 복원 가능성을 확인한다. 기본 경로는 DB·평문 staging·복원 파일 정리를 끝낸 뒤에만 영수증을 쓴다. 기존 포맷 사본은 여전히 복원할 수 있다. 캡처 시각과 원본 식별자가 없는 사본에는 승격 영수증을 발급하지 않는다.
+6. 사이트별로 백업 일관성 시각 `capturedAt`, 장애 발생 시각, 검증 완료 시각, 현재 접근 정책을 대조한 서비스 정상화 시각을 남긴다. 장애 발생부터 일관성 시각까지의 차이가 손실 가능 구간이며 복구 완료까지 걸린 시간이 실측 RTO다. 영수증의 `restoreMs`는 폐기용 복원과 정리에 걸린 부분 시간이다.
+
+### STG 확인과 수동 PROD 승인
+
+STG의 canary는 읽기 권한이 있는 고정 문서다. 운영자는 셸 인자에 넣지 않는 전용 읽기 토큰 `AKH_STAGE_SMOKE_TOKEN`을 설정한다. 스크립트가 STG DB의 완료 백업 ID·checksum·원본 식별자를 대조하고 빈 DB 및 이전 스키마에서 이미지를 검사한다. STG HTTPS 경로에서 익명 401과 인증 문서 읽기의 ID·버전을 확인한 뒤 세대를 다시 검사한다.
 
 ```sh
-# 키는 운영 비밀 저장소에서 환경으로 공급한다. 키와 백업은 분리 보관한다.
-node scripts/k8s/backup.mjs kind-knowledge-hub-dev agent-knowledge-hub-local /external/private-backups
-node scripts/k8s/verify-restore.mjs /external/private-backups/knowledge-TIMESTAMP.akh-backup
+node scripts/k8s/record-stage-evidence.mjs "$CONTEXT" "$STG_RESTORE_RECEIPT" "$CANARY_PAGE_ID"
+node scripts/k8s/deploy-site.mjs "$CONTEXT" prod deploy/sites/prod --apply --approve-prod \
+  --stage-evidence="$STG_EVIDENCE" --prod-backup="$PROD_RESTORE_RECEIPT"
 ```
 
-환경 `AGENT_KNOWLEDGE_HUB_BACKUP_KEY`는32자 이상이어야 한다. AES-256-GCM+scrypt로 pg_dump를 암호화하고 SHA-256 manifest를 별도로 저장한다. 잘못된 키/변조는 거부한다. 파일·폴더는0600/0700이며 키를 명령행 인자로 받지 않는다. 복원 검증은 로컬 cluster에 직접 생성한 임시 DB에만 복원하고 그것만 정리한다. 기존 운영 DB를 덮어쓰지 않는다.
+첫 명령 마지막 줄의 ConfigMap 이름을 `STG_EVIDENCE`로 전달한다. PROD 데이터가 없는 최초 설치에서는 `--prod-backup`을 생략할 수 있다. 실패한 세대·만료한 검증·기존 PROD와 다른 사본은 최초 변경 전에 차단된다.
 
-현재 도구는 **DB 백업/로컬 복원 검증**이다. 새 편입 원본은 제한된 DB bytea 조각이므로 이 DB 백업에 포함되며, 향후 외부 객체 저장소 어댑터를 붙이면 별도 원자성/복원 경계가 필요하다. 외부 blob과 일관된 manifest·독립 스토리지 자동 보관·스케줄/보관·삭제 tombstone 재적용·사내 복원 시간 측정까지 제공됐다고 주장하지 않는다. 같은 디스크의 파일/PVC만으로 운영 백업 완료가 아니다. 실제 운영 인수에서 이 미충족 조건을 해결해야 한다.
+### 앱 복귀 또는 격리 복구
+
+기존 서버는 전체 마이그레이션 지문이 정확히 일치할 때만 읽기를 허용한다. 변경 전후 차이가 있으면 점검 창에서 기존 앱·작업자를 중지하고 DB를 이관한다. 복귀 후보 digest의 실제 런타임을 DB에 접근할 수 있는 승인된 일회성 컨테이너에서 아래처럼 읽기 전용으로 검사한다. 공급한 DB 역할은 점검 전용 조회 자격이다.
+
+```sh
+docker run --rm --network "$APPROVED_DB_NETWORK" -e DATABASE_URL "$PREVIOUS_IMAGE_DIGEST" \
+  node --import tsx --input-type=module -e 'import { Pool } from "pg"; import { assertSchemaCurrent } from "./server/database.ts"; import { assertOperationalStartup } from "./server/operations/recovery.ts"; const p=new Pool({connectionString:process.env.DATABASE_URL}); try { await assertSchemaCurrent(p); await assertOperationalStartup(p) } finally { await p.end() }'
+```
+
+통과하면 변경 승인을 받고 해당 digest로 복귀한 뒤 ready 및 실제 업무 읽기를 재검증한다. 실패 시 현재 DB의 원장 수정·역이관을 중단하고 검증 사본을 별도 클러스터로 복원한다. 실제 복구는 승인 후 `--retain-quarantined`와 `CONFIRM_RETAIN_ISOLATED_RESTORE=KEEP_QUARANTINED_FOR_CURRENT_POLICY`를 함께 공급한다. 남은 격리 DB와 파일의 위치를 운영자가 인계받는다. 새 독립 현재 정책의 소유권·그룹·허용 원본, 삭제·보관 제약을 `scripts/k8s/operations-current-policy.mts`의 seal → preview → import-policy → 검토한 release 순서로 이관한다. 기존 세션을 재사용하지 않는다. 권한별 읽기·거부, 삭제 파일 부재와 새 로그인을 확인한 뒤 트래픽 재개를 승인한다. 보존한 복원 환경의 폐기는 확인된 DB·파일 이름으로 별도 승인한다.
 
 ## DB 밖에서 준비 상태와 알림 전달 감시
 
