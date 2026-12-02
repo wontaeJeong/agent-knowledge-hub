@@ -153,13 +153,20 @@ test("Bun development server rebuilds a changed entry and restricts host and pub
   const entry = join(cwd, "src", "main.tsx");
   let child;
   try {
-    await mkdir(join(cwd, "public"));
+    await mkdir(join(cwd, "public", "fonts"), { recursive: true });
     await mkdir(join(cwd, "src"));
     await writeFile(
       join(cwd, "index.html"),
       '<head></head><div id="root"></div><script type="module" src="/src/main.tsx"></script>',
     );
-    await writeFile(entry, 'console.log("first-source");');
+    await writeFile(join(cwd, "src", "lazy.ts"), 'import "./lazy.css";');
+    await writeFile(
+      join(cwd, "src", "lazy.css"),
+      ".lazy-fixture { color: green; } @font-face { font-family: fixture; src: url(/fonts/fixture.woff2); }",
+    );
+    const fontFixture = "font-fixture";
+    await writeFile(join(cwd, "public", "fonts", "fixture.woff2"), fontFixture);
+    await writeFile(entry, 'console.log("first-source"); import("./lazy");');
     child = Bun.spawn(
       [
         process.execPath,
@@ -187,6 +194,14 @@ test("Bun development server rebuilds a changed entry and restricts host and pub
       assert.ok(script);
       return new URL(script, base);
     };
+    const html = await (await fetch(base)).text();
+    const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)];
+    assert.equal(styles.length, 1);
+    const css = await (await fetch(new URL(styles[0][1], base))).text();
+    assert.match(css, /\.lazy-fixture/);
+    const font = css.match(/(\/fonts\/fixture\.woff2)/)?.[1];
+    assert.ok(font, css);
+    assert.equal(await (await fetch(new URL(font, base))).text(), fontFixture);
     const first = await bundleUrl();
     assert.match(await (await fetch(first)).text(), /first-source/);
     assert.equal(

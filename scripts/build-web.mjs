@@ -1,5 +1,5 @@
 import { cp, mkdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 export async function bundleWeb(development = false) {
   const build = await Bun.build({
@@ -7,6 +7,7 @@ export async function bundleWeb(development = false) {
     target: "browser",
     format: "esm",
     splitting: true,
+    metafile: true,
     publicPath: "/assets/",
     naming: {
       entry: "[name]-[hash].[ext]",
@@ -16,6 +17,7 @@ export async function bundleWeb(development = false) {
     sourcemap: "linked",
     minify: !development,
     env: "disable",
+    external: ["/brand/*", "/fonts/*"],
     define: {
       "process.env.NODE_ENV": JSON.stringify(
         development ? "development" : "production",
@@ -25,27 +27,26 @@ export async function bundleWeb(development = false) {
   const files = new Map(
     build.outputs.map((file) => ["/assets/" + basename(file.path), file]),
   );
-  const main = build.outputs.find(
-    (file) => file.kind === "entry-point" && file.path.endsWith(".js"),
+  const [main, entry] = Object.entries(build.metafile.outputs).find(
+    ([, output]) =>
+      output.entryPoint &&
+      resolve(output.entryPoint) === resolve("src/main.tsx"),
   );
-  // Bun emits styles for dynamic imports as separate files. Link the base sheet
-  // first so component styles also apply when the browser loads a lazy JS chunk.
-  const styles = [...files.keys()].filter((path) => path.endsWith(".css"));
-  styles.sort(
-    (a, b) =>
-      Number(b.startsWith("/assets/main-")) -
-      Number(a.startsWith("/assets/main-")),
-  );
+  // The entry's CSS bundle includes styles from its lazy imports. The CSS
+  // artifacts for those chunks duplicate rules already included here.
   const page = new HTMLRewriter()
     .on('script[src="/src/main.tsx"]', {
       element(el) {
-        el.setAttribute("src", "/assets/" + basename(main.path));
+        el.setAttribute("src", "/assets/" + basename(main));
       },
     })
     .on("head", {
       element(el) {
-        for (const href of styles)
-          el.append(`<link rel="stylesheet" href="${href}">`, { html: true });
+        if (entry.cssBundle)
+          el.append(
+            `<link rel="stylesheet" href="/assets/${basename(entry.cssBundle)}">`,
+            { html: true },
+          );
         if (development)
           el.append('<script src="/__dev/reload.js" defer></script>', {
             html: true,
