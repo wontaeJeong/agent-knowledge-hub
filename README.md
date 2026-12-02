@@ -31,7 +31,7 @@ http://127.0.0.1:8080/?demo=1 을 엽니다. `AGENT_KNOWLEDGE_HUB_DEMO_PORT` 환
 
 ## 소스에서 개발하기
 
-Node.js **22.12 이상인 22.x 또는 24.x LTS**와 npm 10 이상이 필요합니다. Node 24를 권장하며 `.nvmrc`로 선택할 수 있습니다. 의존성 버전은 package-lock.json에 고정돼 있습니다.
+Node.js **22.22.2 이상인 22.x 또는 24.15.0 이상인 24.x LTS**와 npm 10 이상이 필요합니다. Node 24를 권장하며 `.nvmrc`로 선택할 수 있습니다. 의존성 버전은 package-lock.json에 고정돼 있습니다.
 
 ```bash
 npm ci

@@ -1,4 +1,4 @@
-import { personalOwner, qualifiedReviewers, readDisclosureInputs, assertDisclosureAudience } from "./disclosure-policy";
+import { disclosureReaderChoices, personalOwner, qualifiedReviewers, readDisclosureInputs, assertDisclosureAudience } from "./disclosure-policy";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -693,6 +693,7 @@ export class ImportService {
             run.error_code = "SOURCE_SCOPE_CONFLICT";
           }
         }
+      const latest = runs.rows.find(run => run.result);
       // Imported records are private to their creator, even for workspace reviewers.
       const parsed: ParsedImport | null = row.parsed
         ? {
@@ -709,6 +710,9 @@ export class ImportService {
         files: files.rows,
         parsed,
         runs: runs.rows.map((r) => this.runView(r)),
+        ...(latest?.status === "review_ready" && latest.input_revision === row.revision ? {
+          disclosureReaders: await disclosureReaderChoices(db, ctx, latest.input_envelope),
+        } : {}),
       };
     });
   }

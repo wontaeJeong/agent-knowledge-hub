@@ -526,3 +526,22 @@ test("a deferred preflight checks its grant again before parsing", async () => {
   await f.runtime.imports.tick();
   expect(await f.runtime.imports.runViewFor(f.editor, imported.preflight)).toMatchObject({ status: "parsed" });
 });
+
+test("private import view lists only currently eligible team readers for the proposed input", async () => {
+  const f = await fixture();
+  pools.push(f);
+  const { adoptFixture } = await import("../test-support");
+  await adoptFixture(f.pool, f.workspaceId);
+  const runtime = localFixture(new RuntimeService(f.pool, model));
+  const item = await organized({ ...f, runtime });
+  const eligible = async () => (await runtime.imports.view(f.editor, item.id)).disclosureReaders;
+  expect(await eligible()).toEqual(["editor","reader","reviewer"]);
+  process.env.IMPORT_DISCLOSURE_REVIEWERS = "reviewer";
+  const request = await runtime.imports.requestDisclosure(f.editor, item.runId, {
+    reviewerId:"reviewer", readers:["editor","reader","reviewer"], sourceAuthorization:"request_authorized_source_review",
+  });
+  await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND resource_id='source-a' AND principal_id='reader'",[f.workspaceId]);
+  expect(await eligible()).toEqual(["editor","reviewer"]);
+  await expect(runtime.imports.approveDisclosure(f.ctx, item.runId, request.hash)).rejects.toThrow();
+  expect(await runtime.changesets(f.editor)).toHaveLength(0);
+});
