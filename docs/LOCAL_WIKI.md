@@ -1,6 +1,6 @@
 # 로컬 위키 커넥터 — 첫 수직 구현
 
-**Developer integration stage.** The connector supports synthetic and native authenticated HTTP/DB services. Real company SSO, Windows packaging and Codex/OpenCode/Cowork host compatibility remain unverified. The local connector and web demo storage are separate.
+**Developer integration stage.** The connector supports synthetic and native authenticated HTTP/DB services. The [macOS host run](ui-validation/2026-12-02-agent-hosts/README.md) records version-specific Codex, Claude Code and OpenCode results with synthetic documents. Company SSO, Windows packaging and Cowork compatibility remain unverified. The local connector and web demo storage are separate.
 
 ## 사용자 경험과 현재 범위
 

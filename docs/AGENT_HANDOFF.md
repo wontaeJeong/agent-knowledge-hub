@@ -206,6 +206,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 새 backend/frontend의 actual 네 조건52PNG exit0. bare preview Overview와 native API0, 실제 기본 Home 공간 선택 후 Home 유지/운영 aggregate 요청0, 기존25항목·continuation·정확한 resume·ACL·위젯 outage·keyboard를 확인했다. 새 production fingerprint `ec5dfbbab8d29cc2e4bdb90e12960f1da6442451c264440cd116279ff071eb76`, source-manifest SHA `ba2756b38dcf59f1dd2353c411b0eae6569516da010c46dfebf7ed53b331e7fd`; [현재 증거](ui-validation/2026-11-17-personal-home/README.md).
 - 소유 DB/profile/orphan0·4394/5194 해제·parentPG 생존을 다시 확인했다. 기존 실패 증거와 이전 manifest는 보존한다. I1 수정 local 검증이며 controller re-review/PR72 exact-head CI/병합은 대기다. North Star/251기준/기존 운영·모델·접근성·digest 비용 한계는 그대로다.
 
+## 2026-12-02 합성 자료로 개발 에이전트 호스트 확인
+
+릴리즈 22에서 Codex는 개인 편집·동기화·명시 공유 제안, Claude Code는 연결·첫 공유 문서 동기화, OpenCode는 비동기 연결과 도구 목록까지 확인했다. [호스트·버전별 실행 기록](ui-validation/2026-12-02-agent-hosts/README.md)
+
 ## 2026-12-02 업무 파일럿과 호스트별 독립 판정
 
 릴리즈 12·22와 CORE-006·CORE-008 평가 경로에 사전 등록, 독립 판정, 전체 분모와 후속 업무 결과 보고를 연결했다. 구현은 `server/evaluation/run.ts`와 `scripts/evaluation/pilot.mjs`, 운영 입력은 [평가 계약](EVALUATION.md)을 따른다. Node 평가 회귀, PostgreSQL 17.6 합성 3단계 유지·네이티브 커넥터 2개 및 전체 로컬 정적 검사를 실행했다. 실제 승인 호스트·모델·독립 판정자의 업무 결과는 미확인이다.
