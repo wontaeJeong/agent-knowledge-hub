@@ -154,6 +154,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 
 - Final self-review reproduced async identity-refresh revocation returning stale induced-ID metadata in restore preview and exact review detail, each RED2. Only idempotent preview and read-only exact-detail projections now repeat under current canonical authorization after refresh; business mutations are never replayed. Six affected native files49 and final fullcheck494/48/16/41/251/types/build/smoke pass. The preceding eight files134 are carried separately, not claimed as one current183 run. Fresh final four-config capture supersedes earlier round1 screenshots/source hashes; original intermediate evidence remains preserved.
 
+### 2026-12-02 업무 효과를 판단하는 입력과 독립 근거
+
+기존 회귀는 정답 문자열과 인용 일치를 검사했으며 의미 지지와 후속 업무 성공률은 미측정이었다. 해당 실행이 조직 효과로 집계되지 않도록 사전에 과제와 판정자를 고정하고 사후 판정표의 인용·해시·배정 수를 대조한다. 미실행·누락·비용 미측정·안전 실패 회귀를 확인했다. 실제 사내 판정은 보류한다.
+
 ### 2026-12-02 — 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
 
 첫 합성 PNG가 실제 업로드의 이미지 검사에서 415로 거절되어 왕복이 시작되지 않았다. sharp로 유효한 정적 PNG를 생성하고 두 차례 왕복했다. 구문 검사의 heading 타입을 좁힌 뒤 TypeScript 검사와 전체 대상 통합 시험을 재실행했다.
