@@ -1,3 +1,4 @@
+import { readableReplacement, withoutReplacement } from "./replacement";
 import {segmentAnchors} from "./versions/diff";
 import { publishedReferences, linkPageQuery, assertLinkReadNotErased } from "../convenience/links";
 import { effectiveAccess } from "../access";
@@ -123,21 +124,21 @@ export class WorkflowService {
     ctx: Context,
     action: string,
     resource: WorkflowResource | undefined,
-    work: (db: PoolClient) => Promise<T>,
+    work: (db: PoolClient, rechecking: boolean) => Promise<T>,
     recheckRead = false,
   ): Promise<T> {
     await ctx.authorization?.revalidate();
-    const execute = () => transaction(this.pool, ctx.workspaceId, async (db) => {
+    const execute = (rechecking = false) => transaction(this.pool, ctx.workspaceId, async (db) => {
       await membership(db, ctx);
       await ctx.authorization?.assertSession(db);
       await this.authorize(db, ctx, action, resource);
-      return work(db);
+      return work(db, rechecking);
     });
     const result = await execute();
     await ctx.authorization?.revalidate();
     // Read DTOs cannot outlive an asynchronous identity refresh. Re-run only
     // explicitly read-only projections under the same canonical gate/ACL checks.
-    return recheckRead ? execute() : result;
+    return recheckRead ? execute(true) : result;
   }
   private async page(
     db: PoolClient,
@@ -679,19 +680,27 @@ export class WorkflowService {
       ctx,
       "knowledge.read",
       { kind: "page", id: pageId },
-      async (db) => {
+      async (db, rechecking) => {
         const p = await this.page(db, ctx, pageId);
         const settings = await db.query(
           "SELECT revision,state,parent_id,data FROM workflow_document_state WHERE workspace_id=$1 AND page_id=$2",
           [ctx.workspaceId, pageId],
         );
-        if(options.recordVisit!==false)await recordDocumentVisit(db, ctx, pageId);
+        if(!rechecking && options.recordVisit!==false)await recordDocumentVisit(db, ctx, pageId);
         const latest=p.versions.at(-1)!;
         const metadata=(await db.query("SELECT anchors FROM version_metadata WHERE workspace_id=$1 AND page_id=$2 AND number=$3",[ctx.workspaceId,pageId,latest.number])).rows[0];
+        const row = settings.rows[0];
+        const replacement = await readableReplacement(db, ctx.workspaceId, pageId, row?.data?.replacementId, async target => {
+          await this.authorize(db, ctx, "knowledge.read", {kind:"page", id:target});
+          return this.page(db, ctx, target);
+        });
+        const safeSettings = row?.data?.replacementId && !replacement
+          ? {...row, data:withoutReplacement(row.data)} : row;
         return {
+          replacement,
           page: p,
           anchors:metadata?.anchors??segmentAnchors(pageId,latest.number,latest.content),
-          settings: settings.rows[0] ?? {
+          settings: safeSettings ?? {
             revision: 0,
             state: "active",
             parent_id: null,
@@ -699,6 +708,7 @@ export class WorkflowService {
           },
         };
       },
+      !!ctx.authorization,
     );
   }
   /** Navigation DTOs carry current metadata only. No historical bodies or hidden counts. */

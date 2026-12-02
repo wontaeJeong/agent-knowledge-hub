@@ -1,3 +1,4 @@
+import { visibleReplacementTarget } from "../workflows/replacement";
 import { changesetDetailDb } from "../publication";
 import {
   bindCandidates,
@@ -248,16 +249,18 @@ export class RuntimeService {
       await ctx.authorization?.assertSession(db);
       await authorizeManaged(db, ctx, "knowledge.read");
       const { state } = await this.view(db, ctx);
-      const visibleIds = new Set(state.pages.map((p) => p.id));
+      const byId = new Map(state.pages.map(p => [p.id, p]));
       const flags = new Map((await db.query(
         "SELECT page_id,state,data FROM workflow_document_state WHERE workspace_id=$1",
         [ctx.workspaceId],
       )).rows.map((row) => [row.page_id, row]));
       const at = Date.now();
-      return state.pages.map((p) => {
+      const items = [];
+      for (const p of state.pages) {
         const flag = flags.get(p.id);
         const data = flag?.data ?? {};
-        return {
+        const target = await visibleReplacementTarget(db, ctx.workspaceId, p.id, data.replacementId, async id => byId.get(id));
+        items.push({
           id: p.id,
           title: p.title,
           category: p.category,
@@ -267,7 +270,7 @@ export class RuntimeService {
           content: current(p).content,
           lifecycle: flag?.state ?? "active",
           effectiveFrom: data.effectiveFrom ?? null,
-          replacementId: visibleIds.has(data.replacementId) ? data.replacementId : null,
+          replacementId: target?.id ?? null,
           reviewDue: data.reviewDue ?? null,
           reviewOverdue: !!data.reviewDue && Date.parse(data.reviewDue) < at,
           currentRecommendation:
@@ -275,8 +278,9 @@ export class RuntimeService {
             !data.replacementId &&
             (!data.effectiveFrom ||
               (Number.isFinite(Date.parse(data.effectiveFrom)) && Date.parse(data.effectiveFrom) <= at)),
-        };
-      });
+        });
+      }
+      return items;
     });
   }
   async changeset(ctx: Context, id: string) {

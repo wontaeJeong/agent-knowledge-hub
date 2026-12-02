@@ -1,3 +1,4 @@
+import { hiddenResource, visibleReplacementTarget } from "../workflows/replacement";
 import { canonicalEnvironment } from "../../src/domain/document-properties";
 import { indexedContentMatches } from "../search/query";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -73,10 +74,6 @@ const key = (item: Item, query: string, sort: string): Key => {
 };
 function compare(a: Key, b: Key) {
   return a[0] - b[0] || b[1].localeCompare(a[1]) || a[2].localeCompare(b[2]) || b[3] - a[3];
-}
-function isHiddenResource(error: unknown) {
-  return error instanceof Error &&
-    ["NOT_FOUND", "FORBIDDEN", "STALE_VERSION"].includes(error.message);
 }
 export class ScopedSearch {
   private readonly secret = randomBytes(32);
@@ -261,7 +258,7 @@ export class ScopedSearch {
                 });
             }
           } catch (error) {
-            if (!isHiddenResource(error)) throw error;
+            if (!hiddenResource(error)) throw error;
             continue;
           }
           const snapshot = stored?.snapshot;
@@ -297,18 +294,12 @@ export class ScopedSearch {
                 owners.find((o) => o.page_id === page.id),
               );
           if (metadata?.replacementId) {
-            const replacementId = metadata.replacementId;
-            const target = state.pages.find((p) => p.id === replacementId);
-            let readable = false;
-            if (target) {
-              try {
-                await this.historyAccess(db, ctx, state, target, current(target));
-                readable = true;
-              } catch (error) {
-                if (!isHiddenResource(error)) throw error;
-              }
-            }
-            if (!readable) metadata = { ...metadata, replacementId: null };
+            const target = await visibleReplacementTarget(db, ctx.workspaceId, page.id, metadata.replacementId, async id => {
+              const candidate = state.pages.find(item => item.id === id);
+              if (candidate) await this.historyAccess(db, ctx, state, candidate, current(candidate));
+              return candidate;
+            });
+            if (!target) metadata = {...metadata, replacementId:null};
           }
           if (
             filters.query &&
@@ -384,7 +375,7 @@ export class ScopedSearch {
           });
         }
       } catch (e) {
-        if (!isHiddenResource(e)) throw e;
+        if (!hiddenResource(e)) throw e;
       }
     }
     const itemKey = (item: Item) => key(item, foldedQuery, filters.sort);

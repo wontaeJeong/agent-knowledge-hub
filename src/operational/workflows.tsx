@@ -1,3 +1,4 @@
+import { ReplacementNotice, type Replacement } from "./convenience/ReplacementNotice";
 import { PropertiesForm } from "./convenience/PropertiesForm";
 import {DocumentReader, type ReadingSession} from "./convenience/DocumentReader";
 import type {BlockReference} from "./convenience/document-reader";
@@ -42,6 +43,7 @@ interface PrivateDraft {
   dependencyVersions?: Record<string, number>;
 }
 interface DocumentDetail {
+  replacement?: Replacement | null;
   anchors?:{anchors:BlockReference[]};
   page: Page;
   settings: {
@@ -1035,6 +1037,7 @@ export function WorkflowPanel({
           <h3 ref={heading} tabIndex={-1} data-document-heading>
             {detail.page.title} · v{latest.number}
           </h3>
+          <ReplacementNotice spaceId={spaceId} replacement={detail.replacement} />
           {spaceId && (
             <a href={documentHref(spaceId, detail.page.id)}>문서 고유 링크</a>
           )}
