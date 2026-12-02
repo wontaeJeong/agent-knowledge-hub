@@ -147,6 +147,10 @@
 - 원본 251 요구사항/수용 기준과 실패 증거는 보존한다. 최종 명령·소스 지문·현재/이전 결과 구분은 task-10-report 및 UI evidence에 기록하며 CI/독립 검토는 별도다.
 
 
+### 2026-12-02 — Kind 지식 검사와 배포된 지속 작업 계약의 차이
+
+운영 이미지에서 기존 합성 시험의 동기 편입 요청이 400으로 중단됐다. 편입·질문·점검이 멱등 키를 요구하고 작업 영수증을 반환하는데 시험은 즉시 완료 결과를 기대했다. 이후 팀 읽기 계정의 원본 목록 403도 시험의 예상과 달랐다. 서버 권한을 유지하고 실제 영수증과 상태, 승인된 쓰기 계정의 목록 및 읽기 계정의 명시적 거절을 검증했다. 새 Kind에서 로그인부터 Lint까지 통과했다. 마지막 10세션 조회 중 401을 기록했다. [검사 로그](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46874454200)
+
 ### 2026-11-18 — C9 final review: shared read authority, math identity and revalidation state
 
 - Context: PR75 whole-branch review at4615153 independently reproduced older manual success restoring a revoked body, two display-math wrappers sharing one ID, and each60s refresh discarding query/focus. The previous tests covered background requests separately, plain Markdown positions and denial, missing these cross-path and unchanged-success cases.
