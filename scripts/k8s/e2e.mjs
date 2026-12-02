@@ -149,10 +149,11 @@ try {
   });
   const proposals = await reviewer.api("/changesets");
   assert.ok(proposals.items.find((b) => b.id === batch.id).updates.length >= 3);
-  assert.equal(
-    (await reader.api("/sources")).items.some((s) => s.id === sourceId),
-    false,
-  );
+  const visibleSources = await writer.api("/sources");
+  assert.ok(visibleSources.items.some((source) => source.id === sourceId));
+  const deniedSources = await reader.fetch("/api/v1/sources");
+  assert.equal(deniedSources.status, 403, "Read-role source list is denied");
+  assert.equal((await deniedSources.json()).code, "FORBIDDEN");
   step("source ACL and multi-page bootstrap");
   await reviewer.api(`/changesets/${batch.id}/approve`, { hash: batch.hash });
   const key = randomUUID();
