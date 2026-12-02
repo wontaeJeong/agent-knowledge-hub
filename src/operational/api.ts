@@ -284,6 +284,26 @@ export class OperationalApi {
     if (sequence === this.meSequence) this.csrf = me.csrfToken;
     return me;
   }
+  async pageSummaries<T>(query = "", signal?: AbortSignal) {
+    const items: T[] = [];
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    let after = "";
+    do {
+      if (after) params.set("after", after);
+      const result = await this.request<{ items: T[]; next?: string | null }>(
+        "/pages" + (params.size ? "?" + params : ""),
+        "GET",
+        undefined,
+        undefined,
+        { Accept: "application/vnd.akh.page-summaries+json" },
+        signal,
+      );
+      items.push(...result.items);
+      after = result.next ?? "";
+    } while (after);
+    return { items };
+  }
   get<T>(path: string) {
     return this.request<T>(path);
   }

@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import type { PageLineage } from "../provenance";
 import type { Page } from "../../src/domain/types";
 import { assertLinkReadNotErased } from "../convenience/links";
 
@@ -9,12 +10,12 @@ export function hiddenResource(error: unknown) {
   );
 }
 
-export async function visibleReplacementTarget(
+export async function visibleReplacementTarget<T extends PageLineage>(
   db: PoolClient,
   workspaceId: string,
   oldPageId: string,
   targetId: unknown,
-  readPage: (id: string) => Promise<Page | undefined>,
+  readPage: (id: string) => Promise<T | undefined>,
 ) {
   if (typeof targetId !== "string" || !targetId || targetId === oldPageId)
     return null;
