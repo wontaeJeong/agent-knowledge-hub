@@ -1,7 +1,7 @@
 import { buildGuest } from "./bundle.mjs";
 import { createParserContext, MAX_PARSER_BYTES } from "./runtime.mjs";
 import { exactArrayBuffer } from "./bytes.mjs";
-import { hash, MAX_FILE, MAX_RECORDS } from "../parser.ts";
+import { hash, MAX_FILE, MAX_RECORDS, parserErrorCode } from "../parser.ts";
 
 const parserErrors = new Set([
   "PARSER_LIMIT",
@@ -79,14 +79,19 @@ function installBridges(ctx) {
     let decoded;
     try {
       decoded = new TextDecoder(encoding, { fatal: true }).decode(bytes.value);
-    } catch {
-      throw Error("ENCODING_REQUIRED");
+    } catch (error) {
+      throw Error(parserErrorCode(error, "ENCODING_REQUIRED"));
     }
     // QuickJS's C string transfer stops at NUL. Preserve the shared parser's
     // rejection before the string crosses that boundary.
     if (decoded.includes("\0")) throw Error("ENCODING_REQUIRED");
     return ctx.newString(decoded);
   });
+  // parser.ts validates 100 input code units and may append the six-character
+  // Asia/Seoul offset before calling Date.parse.
+  bind("parseTimestamp", (value) =>
+    ctx.newNumber(Date.parse(readString(ctx, value, 106))),
+  );
   const formatters = new Map();
   bind("formatDate", (zone, timestamp) => {
     const name = readString(ctx, zone, 12);

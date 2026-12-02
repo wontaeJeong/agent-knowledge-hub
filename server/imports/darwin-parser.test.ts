@@ -82,6 +82,81 @@ testDarwin(
 );
 
 testDarwin(
+  "native macOS matches Bun timestamp parsing and local-day filtering",
+  async () => {
+    const records = [
+      {
+        id: "lowercase",
+        text: "lowercase UTC",
+        timestamp: "2026-12-02T09:10:05z",
+      },
+      {
+        id: "midnight",
+        text: "next day in Seoul",
+        timestamp: "Wed, 02 Dec 2026 18:30:00z",
+      },
+      {
+        id: "december-third",
+        text: "December 3",
+        timestamp: "2026-12-03T12:00:00Z",
+      },
+    ];
+    const files = [
+      source("dates.json", JSON.stringify({ schemaVersion: 1, records })),
+    ];
+    const parsed = await isolatedParse(files, defaultSelection);
+    expect(parsed).toEqual(await parseImport(files, defaultSelection));
+    expect(parsed.records[0].occurredAt).toBe("2026-12-02T09:10:05.000Z");
+    for (const timezone of ["UTC", "Asia/Seoul"] as const) {
+      const selection = {
+        ...defaultSelection,
+        timezone,
+        from: "2026-12-03",
+        to: "2026-12-03",
+      };
+      const filtered = await isolatedParse(files, selection);
+      expect(filtered).toEqual(await parseImport(files, selection));
+      expect(filtered.records.map((row) => row.externalId)).toEqual(
+        timezone === "UTC"
+          ? ["december-third"]
+          : ["midnight", "december-third"],
+      );
+    }
+  },
+  25_000,
+);
+
+testDarwin(
+  "portable and canonical decoding report allocation failure for the same source",
+  async () => {
+    const { parsePortable } = await import("./portable/host.mjs");
+    const file = source("failure.txt", "decoder-allocation-fixture");
+    const original = TextDecoder.prototype.decode;
+    const decode = spyOn(TextDecoder.prototype, "decode").mockImplementation(
+      function (this: TextDecoder, input, options) {
+        if (
+          input instanceof Uint8Array &&
+          input.length === file.bytes.length &&
+          file.bytes.equals(input)
+        ) {
+          throw RangeError("Out of memory");
+        }
+        return original.call(this, input, options);
+      },
+    );
+    try {
+      for (const parse of [parseImport, parsePortable]) {
+        await expect(parse([file], defaultSelection)).rejects.toThrow(
+          "PARSER_LIMIT",
+        );
+      }
+    } finally {
+      decode.mockRestore();
+    }
+  },
+);
+
+testDarwin(
   "native macOS accepts legacy Korean and UTF-16LE input with the canonical decoder",
   async () => {
     const cases = [

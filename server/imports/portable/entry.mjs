@@ -47,6 +47,8 @@ globalThis.TextDecoder = class {
     return decodeText(this.encoding, exactArrayBuffer(bytes));
   }
 };
+// Date.parse differs between JavaScript engines for accepted source spellings.
+Date.parse = (timestamp) => parseTimestamp(timestamp);
 globalThis.Intl = {
   DateTimeFormat: class {
     constructor(locale, options) {
