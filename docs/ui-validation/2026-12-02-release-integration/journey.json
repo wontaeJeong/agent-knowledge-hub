@@ -1,0 +1,167 @@
+{
+  "results": [
+    {
+      "step": "environment",
+      "observed": {
+        "browser": "157.0.8103.51",
+        "postgres": "16.14 (Homebrew)",
+        "viewport": "390x844",
+        "title": "통합검토 78be8941",
+        "author": "editor",
+        "recipient": "reviewer",
+        "reader": "reader",
+        "workspace": "52f4a115-08e7-4a2f-9de7-ba0aa7d72c89"
+      }
+    },
+    {
+      "step": "model provider outage",
+      "observed": {
+        "job": "3b67a045-0fee-464a-a132-72864493dcc9",
+        "http": 503,
+        "calls": 1,
+        "status": "queued",
+        "error": "MODEL_UNAVAILABLE"
+      }
+    },
+    {
+      "step": "saved draft reopened",
+      "observed": {
+        "draft": "e88d85a1-c1c1-46d5-affb-040e33b0555e",
+        "bodyRestored": true,
+        "keyboardTarget": "대상 위치"
+      }
+    },
+    {
+      "step": "unsent recovery",
+      "observed": {
+        "draft": "e88d85a1-c1c1-46d5-affb-040e33b0555e",
+        "source": "blocked draft POST",
+        "userConfirmed": true
+      }
+    },
+    {
+      "step": "disclosure approval and knowledge proposal",
+      "observed": {
+        "draft": "e88d85a1-c1c1-46d5-affb-040e33b0555e",
+        "disclosure": "592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "batch": "832fc028-8763-4cea-80c9-be37e5ab769d",
+        "pageId": "document-592ca8cc-67a6-470f-aef5-835538a65d5b"
+      }
+    },
+    {
+      "step": "published",
+      "observed": {
+        "batch": "832fc028-8763-4cea-80c9-be37e5ab769d",
+        "pageId": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "version": 1,
+        "producer": "user-submission"
+      }
+    },
+    {
+      "step": "search and favorite revisit",
+      "observed": {
+        "pageId": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "syntheticComposition": true,
+        "earlyRequests": 0,
+        "confirmedQuery": "통합검토 78be8941",
+        "httpStatus": 200,
+        "resultPage": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "searchOpened": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "favoriteOpened": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "keyboard": "Enter"
+      }
+    },
+    {
+      "step": "published backlink round-trip",
+      "observed": {
+        "from": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "to": "topic",
+        "back": "document-592ca8cc-67a6-470f-aef5-835538a65d5b"
+      }
+    },
+    {
+      "step": "comment and recipient inbox",
+      "observed": {
+        "pageId": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "createdComment": "780c6260-e7c2-49ba-a537-eb81a6b347f4",
+        "recipientOpened": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "exactComment": "780c6260-e7c2-49ba-a537-eb81a6b347f4"
+      }
+    },
+    {
+      "step": "home and my tasks resume",
+      "observed": {
+        "draft": "e88d85a1-c1c1-46d5-affb-040e33b0555e",
+        "keyboard": "Enter"
+      }
+    },
+    {
+      "step": "source withdrawal",
+      "observed": {
+        "pageId": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "documentReadStatus": 404,
+        "reader": "reader",
+        "target": "topic",
+        "sourceId": "manual-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "removedAclRows": 1,
+        "beforeHttp": 200,
+        "beforeId": "document-592ca8cc-67a6-470f-aef5-835538a65d5b",
+        "afterHttp": 200,
+        "afterIds": [],
+        "denialText": "자료가 없거나 현재 접근할 수 없습니다. (NOT_FOUND · 추적 a6f0a7bd-001c-4f84-b499-86d5f491d57d)",
+        "headingVisible": false,
+        "backlinkHidden": true
+      }
+    },
+    {
+      "step": "expired session and withdrawn identity",
+      "observed": {
+        "expired": 401,
+        "inactive": 401
+      }
+    }
+  ],
+  "lastPhase": "ordinary withdrawal and expiry",
+  "exitCode": 0,
+  "ownedDatabaseDropped": true,
+  "cleanup": [
+    {
+      "resource": "browser",
+      "ok": true
+    },
+    {
+      "resource": "jobs",
+      "ok": true
+    },
+    {
+      "resource": "app",
+      "ok": true
+    },
+    {
+      "resource": "issuer",
+      "ok": true
+    },
+    {
+      "resource": "model",
+      "ok": true
+    },
+    {
+      "resource": "pool",
+      "ok": true
+    },
+    {
+      "resource": "database",
+      "ok": true
+    },
+    {
+      "resource": "admin",
+      "ok": true
+    }
+  ],
+  "runId": "04ee77ad-d68a-4265-a4d6-c06c5ffe0833",
+  "artifacts": {
+    "390-recovery.png": "76d43afdf00a26cfa950fd337edceef15383acecb309553b059da63623c5762c",
+    "390-comment.png": "e336ed9a5cc90e325630120168acde3776af75924b0068b39d397d854122ec55",
+    "390-source-withdrawn.png": "294eefd3fa56628add212acc7d337612c1b262ca74fe95ee626042db95dbb9f7"
+  }
+}
