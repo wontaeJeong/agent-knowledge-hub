@@ -116,13 +116,19 @@ export class ScopedSearch {
       throw Error("STALE_CURSOR");
     }
   }
+  private async authorizeSearch(db: PoolClient, ctx: Context) {
+    await membership(db, ctx);
+    await ctx.authorization?.assertSession(db);
+    await authorizeActionDb(db, ctx, "knowledge.read");
+    await this.options.authorize(db, ctx, "knowledge.read");
+  }
   async search(ctx: Context, raw: unknown = {}, legacyOffset = 0) {
     await ctx.authorization?.revalidate();
     const read = () => transaction(this.pool, ctx.workspaceId, (db) =>
       this.searchDb(db, ctx, raw, legacyOffset),
     );
     if (ctx.authorization) {
-      await read();
+      await transaction(this.pool, ctx.workspaceId, (db) => this.authorizeSearch(db, ctx));
       await ctx.authorization.revalidate();
     }
     // Rank, redact and paginate against the ACLs in force after the live identity check.
@@ -140,10 +146,7 @@ export class ScopedSearch {
     const filters = searchFilters.parse(raw);
     const foldedQuery = filters.query.toLocaleLowerCase();
     const { cursor, ...query } = filters;
-    await membership(db, ctx);
-    await ctx.authorization?.assertSession(db);
-    await authorizeActionDb(db, ctx, "knowledge.read");
-    await this.options.authorize(db, ctx, "knowledge.read");
+    await this.authorizeSearch(db, ctx);
     const { state } = await this.options.runtime.view(db, ctx);
     const scope = fingerprint({
       workspace: ctx.workspaceId,
