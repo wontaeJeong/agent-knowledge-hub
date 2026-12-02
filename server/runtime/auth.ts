@@ -746,6 +746,9 @@ export class OidcAuth {
     } catch (error) {
       if (transientDatabaseFailure(error) || identityUnavailable(error))
         throw Error("AUTH_BACKEND_UNAVAILABLE", { cause: error });
+      const reasons = new Set(["STALE_DIRECTORY_PROOF", "UNAUTHENTICATED", "DIRECTORY_IDENTITY_MISMATCH", "FORBIDDEN", "INVALID_SESSION_POLICY"]);
+      const sanitized = error instanceof Error && reasons.has(error.message) ? error.message : "OTHER_DENIAL";
+      console.error("KIND_AUTH_DIAGNOSTIC " + sanitized);
       await this.discardSession(sessionHash(raw), s.principal_id);
       return null;
     }
