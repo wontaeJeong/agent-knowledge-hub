@@ -149,11 +149,11 @@ test("source correction queues affected published claims and versions without ov
     });
     const requests = (await f.refinement.requests(f.ctx)).items;
     const impact = requests.find((x) => x.reason === "source-correction")!;
-    expect(impact).toMatchObject({
-      status: "pending-review",
-      claimIds: expect.any(Array),
-      usedVersions: expect.arrayContaining([{ page_id: "topic", version: 2 }]),
-    });
+    expect(impact.status).toBe("pending-review");
+    expect(impact.claimIds).toEqual(expect.any(Array));
+    expect(impact.usedVersions).toEqual(
+      expect.arrayContaining([{ page_id: "topic", version: 2 }]),
+    );
     expect(impact.claimIds).toHaveLength(1);
     expect((await f.runtime.core.readPage(f.ctx, "topic")).version.number).toBe(
       2,
