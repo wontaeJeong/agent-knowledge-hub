@@ -322,3 +322,89 @@ test("archived and future-effective documents are readable snapshots, never curr
     },
   });
 });
+
+test("a sponsored read-role service can report only with its explicit grant, and erasure fences private submissions and replays", async () => {
+  const { AccessService, authorizeInTransaction } =
+    await import("../access/index");
+  const acl = new AccessService(f.pool);
+  const admin = { workspaceId: f.workspaceId, principalId: "fixture-owner" };
+  const expiresAt = new Date(Date.now() + 7200000).toISOString();
+  const service = await acl.createServicePrincipal(admin, {
+    name: "reporter",
+    expiresAt,
+  });
+  const issued = await acl.issueServiceCredential(admin, service.id, {
+    actions: ["outcome.report"],
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  });
+  const ctx = await acl.authenticateCredential(issued.secret);
+  const cap = await acl.effective(ctx);
+  expect(cap.role).toBe("read");
+  expect(cap.capabilities).toEqual(["outcome.report"]);
+  const report = {
+    used_versions: [],
+    knowledge_status: "not_found",
+    result: "unknown",
+    observations: "개인 보고",
+    idempotency_key: "service-report",
+  };
+  const agent = new AgentService(
+    f.pool,
+    new RuntimeService(f.pool),
+    authorizeInTransaction,
+  );
+  await agent.reportOutcome(ctx, report);
+  await f.pool.query(
+    "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) VALUES($1,'report-fence','source','source-a','[]','[]',true,'fixture-owner')",
+    [f.workspaceId],
+  );
+  await expect(agent.reportOutcome(ctx, report)).rejects.toThrow(
+    "ERASURE_QUESTION_WRITES_FENCED",
+  );
+  await expect(
+    agent.reportOutcome(ctx, { ...report, idempotency_key: "after-erasure" }),
+  ).rejects.toThrow("ERASURE_QUESTION_WRITES_FENCED");
+  expect(
+    (
+      await f.pool.query(
+        "SELECT count(*)::int AS n FROM agent_outcomes WHERE workspace_id=$1",
+        [f.workspaceId],
+      )
+    ).rows[0].n,
+  ).toBe(1);
+});
+
+test("personal reporting authority follows the issuer's current role and evidence requires read scope", async () => {
+  const { AccessService, authorizeInTransaction } =
+    await import("../access/index");
+  const acl = new AccessService(f.pool);
+  const token = await acl.issueCredential(f.editor, {
+    actions: ["outcome.report"],
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  });
+  const ctx = await acl.authenticateCredential(token.secret);
+  const agent = new AgentService(
+    f.pool,
+    new RuntimeService(f.pool),
+    authorizeInTransaction,
+  );
+  const input = {
+    used_versions: [{ page_id: "topic", version: 1 }],
+    result: "success",
+    observations: "작업",
+    idempotency_key: "before-change",
+  };
+  await agent.reportOutcome(ctx, input);
+  await expect(
+    agent.reportOutcome(ctx, {
+      ...input,
+      idempotency_key: "quoted",
+      evidence: [{ id: "source-a", version: 1, location: "quote:sample" }],
+    }),
+  ).rejects.toThrow("FORBIDDEN");
+  await f.pool.query(
+    "UPDATE access_grants SET role='read' WHERE workspace_id=$1 AND principal_id=$2",
+    [f.workspaceId, f.editor.principalId],
+  );
+  await expect(agent.reportOutcome(ctx, input)).rejects.toThrow("FORBIDDEN");
+});

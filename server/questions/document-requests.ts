@@ -36,7 +36,7 @@ type RequestRow = {
 async function team(
   db: PoolClient,
   ctx: Context,
-  action: "knowledge.read" | "comment.write" | "triage.manage",
+  action: "knowledge.read" | "comment.write" | "triage.manage" | "outcome.report",
 ) {
   const access = await authorizeActionDb(db, ctx, action);
   if (
@@ -51,18 +51,19 @@ async function team(
     throw Error("NOT_FOUND");
   return access.space.namespaceId;
 }
+export async function assertRequestTeam(db: PoolClient, ctx: Context, destination: {targetSpaceId:string;teamId:string}, action: "comment.write" | "outcome.report") {
+  if (ctx.workspaceId !== destination.targetSpaceId || (await team(db, ctx, action)) !== destination.teamId)
+    throw Error("NOT_FOUND");
+}
 /** Called within the confirmed destination workspace transaction. No originating search data is accepted. */
 export async function saveTeamRequest(
   db: PoolClient,
   ctx: Context,
   raw: unknown,
+  action: "comment.write" | "outcome.report" = "comment.write",
 ) {
   const d = teamRequest.parse(raw);
-  if (
-    ctx.workspaceId !== d.targetSpaceId ||
-    (await team(db, ctx, "knowledge.read")) !== d.teamId
-  )
-    throw Error("NOT_FOUND");
+  await assertRequestTeam(db, ctx, d, action);
   await assertQuestionWritesNotErased(db, ctx.workspaceId);
   const requestId = "dr-" + fingerprint([ctx.principalId, d.nonce]);
   const text = { teamId: d.teamId, message: d.message };
@@ -94,7 +95,6 @@ export class DocumentRequests {
     const result = await transaction(this.pool, d.targetSpaceId, async (db) => {
       await authorizeActionDb(db, ctx, "knowledge.read");
       const target = { ...ctx, workspaceId: d.targetSpaceId };
-      await team(db, target, "comment.write");
       return saveTeamRequest(db, target, d);
     });
     await ctx.authorization?.revalidate();
