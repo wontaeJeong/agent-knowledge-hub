@@ -1312,3 +1312,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 PostgreSQL HTTP 회귀의 실행 시간
+
+서로 다른 PR의 GitHub 회귀에서 영속 작업을 제출하고 실행한 뒤 재조회하는 한 시험이 Vitest 기본 5초 제한을 넘었다. 같은 코드의 로컬 DB 시험은 11건이 통과했다. 시험이 임시 HTTP 서버의 잔여 연결을 명시적으로 해제하고 거절 응답을 끝까지 읽도록 수정했다. 여러 실제 HTTP 요청과 DB 발행을 포함하는 이 시험의 제한은 15초로 설정한다. 2026-12-02의 실패 로그는 Actions 실행 46857842698 및 46859336066에 남아 있다.
