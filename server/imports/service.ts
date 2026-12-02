@@ -943,7 +943,7 @@ export class ImportService {
       const claim = await this.pool
         .query(`UPDATE import_runs SET status='running',stage=CASE WHEN mode='preflight' THEN 'parsing' ELSE 'compiling' END,
         lease_token=lease_token+1,lease_until=clock_timestamp()+interval '120 seconds',attempt=attempt+1,updated_at=clock_timestamp()
-        WHERE (workspace_id,id)=(SELECT workspace_id,id FROM import_runs WHERE (status='queued' OR (status='running' AND lease_until<clock_timestamp()))
+        WHERE (workspace_id,id)=(SELECT workspace_id,id FROM import_runs WHERE ((status='queued' AND (error_code IS DISTINCT FROM 'AUTH_BACKEND_UNAVAILABLE' OR updated_at<=clock_timestamp()-interval '10 seconds')) OR (status='running' AND lease_until<clock_timestamp()))
         AND attempt<5 ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`);
       if (!claim.rowCount) return false;
       row = claim.rows[0];
@@ -1131,7 +1131,9 @@ export class ImportService {
               row.workspace_id,
               row.id,
               row.lease_token,
-              code === "IMPORT_CANCELLED"
+              code === "AUTH_BACKEND_UNAVAILABLE" && Number(row.calls) === 0 && !modelBindings.size && row.attempt < 5
+                ? "queued"
+                : code === "IMPORT_CANCELLED"
                 ? "cancelled"
                 : code === "AUTHORIZATION_REQUIRED" ||
                     code === "UNAUTHENTICATED"

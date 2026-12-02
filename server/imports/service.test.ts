@@ -511,3 +511,18 @@ test("owner withdrawal erases raw input and revokes published derivatives and ap
     f.runtime.core.publish(f.ctx, batch.id, batch.hash, "withdraw-test"),
   ).rejects.toThrow();
 });
+
+test("a deferred preflight checks its grant again before parsing", async () => {
+  const f = await setup();
+  const imported = await upload(f);
+  f.runtime.imports.authorizer = async () => { throw Error("AUTH_BACKEND_UNAVAILABLE"); };
+  await f.runtime.imports.tick();
+  expect(await f.runtime.imports.runViewFor(f.editor, imported.preflight)).toMatchObject({
+    status: "queued", errorCode: "AUTH_BACKEND_UNAVAILABLE",
+  });
+  expect(await f.runtime.imports.tick()).toBe(false);
+  await f.pool.query("UPDATE import_runs SET updated_at=now()-interval '11 seconds' WHERE workspace_id=$1 AND id=$2", [f.workspaceId, imported.preflight]);
+  f.runtime.imports.authorizer = async () => f.editor;
+  await f.runtime.imports.tick();
+  expect(await f.runtime.imports.runViewFor(f.editor, imported.preflight)).toMatchObject({ status: "parsed" });
+});

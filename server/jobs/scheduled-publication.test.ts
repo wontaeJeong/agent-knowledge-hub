@@ -371,3 +371,14 @@ test("expired consent and substituted worker identity fail closed; site disable 
     "FEATURE_DISABLED",
   );
 });
+
+test("a provider outage defers a due publication until the same live grant is verified", async () => {
+  const f = await setup();
+  const scheduled = await schedule(f);
+  await due(f);
+  await new ScheduledPublicationService(f.pool, async () => { throw Error("AUTH_BACKEND_UNAVAILABLE"); }).runDue();
+  expect(await f.service.read(f.ctx, scheduled.id)).toMatchObject({ status: "scheduled" });
+  expect((await f.pool.query("SELECT 1 FROM publications WHERE workspace_id=$1", [f.workspaceId])).rowCount).toBe(0);
+  await f.service.runDue();
+  expect(await f.service.read(f.ctx, scheduled.id)).toMatchObject({ status: "published" });
+});
