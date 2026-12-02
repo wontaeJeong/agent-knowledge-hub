@@ -202,6 +202,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 최종 검증: focused client18, fullcheck frontend421/Node48/import16/eval41/requirements251/types/build/smoke exit0; affected native15파일230 exit0. source/evidence는 같은 [검증 폴더](ui-validation/2026-11-17-new-document/README.md)에 갱신한다. 운영/품질·OS IME 한계는 유지한다.
 - M3는 controller 승인으로 ImportWorkbench의 예정 Modify 항목을 제거한 명시적 무수정 예외다(공통 helper/API/기존 import17회귀 유지). M1 큰 Composer 책임 분리는 최종 broad triage로 보류, M2 기존 Vite629/1499kB chunk 경고는 숨기지 않는다. 독립 재검토·PR71 최종 CI·병합은 controller 소유다.
 
+## 2026-12-02 기존 문서 주소에서 권한별 통합 대상과 사유 안내 (릴리즈 16)
+
+KNO-010, 릴리즈 16. 이전 문서와 고정 발행본 URL에서 원문·작성자·버전 기록을 유지하고, 현재 통합 대상을 열 수 있는 사용자에게 대상 제목·링크와 당시 결정 사유를 제공한다. 후속 속성 변경 사유를 통합 사유로 대체하지 않으며, 이관 자료에 결정 이력이 없으면 사유 미기록으로 표시한다. 02와 동일한 현재 계보·세션 검사를 적용하고 통합 대상의 읽기 권한이 사라지면 설정·과거 스냅샷·변경 이력에서도 대상과 사유를 숨긴다. 전체 내보내기는 현재 및 이력의 통합 대상까지 권한을 검사한다. 스키마 변경 없음. 합성 PostgreSQL 16에서 읽는 도중 대상 원본 권한 철회와 기존 문서 이력, export를 포함해 55개 시험 통과. Node 24에서 npm test 574+48, 251개 요구사항, 서버 타입 검사, build 통과. Chromium 기존 문서·고정 URL 각 1440×960/390×844, 합성 API 응답. 실제 조직 자료를 이용한 현장 검수는 별도다.
+
 ## 2026-11-17 #49 C6 — 신규 문서·수동 원본 공개·정확한 초안 복구
 
 - 요구사항: UXC-04 작업 매핑 EDT-001~003/006, REV-001~009, UX-002. 원본 접근·승인/발행·복구 불변식의 ACL/CORE 회귀를 포함했으며 기존 251 기준/North Star는 변경하지 않았다.

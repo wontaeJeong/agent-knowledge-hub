@@ -165,6 +165,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 중간 실행에 존재하지 않는 server/workflows/lineage.test.ts를 지정하여 INVALID_SERVER_TEST_FILTER exit1이었다(c6-r2-lifecycle-green.log). 테스트가 실행되지 않은 결과를 GREEN으로 세지 않고 실제 lineage-closure.test.ts로 정정했다. c6-r2-lifecycle-green-corrected.log는56통과, 최종 c6-r2-final-native.log는15파일239 exit0이며 fullcheck는421/48/16/41/251/types/build/smoke exit0이다. 파일명이 아니라 실제 exit와 summary로 판정한다.
 - 제출된 사본/실제 발행 version·파생 hold, 원본 및 파생 private 삭제, template 갱신, 현재 label 제거/과거 계보, 다른 owner/조작 입력 보존을 확인했다. 원래 그래프·보호 JSON만 확장했다. 운영/품질 인수와 독립 재검토/CI는 별도다.
 
+### 2026-12-02 — 기존 문서 주소에서 권한별 통합 대상과 사유 안내 (릴리즈 16)
+
+첫 회귀는 이미 통합 대상을 지정해도 문서 조회에 안내가 없어 실패했다. 실제 결정의 불변 변경 이력을 조회하고 현재 ACL을 적용했다. 고정 버전 시험의 미이관 워크스페이스에는 확인된 레거시 세션이 없어 접근이 거절됐다. 테스트 공간을 명시적으로 이관한 뒤 발행 스냅샷, 두 번째 세션 확인 중 원본 권한 철회, 이전 버전 작성자 유지, export 실패까지 확인했다.
+
 ### 2026-11-17 — C6 task review의 승인 표시·명시 사본 삭제·사유·오류 누락
 
 - 리뷰 I1–I4를 실제 코드와 native probe로 확인했다. 고정 승인 audience/reviewer를 폼 선택과 비교하지 않아 재개 시 owner만 보이거나 reader 제거 후에도 과거 넓은 승인을 제출할 수 있었다. 등록 전 수동 초안→템플릿→사본은 sourceIds가 비어 있어 명시 templateId 이력을 기존 삭제 그래프가 따라가지 못했다. 사유는 hash에만 남았고 목록 catch-all은 예기치 않은 실패를200/빈 목록으로 바꿨다.

@@ -1008,3 +1008,41 @@ test("reference inference retains document IDs that collide with object prototyp
     service.submitDraft(f.editor, "reference-draft", 1, "review"),
   ).rejects.toThrow("SOURCE_SCOPE_CONFLICT");
 });
+
+test("old document and version links retain original credit and expose the recorded merge only to current destination readers", async () => {
+  await adoptFixture(f.pool,f.workspaceId);
+  await referenceTarget();
+  const { VersionService } = await import("./versions/service");
+  const versions = new VersionService(f.pool, service.authorize);
+  await service.setDocumentState(f.ctx, "topic", {
+    expectedRevision: 0, replacementId: "target", reason: "통합 심의 결과",
+  });
+  const { transaction } = await import("../database");
+  const { capturePublishedVersionMetadata } = await import("./versions/service");
+  await transaction(f.pool,f.workspaceId,async db=>{
+    await db.query("INSERT INTO versions VALUES($1,'topic',2,$2)",[f.workspaceId,{...page.versions[0],number:2}]);
+    await capturePublishedVersionMetadata(db,f.ctx,"topic",2);
+  });
+  await service.setDocumentState(f.ctx, "topic", {
+    expectedRevision: 1, protected: true, reason: "후속 설정 변경",
+  });
+  const expected = { id: "target", title: "Restricted target", reason: "통합 심의 결과" };
+  expect(await service.document(f.ctx, "topic")).toMatchObject({ replacement: expected, page: { id: "topic" } });
+  expect(await versions.version(f.ctx, "topic", 1)).toMatchObject({
+    replacement: expected, content: page.versions[0].content, attribution: { author: page.versions[0].author },
+  });
+  let refreshes = 0;
+  const duringRead = {...f.ctx, authorization:{
+    assertSession:async()=>{}, revalidate:async()=>{
+      if (++refreshes === 2) await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='source' AND resource_id='target-source' AND principal_id='reviewer'", [f.workspaceId]);
+    },
+  }};
+  const fixed=await versions.version(duringRead,"topic",2);
+  expect(fixed.metadata.snapshot?.workflowData).not.toHaveProperty("replacementId");
+  expect(fixed.replacement).toBeNull();
+  for (const read of [service.document(f.ctx,"topic"), versions.version(f.ctx,"topic",1), versions.latestVersion(f.ctx,"topic"), versions.metadataHistory(f.ctx,"topic")]) {
+    const output = JSON.stringify(await read);
+    expect(output).not.toMatch(/Restricted target|"target"|통합 심의 결과/);
+  }
+  expect((await versions.history(f.ctx,"topic")).items[1]).toMatchObject({number:1,author:page.versions[0].author});
+});

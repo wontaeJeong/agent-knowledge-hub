@@ -26,6 +26,8 @@ export function historicalReferences(history: ExportHistory) {
   const snapshot = (raw: unknown) => {
     const s = record.parse(raw);
     if (s.parentId) pageIds.add(id.parse(s.parentId));
+    const target = record.optional().parse(s.workflowData)?.replacementId;
+    if (target) pageIds.add(id.parse(target));
     for (const p of z.array(id).parse(s.relations ?? [])) pageIds.add(p);
     for (const p of Object.keys(record.parse(s.versions ?? {})))
       pageIds.add(id.parse(p));
@@ -51,6 +53,8 @@ export function historicalReferences(history: ExportHistory) {
         operational = record.nullable().optional().parse(p.operational);
       for (const link of z.array(id).parse(data.links ?? [])) pageIds.add(link);
       if (operational?.parent_id) pageIds.add(id.parse(operational.parent_id));
+      const target = record.optional().parse(operational?.data)?.replacementId;
+      if (target) pageIds.add(id.parse(target));
       for (const raw of z.array(record).max(100).parse(p.versions)) {
         for (const s of z.array(id).parse(raw.sourceIds)) sourceIds.add(s);
         if (raw.provenance) {

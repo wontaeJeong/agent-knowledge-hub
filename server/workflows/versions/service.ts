@@ -1,3 +1,4 @@
+import { readableReplacement, hiddenReplacement, withoutReplacement } from "../replacement";
 import {effectiveReferenceIds,referenceOrigin} from "../references";
 import {recordDocumentVisit} from "../activity";
 import {randomUUID} from "node:crypto";
@@ -42,7 +43,11 @@ export class VersionService {
  readonly origin?:string;
  constructor(readonly pool:Pool,readonly authorize:VersionAuthorizer,origin?:string){this.origin=referenceOrigin(origin);}
  private async permitted(db:PoolClient,ctx:Context,action:Action,resource?:{kind:"page"|"source";id:string}){await ctx.authorization?.assertSession(db);await authorizeActionDb(db,ctx,action,resource);await this.authorize(db,ctx,action,resource);}
- private async run<T>(ctx:Context,action:Action,work:(db:PoolClient)=>Promise<T>){await ctx.authorization?.revalidate();const result=await transaction(this.pool,ctx.workspaceId,async db=>{await this.permitted(db,ctx,action);return work(db);});await ctx.authorization?.revalidate();return result;}
+ private async run<T>(ctx:Context,action:Action,work:(db:PoolClient,rechecking:boolean)=>Promise<T>,recheckRead=false){
+  await ctx.authorization?.revalidate();
+  const execute=(rechecking=false)=>transaction(this.pool,ctx.workspaceId,async db=>{await this.permitted(db,ctx,action);return work(db,rechecking);});
+  const result=await execute();await ctx.authorization?.revalidate();
+  return ctx.authorization && recheckRead ? execute(true) : result;}
  private async human(db:PoolClient,ctx:Context){if(ctx.credentialId||!(await db.query("SELECT 1 FROM access_principals WHERE id=$1 AND active AND kind='human'",[ctx.principalId])).rowCount)throw Error("FORBIDDEN");}
  private async page(db:PoolClient,ctx:Context,pageId:string,number?:number){
   id.parse(pageId);await this.permitted(db,ctx,"knowledge.read",{kind:"page",id:pageId});
@@ -59,17 +64,68 @@ export class VersionService {
   if(m?.snapshot.parentId)await this.permitted(db,ctx,"knowledge.read",{kind:"page",id:m.snapshot.parentId});
   return {pageId,number,isCurrentVersion:number===current(p).number,currentTitle:p.title,content:v.content,at:v.at,attribution:{author:v.author,producer:v.producer??{kind:"unknown"},proposedBy:v.proposedBy??null,publishedBy:v.publishedBy??null},metadata:m?{known:true as const,snapshot:m.snapshot as MetadataSnapshot,hash:m.snapshot_hash}:{known:false as const,snapshot:null,hash:null},anchors:m?.anchors??segmentAnchors(pageId,number,v.content)};
  }
- async latestVersion(ctx:Context,pageId:string,options:{recordVisit?:boolean}={}){return this.run(ctx,"knowledge.read",async db=>{const p=await this.page(db,ctx,pageId);const value=await this.versionDb(db,ctx,pageId,current(p).number);if(options.recordVisit)await recordDocumentVisit(db,ctx,pageId);return value;});}
- async version(ctx:Context,pageId:string,number:number,options:{recordVisit?:boolean}={}){positive.parse(number);return this.run(ctx,"knowledge.read",async db=>{const value=await this.versionDb(db,ctx,pageId,number);if(options.recordVisit)await recordDocumentVisit(db,ctx,pageId);return value;});}
+ private async readVersion(ctx: Context, pageId: string, number: number | undefined, recordVisit?: boolean) {
+   return this.run(ctx, "knowledge.read", async (db, rechecking) => {
+     const selected = number ?? current(await this.page(db, ctx, pageId)).number;
+     const value = await this.versionDb(db, ctx, pageId, selected);
+     const row = await db.query(
+       "SELECT data->>'replacementId' AS target FROM workflow_document_state WHERE workspace_id=$1 AND page_id=$2",
+       [ctx.workspaceId, pageId],
+     );
+     if (recordVisit && !rechecking) await recordDocumentVisit(db, ctx, pageId);
+     const currentTarget = row.rows[0]?.target;
+     const resolve = (target: unknown) => readableReplacement(db, ctx.workspaceId, pageId, target, id => this.page(db, ctx, id));
+     const replacement = await resolve(currentTarget);
+     const snapshot = value.metadata.snapshot;
+     const historicalTarget = snapshot?.workflowData?.replacementId;
+     if (snapshot && historicalTarget) {
+       const visible = historicalTarget === currentTarget ? replacement : await resolve(historicalTarget);
+       if (!visible) {
+         const safeSnapshot = {...snapshot, workflowData: withoutReplacement(snapshot.workflowData)};
+         return {...value, replacement, metadata: {known: true as const, snapshot: safeSnapshot, hash: null}};
+       }
+     }
+     return {...value, replacement};
+   }, true);
+ }
+ async latestVersion(ctx: Context, pageId: string, options: {recordVisit?:boolean} = {}) {
+   return this.readVersion(ctx, pageId, undefined, options.recordVisit);
+ }
+ async version(ctx: Context, pageId: string, number: number, options: {recordVisit?:boolean} = {}) {
+   return this.readVersion(ctx, pageId, positive.parse(number), options.recordVisit);
+ }
  async bundles(ctx:Context,offset=0){return this.run(ctx,"knowledge.read",async db=>{
   const rows=(await db.query("SELECT batch_id,result FROM publications WHERE workspace_id=$1 ORDER BY batch_id LIMIT 2501",[ctx.workspaceId])).rows;if(rows.length>2500)throw Error("VERSION_QUERY_LIMIT");
   const visible=[];for(const row of rows)try{const pages=[];for(const [pageId,version] of Object.entries(row.result.versions as Record<string,number>)){const p=await this.page(db,ctx,pageId,version);pages.push({pageId,title:p.title,number:version});}visible.push({batchId:row.batch_id,pages});}catch(e){if(!(e instanceof Error)||e.message!=="NOT_FOUND")throw e;}
   const start=z.number().int().min(0).max(100000).parse(offset);return {items:visible.slice(start,start+25),offset:start,total:visible.length,next:start+25<visible.length?start+25:null};
  });}
  async history(ctx:Context,pageId:string,offset=0){return this.run(ctx,"knowledge.read",async db=>{const p=await this.page(db,ctx,pageId);const allowed=[];for(const v of [...p.versions].sort((a,b)=>b.number-a.number))try{await this.versionDb(db,ctx,pageId,v.number);allowed.push({number:v.number,at:v.at,producer:v.producer??{kind:"unknown"},author:v.author,metadataKnown:!!(await db.query("SELECT 1 FROM version_metadata WHERE workspace_id=$1 AND page_id=$2 AND number=$3",[ctx.workspaceId,pageId,v.number])).rowCount});}catch(e){if(!(e instanceof Error)||e.message!=="NOT_FOUND")throw e;}const start=z.number().int().min(0).max(100000).parse(offset);return {items:allowed.slice(start,start+25),offset:start,total:allowed.length,next:start+25<allowed.length?start+25:null};});}
- async metadataHistory(ctx:Context,pageId:string,offset=0){return this.run(ctx,"knowledge.read",async db=>{await this.page(db,ctx,pageId);const rows=(await db.query("SELECT id,actor_id,reason,before_snapshot,after_snapshot,at FROM version_metadata_events WHERE workspace_id=$1 AND page_id=$2 ORDER BY id DESC",[ctx.workspaceId,pageId])).rows,visible=[];
-  for(const row of rows)try{for(const snap of [row.before_snapshot,row.after_snapshot]){for(const src of snap.sources??[])await requireRead(db,ctx,"source",src.id);for(const dependency of Object.keys(snap.versions??{}))await this.page(db,ctx,dependency);if(snap.parentId)await this.page(db,ctx,snap.parentId);}visible.push({id:String(row.id),actorId:row.actor_id,reason:row.reason,before:row.before_snapshot,after:row.after_snapshot,at:row.at});}catch(e){if(!(e instanceof Error)||e.message!=="NOT_FOUND")throw e;}
-  const start=z.number().int().min(0).max(100000).parse(offset);return {items:visible.slice(start,start+25),offset:start,total:visible.length,next:start+25<visible.length?start+25:null};});}
+ async metadataHistory(ctx: Context, pageId: string, offset = 0) {
+   return this.run(ctx, "knowledge.read", async db => {
+     await this.page(db, ctx, pageId);
+     const rows = await db.query("SELECT id,actor_id,reason,before_snapshot,after_snapshot,at FROM version_metadata_events WHERE workspace_id=$1 AND page_id=$2 ORDER BY id DESC", [ctx.workspaceId, pageId]);
+     const visible = [], targets = new Map<string, boolean>();
+     for (const row of rows.rows) {
+       try {
+         for (const snap of [row.before_snapshot, row.after_snapshot]) {
+           for (const src of snap.sources ?? []) await requireRead(db, ctx, "source", src.id);
+           for (const dependency of Object.keys(snap.versions ?? {})) await this.page(db, ctx, dependency);
+           if (snap.parentId) await this.page(db, ctx, snap.parentId);
+           const target = snap.workflowData?.replacementId;
+           if (target) {
+             if (!targets.has(target)) targets.set(target, !!await readableReplacement(db, ctx.workspaceId, pageId, target, id => this.page(db, ctx, id)));
+             if (!targets.get(target)) throw Error("NOT_FOUND");
+           }
+         }
+         visible.push({id:String(row.id), actorId:row.actor_id, reason:row.reason, before:row.before_snapshot, after:row.after_snapshot, at:row.at});
+       } catch (error) {
+         if (!hiddenReplacement(error)) throw error;
+       }
+     }
+     const start = z.number().int().min(0).max(100000).parse(offset);
+     return {items: visible.slice(start, start + 25), offset:start, total:visible.length, next:start+25<visible.length ? start+25 : null};
+   }, true);
+ }
  async compareVersions(ctx:Context,pageId:string,from:number,to:number,range:{offset?:number;limit?:number}={}){positive.parse(from);positive.parse(to);const offset=z.number().int().min(0).max(200000).parse(range.offset??0),limit=z.number().int().min(1).max(250).parse(range.limit??25);return this.run(ctx,"knowledge.read",async db=>{const a=await this.versionDb(db,ctx,pageId,from),b=await this.versionDb(db,ctx,pageId,to),fields=[];
   for(const field of restoreFields.filter(f=>f!=="content")){const key=field==="sources"?"sources":field;if(!a.metadata.known||!b.metadata.known)fields.push({field,known:false,before:null,after:null,changed:null});else {const before=a.metadata.snapshot[key as keyof MetadataSnapshot],after=b.metadata.snapshot[key as keyof MetadataSnapshot];fields.push({field,known:true,before,after,changed:fingerprint(before??null)!==fingerprint(after??null)});}}
   const compared=compareText(a.content,b.content);return {pageId,from,to,text:{...compared,lines:compared.lines.slice(offset,offset+limit),offset,totalLines:compared.lines.length,next:offset+limit<compared.lines.length?offset+limit:null},metadata:fields,anchors:a.anchors.anchors.map((anchor:Anchor)=>({original:anchor,...resolveAnchor(anchor,b.anchors.anchors)})),semantic:false};});}
