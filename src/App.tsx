@@ -175,46 +175,6 @@ export default function App() {
     const t = setTimeout(() => setToast(""), 4500);
     return () => clearTimeout(t);
   }, [toast]);
-  useEffect(() => {
-    if (!modal && !sourceId) return;
-    const prev = document.activeElement as HTMLElement;
-    const t = setTimeout(
-      () =>
-        document
-          .querySelector<HTMLElement>(".modal button, .modal input")
-          ?.focus(),
-      0,
-    );
-    const cb = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setModal(null);
-        setSourceId(null);
-      }
-      if (e.key === "Tab") {
-        const items = Array.from(
-          document.querySelectorAll<HTMLElement>(
-            ".modal button:not(:disabled),.modal input,.modal select,.modal textarea,.modal a[href]",
-          ),
-        );
-        if (!items.length) return;
-        const first = items[0],
-          last = items.at(-1)!;
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener("keydown", cb);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("keydown", cb);
-      prev?.focus();
-    };
-  }, [modal, sourceId]);
   const notify = (msg: string) => setToast(msg);
   const send = (action: Action) => {
     try {
