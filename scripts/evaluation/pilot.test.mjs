@@ -56,6 +56,7 @@ function setup() {
     maintenance: { identities, status: "completed" },
     evaluation: {
       startedAt: registeredAt,
+      finishedAt: "2026-10-02T00:00:00.000Z",
       config,
       assigned: 3,
       heldoutHash: pilotDigest(heldout),
@@ -148,5 +149,19 @@ test("protocol rejects reviewer as judge and undersized assignments before maint
         }),
       /PILOT_/,
     );
+  }
+});
+
+test("a judgment requires a recorded completion after the start and before review", () => {
+  for (const finishedAt of [
+    null,
+    "invalid",
+    "2026-09-30T00:00:00Z",
+    "2026-11-01T00:00:00Z",
+  ]) {
+    const { run, ballot } = setup();
+    run.evaluation.finishedAt = finishedAt;
+    ballot.runHash = pilotDigest(run);
+    assert.throws(() => adjudicatePilot(run, ballot), /PILOT_BINDING_INVALID/);
   }
 });

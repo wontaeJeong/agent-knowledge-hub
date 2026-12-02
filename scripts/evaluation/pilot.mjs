@@ -95,10 +95,11 @@ export function adjudicatePilot(run, ballot) {
     ].includes(ballot.judge) ||
     !validDate(ballot.reviewedAt) ||
     !validDate(evaluation.startedAt) ||
+    !validDate(evaluation.finishedAt) ||
+    Date.parse(evaluation.startedAt) > Date.parse(evaluation.finishedAt) ||
     !validDate(plan.registeredAt) ||
     Date.parse(plan.registeredAt) > Date.parse(evaluation.startedAt) ||
-    Date.parse(ballot.reviewedAt) <
-      Date.parse(evaluation.finishedAt ?? evaluation.startedAt) ||
+    Date.parse(ballot.reviewedAt) < Date.parse(evaluation.finishedAt) ||
     evaluation.heldoutHash !== plan.heldoutHash ||
     evaluation.expectedHash !== plan.expectedHash ||
     pilotDigest(plan.identities) !== pilotDigest(run.maintenance.identities) ||
