@@ -379,14 +379,9 @@ export async function propose(
         false,
         metadataProjections,
       );
-      if (options?.inputEnvelope)
-        await assertEnvelope(
-          db,
-          ctx,
-          await loadState(db, ctx.workspaceId),
-          options.inputEnvelope,
-        );
       const state = await loadState(db, ctx.workspaceId);
+      if (options?.inputEnvelope)
+        await assertEnvelope(db, ctx, state, options.inputEnvelope);
       if (
         options?.expectedStateHash &&
         digest(state) !== options.expectedStateHash

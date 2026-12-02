@@ -1,5 +1,9 @@
 # 에이전트 인계
 
+## 2026-12-02 릴리스 04 · DB 역할 분리
+
+OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
+
 ## 2026-11-18 C12 연결 인수
 
 관련 범위는 UXC-01~10과 공통 탐색, [설계의 기존 요구사항 매핑](superpowers/specs/2026-11-16-essential-convenience-design.md)이다. C12는 사용자에게 노출되는 경로를 수정하지 않았다. 변경 파일은 현재 현황, 이 인계, 실수 기록, 요구사항 README, 편의 기능 계획·설계와 `ui-validation/2026-11-18-convenience-acceptance`의 하네스·결과·화면이다.
@@ -38,6 +42,12 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. 빠른 검색의 원문과 전달 r
 
 - 원래 두 독립 probe를 전후 실행해 거부 후 요청 순서 및 이름·현재 revision·경쟁 revision의 조합값을 확인했다. 정식 결합 회귀 3건 RED→GREEN, 검색 포함 집중 6파일 99개, 프런트엔드 567개와 PostgreSQL 15파일 150개 통과. 조합 중 401·403·404와 다른 사용자·공간의 늦은 응답도 확인했다.
 - Chromium 네 조건에서 실제 루프백 런타임이 저장 요청의 불일치 Origin을 403으로 거부했다. 명시적 재조회 전까지 빈 검색과 폼 재표시가 없었다. 네이티브 input.value와 합성 composition 이벤트를 사용해 같은 revision 이름 복원과 실제 경쟁 변경 후 검색 조건 충돌을 확인했다. [화면 및 실행 근거](ui-validation/2026-11-18-saved-views/README.md)
+
+## 2026-12-02 릴리즈 11 편입 충돌
+
+REV-006, KNO-007의 근거 보호 관련 경로. `server/runtime/knowledge.ts`에서 모델 전송 입력 계보·결정·반려·원본 정정·보호 상태와 제안 대상 버전을 검사한다. 구조 편입은 실제로 읽은 기존 대상·링크·원본을 고정한다. `server/publication.ts`는 제안 트랜잭션 안의 같은 상태로 계보와 기준 버전을 검사한다. 전체 상태 해시 계약을 사용하는 다른 제안 경로는 계속 기존 검사를 수행한다.
+
+PostgreSQL 16에서 `runtime/lineage` 포함 7파일 148건 통과. 별도 제안이 모델 호출 중 생성돼도 호출 1회로 편입했고, 무관한 구조 편입 둘이 각각 1회 발행됐다. 권한 철회·고정 입력 변경·보호 문서·반려와 버전 발행 회귀 및 Node 24 `npm run check` 통과. 실제 모델과 파일럿 충돌 빈도는 미측정이다.
 
 ## 2026-11-18 C11 독립 리뷰 2차 수정
 
@@ -185,6 +195,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 실제 Chromium은 disabled Next→body blur로 포커스 복구 실패를 드러냈다. DOM 회귀로 재현하고 새 outside focus/pointer/window blur/pagehide 의도만 취소하는 경계로 수정했다. 임의 readiness sleep을 넣지 않았다. 최종 검증/소스/runtime/cleanup은 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 명시한다.
 - North Star의 독립 검토→발행 순환 도달성과 삭제 후 재유입 금지를 개선한다. 승인/사실/독립 증거/성능 효과는 구분하며 251/North Star는 그대로다. 운영 IdP/OS IME/대규모 DB hash 비용/전체 접근성/품질 인수는 미검증, scoped re-review·최종 CI/병합은 controller 소유다.
 
+## 2026-12-02 검토 제안과 고정 기준 버전 본문 비교 (릴리즈 19)
+
+릴리즈 19, REV-006. 검토 화면은 변경을 펼칠 때 제안이 참조한 문서 버전을 현재 권한으로 읽고, 그 판본만 제안과 비교한다. 이후 발행본 번호는 별도로 표시한다. 기준 0, 빈 본문, 조회 거절을 구분한다. 포커스 복귀·주기적 재검사에서 읽지 못하면 비교 본문을 숨긴다. App·ReviewComparison과 PreviewApi 경로를 연결했다. 인증 경로의 v1/v3·빈 본문·신규·철회 회귀 4개, npm test 576+48, 요구사항 검사와 build를 통과했다. Chromium은 합성 API를 사용했고 실제 조직 데이터와 OIDC 인수는 남아 있다.
+
 ## 2026-11-17 #49 C6 — 리뷰 수정 2차 (I2 등록된 사본 삭제)
 
 - UXC-04 / EDT-001~003/006, REV-001~009, UX-002와 기존 삭제·ACL 불변식 범위다. 이전230 native는 private 사본까지만 확인했으며 등록된 사본 source/batch까지의 삭제를 입증하지 못했다. 정본 disclosure.source_id를 기존 closure에 연결했다.
@@ -192,6 +206,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 변경: server/operations/erasure.ts, server/retention/inventory.ts, server/workflows/{service,manual-disclosure}.ts와 new-document/lineage-closure/erasure 회귀. 실제 제출/발행 descendant source·batch·version redaction, private 양쪽 삭제·template 갱신·hold·복구·spoof를 검사했다.
 - 최종 코드 검증: native15파일239, 단1회 fullcheck421/48/16/41/251/types/build/smoke 각각 exit0. 마지막 backend 변경 뒤 새 runtime의4조건 capture 및17제품/3harness/41artifact manifest를 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 확정했다. 기존 Vite chunk 경고와 운영/OS IME/품질 인수 한계는 유지한다.
 - North Star의 근거·파생 지식 삭제와 접근 상한을 보존하며 승인/독립 증거/성과는 구분한다. I1/I3/I4와 M3 예외는 유지, M1/M2 부채는 controller 최종 triage 대상이다. 재검토·새 head CI·PR71 병합은 controller가 수행한다.
+
+## 2026-12-02 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
+
+릴리즈 20, 원본 편입(CORE-002). ImportWorkbench는 업로드 시작 시 메모와 파일 선택의 수정 횟수를 각각 고정한다. 완료 시 그대로인 입력만 지우고 전송 도중 새로 쓴 메모와 놓은 파일은 다음 제출까지 보존한다. Chromium 1440/390에서 완료 응답을 지연시키고 파일 선택·드롭·메모 편집·두 번째 업로드를 실행했다. 두 전송의 이름과 실제 바이트를 대조했다. 하네스와 화면을 포함하며 npm test 572+48, 요구사항 검사와 build 통과. 운영 서버 네트워크와 실자료 전송은 수행하지 않았다.
 
 ## 2026-11-17 #49 C6 — 리뷰 수정 1차 (I1–I4)
 

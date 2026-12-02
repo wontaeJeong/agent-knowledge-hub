@@ -1,5 +1,9 @@
 # 실수와 교훈 기록
 
+### 2026-12-02 — 배포 가드가 웹 DB 연결에 관리자 비밀번호를 요구함
+
+릴리스 04. 분리된 합성 자격으로 기존 배포 가드의 거부와 Job의 웹 Secret 참조를 재현했다. 임시 DB를 별도 생성하여 기존 앱 소유권과 확장 소유권을 구분해 이관했고, 전용 migration·백업·복구와 웹 CRUD 역할을 시험했다. 웹에서 백업 PVC도 마운트하고 있어 해당 mount를 제외하는 회귀의 실패를 먼저 확인했다. 전체 운영 경로에서의 자격 회전은 미실행이다. [역할별 검증](../scripts/k8s/database-roles-smoke.sh)
+
 ### 2026-11-18 — C12 재실행 실패 시 초기화 연결과 캡처 세트
 
 - 최종 리뷰에서 시딩이 끝나기 전에 예외가 나면 하네스가 내부 풀을 인수하지 못하고, 한 자원의 정리 오류가 뒤 자원 정리를 건너뛸 수 있음을 확인했다. 고정 PNG와 JSON을 단계별로 갱신하던 방식은 중간 실패로 서로 다른 실행이 섞일 수 있었다. 앞선 정상 캡처에서 이 두 문제가 발생한 기록은 없다.
@@ -44,6 +48,10 @@
 
 - 전달된 검색어를 폐기할 때 컴포넌트의 key도 바뀌어 403 안내가 사라지고 빈 검색이 실행됐다. 전달 revision만 별도로 유지하고, 확정 거부 상태가 명시적 재조회 전에 수동 초점 이벤트로 풀리지 않게 했다. 개인 문자열의 폐기, 요청 횟수, 재조회 뒤 빈 폼을 함께 검사했다. 결합 테스트의 첫 RED는 홈 위젯용 fixture 누락이어서 이미 지원하는 저장 보기에서 빠른 검색을 열어 실제 계약 실패를 다시 확인했다.
 - 보기 이름 조합 중 저장이 가능했고 조합 문자열 소실도 발생했다. 검색 조건은 미완료 조합이 미저장 변경으로 기록되기 전에 새 서버 revision이 적용됐다. 두 입력 폼에서 조합 시작·완료 상태를 공유하고 검증 시작 전에 DOM의 값을 수집한다. 변경된 조합문이 있으면 경쟁 revision을 자동 반영하지 않는다. 실제 Chromium과 합성 입력 회귀에서 같은 revision 복원·경쟁 충돌·거부 시 폐기를 확인했다.
+
+### 2026-12-02 — 편입 중 다른 제안 생성으로 모델 결과가 폐기됨
+
+릴리즈 11 회귀에서 모델 호출 중 별도 페이지 제안을 저장하자 기존 `expectedStateHash`가 제안 목록 변경을 감지해 `STALE_VERSION`을 반환했다. 현재 권한·원본·전체 전송 입력 및 검토 결정에 범위를 맞추고 대상 기준 버전과 기존 실행 fence를 보존했다. 실제 DB의 독립 편입·중복 발행·입력 변경 회귀를 통과했다. 시험 목록의 잘못된 발행 파일명은 기존 버전 발행 통합 시험 경로로 고쳐 실행했다.
 
 ### 2026-11-18 — C11 일반 검색 진입점·일시 장애·IME·삭제 승인
 
@@ -151,12 +159,20 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 상태: 같은 최종 wave 내 수정/로컬 검증 완료, 새 source-bound 증거·실패 로그·hash/cleanup을 기록했다. backend 변경이 없어 native50+130은 carry다. 독립 재검토/원격 CI/병합과 기존 운영·접근성·scale·품질 후속은 별도이며 검증 완료로 승격하지 않는다.
 
 
+### 2026-12-02 — 검토 제안과 고정 기준 버전 본문 비교 (릴리즈 19)
+
+기존 비교는 기준 v1이어도 목록의 v3 본문을 읽었고 빈 문자열을 신규 문서로 취급했다. 4개 운영 화면 회귀에서 재현했다. 현재 권한으로 확인한 고정 버전을 사용한 후 4개와 기존 회귀를 통과했다.
+
 ### 2026-11-17 — C6 최종 리뷰의 목록 단절·템플릿 fence와 실제 keyboard blur
 
 - F1 실제 probe는 승인/숨은25행 뒤의 유효한 이전 요청이 목록에서 영구 누락됨을 확인했다. F2는 completed workspace receipt 뒤 bare template 본문이 저장·목록에 재노출됨을 확인했다. 기존 exact-resume/erasure 회귀는 누적 목록과 template 쓰기 경계를 포함하지 않았다.
 - native RED5(목록2/fence3)를 확인하고 기존 GET의 bounded continuation/exact lookup 및 기존 fence 적용으로 수정했다. 초기 경계 시험은 Vitest에서 제거된 test(name,fn,options) signature, LegacyAccessService import, 수십 실제 요청의 기본5초 budget으로 실패했다. options 위치·canonical index import·해당 다량 요청 시험만30/60초로 정정했다. 실패 로그 c6-finalwave-*를 보존하며 no-tests/type failure를 GREEN으로 세지 않는다.
 - 첫 실제 capture는 Next의 native disabled blur가 body로 이동한 뒤 focus 복구를 놓쳤다. JSDOM은 disabled button.blur도 무시하여 첫 재현 fixture가 실패했고, 실제 Chromium blur를 enabled→blur→disabled로 명시 모사해 의도한 null-focus RED를 확인했다. pending 중 새로운 outside focus/pointer/window blur/pagehide만 취소하고 current DOM queue로 복구하도록 수정했다. empty는 통과했지만 stale-error focus는 추가 RED였고 같은 경계로 보완했다. focus 없는 programmatic click/disabled 외부 input을 의도로 취급한 fixture도 실제 focusable 외부 버튼과 선행 focus로 바로잡았다.
 - 중간 fullcheck424/native249는 첫 capture 이전 bytes다. 실제 focus 제품 변경 후 client26/fullcheck429를 다시 검증했으며 backend 동일249는 반복하지 않았다. 실제 final capture/runtime/manifest/cleanup과 현재 최종 숫자는 evidence/report에 별도 확정한다. 합성 실행은 운영/품질 인수를 뜻하지 않는다.
+
+### 2026-12-02 — 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
+
+첫 업로드의 완료 응답을 지연시킨 뒤 다음 자료를 입력하자 제출하지 않은 메모가 빈 문자열로 바뀌었다. 파일과 메모의 변경 여부를 독립적으로 확인해 이전 제출에서 소비된 입력만 지우도록 수정했다. 실제 Chromium에서 두 번 전송한 내용과 파일 목록을 검증했다.
 
 ### 2026-11-17 — C6 등록된 파생 사본의 삭제 closure 누락
 

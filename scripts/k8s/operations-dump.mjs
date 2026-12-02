@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 /** Async bounded-memory subprocess, signalled timeout, and nonzero exit propagated before archive authentication. */
-export function kubectlDump(base, database, signal) {
+export function kubectlDump(base, database, role, signal) {
   const child = spawn(
     "kubectl",
-    [...base, "pg_dump", "-U", "knowledge", "-d", database, "-Fc"],
+    [...base, "pg_dump", "-U", role, "-d", database, "-Fc"],
     { signal, stdio: ["ignore", "pipe", "pipe"] },
   );
   let error;
