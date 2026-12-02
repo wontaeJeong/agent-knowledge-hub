@@ -1,4 +1,5 @@
 import { pageVisibility } from "../page-reads";
+import { visibleReplacementTarget } from "../workflows/replacement";
 import { changesetDetailDb } from "../publication";
 import {
   bindCandidates,
@@ -329,42 +330,44 @@ export class RuntimeService {
     }, undefined, "shared");
   }
   async pages(ctx: Context) {
-    await transaction(this.pool, ctx.workspaceId, (db) =>
-      authorizeManaged(db, ctx, "knowledge.read"),
-    );
-    const flags = (
-      await this.pool.query(
+    await ctx.authorization?.revalidate();
+    return transaction(this.pool, ctx.workspaceId, async (db) => {
+      await ctx.authorization?.assertSession(db);
+      await authorizeManaged(db, ctx, "knowledge.read");
+      const { state } = await this.view(db, ctx);
+      const byId = new Map(state.pages.map(p => [p.id, p]));
+      const flags = new Map((await db.query(
         "SELECT page_id,state,data FROM workflow_document_state WHERE workspace_id=$1",
         [ctx.workspaceId],
-      )
-    ).rows;
-    return (await this.snapshot(ctx)).state.pages.map((p) => ({
-      id: p.id,
-      title: p.title,
-      category: p.category,
-      summary: p.summary,
-      scope: p.scope,
-      version: current(p).number,
-      content: current(p).content,
-      ...(() => {
-        const f = flags.find((f) => f.page_id === p.id),
-          d = f?.data ?? {},
-          at = Date.now();
-        return {
-          lifecycle: f?.state ?? "active",
-          effectiveFrom: d.effectiveFrom ?? null,
-          replacementId: d.replacementId ?? null,
-          reviewDue: d.reviewDue ?? null,
-          reviewOverdue: !!d.reviewDue && Date.parse(d.reviewDue) < at,
+      )).rows.map((row) => [row.page_id, row]));
+      const at = Date.now();
+      const items = [];
+      for (const p of state.pages) {
+        const flag = flags.get(p.id);
+        const data = flag?.data ?? {};
+        const target = await visibleReplacementTarget(db, ctx.workspaceId, p.id, data.replacementId, async id => byId.get(id));
+        items.push({
+          id: p.id,
+          title: p.title,
+          category: p.category,
+          summary: p.summary,
+          scope: p.scope,
+          version: current(p).number,
+          content: current(p).content,
+          lifecycle: flag?.state ?? "active",
+          effectiveFrom: data.effectiveFrom ?? null,
+          replacementId: target?.id ?? null,
+          reviewDue: data.reviewDue ?? null,
+          reviewOverdue: !!data.reviewDue && Date.parse(data.reviewDue) < at,
           currentRecommendation:
-            (!f || f.state === "active") &&
-            !d.replacementId &&
-            (!d.effectiveFrom ||
-              (Number.isFinite(Date.parse(d.effectiveFrom)) &&
-                Date.parse(d.effectiveFrom) <= at)),
-        };
-      })(),
-    }));
+            (!flag || flag.state === "active") &&
+            !data.replacementId &&
+            (!data.effectiveFrom ||
+              (Number.isFinite(Date.parse(data.effectiveFrom)) && Date.parse(data.effectiveFrom) <= at)),
+        });
+      }
+      return items;
+    });
   }
   async changeset(ctx: Context, id: string) {
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw Error("NOT_FOUND");

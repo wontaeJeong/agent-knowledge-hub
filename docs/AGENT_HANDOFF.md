@@ -29,6 +29,12 @@ UXC-10 / SRH-002·009, UX-001·004. `SavedViews.tsx`가 예시를 열 때마다 
 - `views.test.tsx`에서 두 값이 폐기 후에도 남는 실패를 재현한 뒤 수정했다. 전체 `npm run check`는 프런트엔드 572, Node 48, 수집 16, 평가 41개, 요구사항 251개와 타입 검사·빌드·HTTP smoke를 통과했다.
 - 기존 C11 Chromium 시나리오에 키보드 재선택을 추가해 1440/390px 밝음·어두움에서 실행했다. 이번 브라우저는 PostgreSQL 16.14의 실제 합성 런타임을 사용했다. 별도 서버 회귀 150개는 같은 서버 트리에서 실행한 C11 PostgreSQL 17.11 결과를 재사용했다. 물리 IME와 운영 배포는 미검증이다. [화면·실행 기록](ui-validation/2026-11-18-saved-views/README.md)
 
+## 2026-12-02 릴리즈 02 검색 권한
+
+SRH-002·009, ACL-008. `server/questions/search.ts`는 마지막 외부 세션 확인 뒤 공간 트랜잭션 안에서 다시 검색하고 현재 권한으로 정렬·연속 커서를 구성한다. 버전별 고정 근거의 열람 여부와 교체 문서의 현재 계보 접근을 각각 확인한다. `server/runtime/knowledge.ts`의 목록도 권한과 교체 상태를 같은 읽기에서 취합한다.
+
+`server/agents/search-regression.test.ts`를 포함한 PostgreSQL 16 합성 검색·질문·REST/MCP 회귀 7파일 76건, Node 24의 `npm run check` 통과. 운영 자격·자료와 사내 부하 인수는 남아 있다. 세션 검색은 최종 재검증을 위해 쿼리를 다시 수행하며 운영 규모 성능은 이 시험에서 측정하지 않았다.
+
 ## 2026-11-18 C11 최종 전체 리뷰 수정
 
 UXC-10 / SRH-002·009, UX-001·004, ACL-008. `OperationalApi`의 개인 응답은 동일 주체·공간·세션과 후속 `/me`의 현재 `knowledge.read`를 확인한다. `App`은 읽기 권한 상실을 확인하면 개인 화면을 비우고 접근 안내를 표시한다. 이름과 모든 조건은 저장 중 잠기며, `NavigationProtection`이 이탈 시 실제 미저장 입력을 검사한다. 저장 성공 이동과 권한 회수는 확인창 없이 처리한다.
@@ -233,6 +239,12 @@ EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·Postgre
 - disclosure 목록은 명시적 NOT_FOUND/FORBIDDEN/stale/scope/erasure-fence만 제외하고 예상 밖 정책/SQL/프로그램 오류는 전파한다. 실제 합성 DB의 정책 테이블을 잠시 이용 불가하게 한 브라우저 검증에서503과 UI 오류를 확인한다.
 - 최종 검증: focused client18, fullcheck frontend421/Node48/import16/eval41/requirements251/types/build/smoke exit0; affected native15파일230 exit0. source/evidence는 같은 [검증 폴더](ui-validation/2026-11-17-new-document/README.md)에 갱신한다. 운영/품질·OS IME 한계는 유지한다.
 - M3는 controller 승인으로 ImportWorkbench의 예정 Modify 항목을 제거한 명시적 무수정 예외다(공통 helper/API/기존 import17회귀 유지). M1 큰 Composer 책임 분리는 최종 broad triage로 보류, M2 기존 Vite629/1499kB chunk 경고는 숨기지 않는다. 독립 재검토·PR71 최종 CI·병합은 controller 소유다.
+
+## 2026-12-02 기존 문서 주소에서 권한별 통합 대상과 사유 안내 (릴리즈 16)
+
+KNO-010, 릴리즈 16. 이전 문서와 고정 발행본 URL에서 원문·작성자·버전 기록을 유지하고, 현재 통합 대상을 열 수 있는 사용자에게 대상 제목·링크와 당시 결정 사유를 제공한다. 후속 속성 변경 사유를 통합 사유로 대체하지 않으며, 이관 자료에 결정 이력이 없으면 사유 미기록으로 표시한다. 02와 동일한 현재 계보·세션 검사를 적용하고 통합 대상의 읽기 권한이 사라지면 설정·과거 스냅샷·변경 이력에서도 대상과 사유를 숨긴다. 전체 내보내기는 현재 및 이력의 통합 대상까지 권한을 검사한다. 스키마 변경 없음. 합성 PostgreSQL 16에서 읽는 도중 대상 원본 권한 철회와 기존 문서 이력, export를 포함해 55개 시험 통과. Node 24에서 npm test 574+48, 251개 요구사항, 서버 타입 검사, build 통과. Chromium 기존 문서·고정 URL 각 1440×960/390×844, 합성 API 응답. 실제 조직 자료를 이용한 현장 검수는 별도다.
+
+02 교차 검증에서 기존 ACL이 남아 있어도 삭제 원장의 차단이 시작된 대상은 검색·목록·고정 버전에서 즉시 숨기도록 대상 가시성 판정을 공유했다. 현재 통합 지정을 해제한 뒤에도 고정 스냅샷의 옛 대상은 독자의 현재 권한으로만 제공한다. 16a 병합 후 PostgreSQL 16 관련 64개, UI·스크립트 578+48개, 요구사항 251개, 서버 타입 검사와 빌드를 통과했다.
 
 ## 2026-11-17 #49 C6 — 신규 문서·수동 원본 공개·정확한 초안 복구
 
