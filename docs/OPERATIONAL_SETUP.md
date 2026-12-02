@@ -140,7 +140,7 @@ CI에서는 비밀 없이 `deploy/fixtures/site-ci-*.json`만 렌더링하여 �
 
 ## 승격 근거와 격리 복원
 
-STG의 특정 Deployment UID·세대가 동일 digest에서 관측되고, 단일 replica가 updated·ready·available이어야 한다. 승격 담당자가 생성한 immutable ConfigMap에는 사본으로 시험한 DB·파일 백업, **그 digest를 pull한 최종 이미지**의 신규·업그레이드 기동 검사, 인증된 canary 문서의 실제 버전 읽기 결과가 연결된다. 이 ConfigMap을 생성할 권한은 신뢰한 검증 담당자에게만 부여한다. PROD 승인은 별도 권한으로 수행한다. 승인 전 해당 PVC의 기존 PROD 데이터에 대해서도 최근에 격리 복원한 독립 사본이 필요하다. 기본 유효 시간은 캡처부터 15분이다. 시간이 지나면 새 백업·검사 기록으로 갱신한다.
+STG의 특정 Deployment UID·세대가 동일 digest에서 관측되고, 단일 replica가 updated·ready·available이어야 한다. 승격 담당자가 생성한 immutable ConfigMap에는 사본으로 시험한 DB·파일 백업, **그 digest를 pull한 최종 이미지**의 신규·업그레이드 기동 검사, 인증된 canary 문서의 실제 버전 읽기 결과가 연결된다. 이 ConfigMap을 생성할 권한은 신뢰한 검증 담당자에게만 부여한다. PROD 승인은 별도 권한으로 수행한다. 승인 전 해당 PVC의 기존 PROD 데이터에 대해서도 최근에 격리 복원한 독립 사본이 필요하다. 최신 데이터 사본과 복원 훈련 사본은 독립적으로 확인한다. 최신 데이터 사본은 백업 게이트 아래 기록한 시각부터 기본 RPO 15분 이내여야 한다. 실제 복원 훈련 사본은 같은 DB 시스템·DB 이름·현재 스키마 지문과 완료된 아카이브 checksum에 연결되며, 캡처·검증 시각은 기본 24시간 이내, 복원 소요 시간은 4시간 이내여야 한다. STG 업무·이미지 smoke는 기본 15분 이내여야 한다. 사이트 JSON의 `promotionPolicy`에 `rpoSeconds`, `recoverySeconds`, `drillAgeSeconds`, `smokeAgeSeconds`를 초 단위로 설정할 수 있다. 이 기본값은 사내 승인 목표를 대신하지 않는다. STG와 PROD 각각의 검토된 정책으로 검증하며 PROD는 STG 영수증에도 자기 정책을 적용한다.
 
 ### 백업 생성과 복원 시험
 
@@ -153,7 +153,7 @@ STG의 특정 Deployment UID·세대가 동일 digest에서 관측되고, 단일
 
 ### STG 확인과 수동 PROD 승인
 
-STG의 canary는 읽기 권한이 있는 고정 문서다. 운영자는 셸 인자에 넣지 않는 전용 읽기 토큰 `AKH_STAGE_SMOKE_TOKEN`을 설정한다. 스크립트가 STG DB의 완료 백업 ID·checksum·원본 식별자를 대조하고 빈 DB 및 이전 스키마에서 이미지를 검사한다. STG HTTPS 경로에서 익명 401과 인증 문서 읽기의 ID·버전을 확인한 뒤 세대를 다시 검사한다.
+STG의 canary는 읽기 권한이 있는 고정 문서다. 운영자는 셸 인자에 넣지 않는 전용 읽기 토큰 `AKH_STAGE_SMOKE_TOKEN`을 설정한다. 스크립트가 STG DB의 훈련 백업 ID·checksum·원본·스키마 지문과 최신 데이터 사본의 캡처 시각을 대조하고 빈 DB 및 이전 스키마에서 이미지를 검사한다. STG HTTPS 경로에서 익명 401과 인증 문서 읽기의 ID·버전을 확인한 뒤 세대를 다시 검사한다.
 
 ```sh
 node scripts/k8s/record-stage-evidence.mjs "$CONTEXT" "$STG_RESTORE_RECEIPT" "$CANARY_PAGE_ID"

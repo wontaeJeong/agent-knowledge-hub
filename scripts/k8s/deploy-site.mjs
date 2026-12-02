@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import { stageIdentity, validateStageEvidence, assertSourceBackup } from "./promotion-evidence.mjs";
+import { stageIdentity, validateStageEvidence, assertSourceBackup, promotionPolicy } from "./promotion-evidence.mjs";
 import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
 import { productionFailures, splitRelease, migrationJob as createMigrationJob } from "./release.mjs";
@@ -164,14 +164,16 @@ export function deploySite({ context, environment, site, apply = false, approveP
       throw Error("STG_EVIDENCE_NAME_REQUIRED");
     const evidence = JSON.parse(run(["--context", context, "-n", "agent-knowledge-hub-stg",
       "get", "configmap", stageEvidence, "-o", "json"]));
-    validateStageEvidence(stage, plan.image, evidence);
+    const siteConfig = resources.find(r => r.kind === "ConfigMap" && r.data?.APP_ORIGIN);
+    const policy = promotionPolicy(JSON.parse(siteConfig?.data?.AKH_PROMOTION_POLICY ?? "{}"));
+    validateStageEvidence(stage, plan.image, evidence, Date.now(), policy);
     const pvc = kube(["get","pvc","data-knowledge-db-0","--ignore-not-found","-o","name"]).trim();
     if (pvc) {
       const existing = kube(["exec","knowledge-db-0","--","psql","-X","-At","-v","ON_ERROR_STOP=1","-U","knowledge_backup","-d","knowledge","-c",
         "SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname='public')"]).trim();
       if (existing !== "f") {
         if (existing !== "t" || !prodBackup) throw Error("EXISTING_PROD_RESTORE_RECEIPT_REQUIRED");
-        assertSourceBackup(kube, prodBackup);
+        assertSourceBackup(kube, prodBackup, policy);
       }
     }
 

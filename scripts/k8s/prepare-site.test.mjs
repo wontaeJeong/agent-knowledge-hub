@@ -108,3 +108,10 @@ test("reviewed model registry uses exact runtime fields, no inferred source appr
   assert.throws(() => siteFiles({ ...config, modelDestinationId: "unregistered" }),
     /MODEL_DESTINATION_ID_INVALID/);
 });
+
+test("render reviewed site RPO, restore-duration and evidence age limits separately", () => {
+  const cfg = {...example(), promotionPolicy:{rpoSeconds:120, recoverySeconds:7200, drillAgeSeconds:86400, smokeAgeSeconds:600}};
+  assert.ok(JSON.stringify(siteFiles(cfg)).includes("AKH_PROMOTION_POLICY"));
+  assert.throws(()=>validateSiteConfig({...cfg,promotionPolicy:{rpoSeconds:0}}), /INVALID_SITE_PROMOTION_POLICY/);
+  assert.throws(()=>validateSiteConfig({...cfg,promotionPolicy:{unexpected:3}}), /INVALID_SITE_PROMOTION_POLICY/);
+});

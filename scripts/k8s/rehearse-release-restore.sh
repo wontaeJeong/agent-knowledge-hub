@@ -63,8 +63,17 @@ export RESTORE_TARGET=ISOLATED_RECOVERY_CLUSTER RESTORE_STAGING_DIRECTORY="$root
 node scripts/k8s/verify-restore.mjs "$(cat "$root/archive-path")"
 node --input-type=module <<'JS'
 import {readFile} from "node:fs/promises";
-import {assertRestoreReceipt} from "./scripts/k8s/promotion-evidence.mjs";
+import {execFileSync} from "node:child_process";
+import assert from "node:assert/strict";
+import {assertRestoreReceipt, assertSourceBackup} from "./scripts/k8s/promotion-evidence.mjs";
 const receipt=JSON.parse(await readFile(process.env.RESTORE_RECEIPT_FILE,"utf8")); assertRestoreReceipt(receipt);
+execFileSync("psql",["-X","-v","ON_ERROR_STOP=1","-c","CREATE ROLE knowledge_backup LOGIN","-c","GRANT SELECT ON ALL TABLES IN SCHEMA public TO knowledge_backup","-c","GRANT EXECUTE ON FUNCTION pg_control_system() TO knowledge_backup"]);
+const onSource = args => execFileSync("psql",args.slice(args.indexOf("psql")+1),{encoding:"utf8"});
+assert.equal(assertSourceBackup(onSource,receipt).id,receipt.backupId);
+assert.throws(()=>assertSourceBackup(onSource,{...receipt,systemIdentifier:"9999"}), /VERIFIED_BACKUP_SOURCE_MISMATCH/);
+assert.throws(()=>assertSourceBackup(onSource,{...receipt,schemaSha256:"0".repeat(64)}), /VERIFIED_BACKUP_SOURCE_MISMATCH/);
+execFileSync("psql",["-X","-v","ON_ERROR_STOP=1","-c","UPDATE operations_backups SET created_at = now()-interval '2 hours'"]);
+assert.throws(()=>assertSourceBackup(onSource,receipt), /FRESH_DATA_BACKUP_REQUIRED/);
 const lossWindowMs=Date.parse(await readFile(process.env.AKH_DRILL_ROOT+"/simulated-incident","utf8"))-Date.parse(receipt.capturedAt);
 console.log("local simulated data-loss window (ms):",lossWindowMs,"verified restore and cleanup (ms):",receipt.restoreMs);
 JS

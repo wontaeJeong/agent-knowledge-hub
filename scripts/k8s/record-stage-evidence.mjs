@@ -2,7 +2,7 @@ import {execFileSync} from "node:child_process";
 import {readFile} from "node:fs/promises";
 import {randomUUID} from "node:crypto";
 import {fileURLToPath} from "node:url";
-import {stageIdentity, assertSourceBackup, smokeStage, validateStageEvidence} from "./promotion-evidence.mjs";
+import {stageIdentity, assertSourceBackup, promotionPolicy, smokeStage, validateStageEvidence} from "./promotion-evidence.mjs";
 
 const [context, file, pageId] = process.argv.slice(2);
 if (!context || context.startsWith("-") || !file || !pageId) throw Error("Usage: record-stage-evidence CONTEXT RESTORE_RECEIPT.json CANARY_PAGE_ID");
@@ -15,14 +15,15 @@ if (!/^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/.test(app?.image)) throw Erro
 const identity = stageIdentity(stage,app.image);
 const config = read("configmap",app.envFrom.find(ref=>ref.configMapRef).configMapRef.name);
 const backup = JSON.parse(await readFile(file,"utf8"));
-assertSourceBackup(kube,backup);
+const policy = promotionPolicy(JSON.parse(config.data.AKH_PROMOTION_POLICY ?? "{}"));
 execFileSync("docker",["pull",app.image],{stdio:"inherit"});
 execFileSync("bash",[fileURLToPath(new URL("../server-image/smoke.sh",import.meta.url)),app.image],{stdio:"inherit"});
 const imageVerification = {image:app.image,verifiedAt:new Date().toISOString()};
 const smoke = await smokeStage(config.data.APP_ORIGIN,pageId,process.env.AKH_STAGE_SMOKE_TOKEN);
-const record = {version:1,stage:identity,backup,smoke,imageVerification};
+const current = assertSourceBackup(kube,backup,policy);
+const record = {version:1,stage:identity,backup,current,smoke,imageVerification};
 const name = "knowledge-promotion-" + randomUUID();
 const resource = {apiVersion:"v1",kind:"ConfigMap",metadata:{namespace,name},immutable:true,data:{"evidence.json":JSON.stringify(record)}};
-validateStageEvidence(read("deployment","knowledge-app"),app.image,resource);
+validateStageEvidence(read("deployment","knowledge-app"),app.image,resource,Date.now(),policy);
 kube(["create","-f","-"], JSON.stringify(resource));
 console.log(name);
