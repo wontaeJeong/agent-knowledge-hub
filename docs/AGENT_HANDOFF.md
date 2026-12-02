@@ -4,6 +4,10 @@
 
 OPS-011. Dockerfile.server에 런타임 import를 포함하고 Verify의 필수 서버 이미지 검사를 추가했다. `bash scripts/server-image/smoke.sh`는 동일한 최종 이미지의 기동·이관 명령으로 PostgreSQL 17.6 신규 DB와 v147의 기존 세션을 각각 검증한다. 로컬 Docker에서 두 경우 모두 /readyz 200, /api/v1/me 익명 401과 합성 사용자 200을 확인했고 Node 24.22.2의 `npm run check`가 통과했다. registry digest는 별도 workflow_dispatch로 pull해 같은 검사를 실행할 수 있다. 사내 SSO 로그인, STG/PROD 승격, 실제 지식 품질은 별도 인수가 필요하다.
 
+## 2026-12-02 릴리스 04 · DB 역할 분리
+
+OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
+
 ## 2026-11-18 C12 연결 인수
 
 관련 범위는 UXC-01~10과 공통 탐색, [설계의 기존 요구사항 매핑](superpowers/specs/2026-11-16-essential-convenience-design.md)이다. C12는 사용자에게 노출되는 경로를 수정하지 않았다. 변경 파일은 현재 현황, 이 인계, 실수 기록, 요구사항 README, 편의 기능 계획·설계와 `ui-validation/2026-11-18-convenience-acceptance`의 하네스·결과·화면이다.

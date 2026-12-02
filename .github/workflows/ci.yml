@@ -127,6 +127,8 @@ jobs:
         run: |
           kubectl version --client
           node scripts/k8s/test.mjs
+      - name: Verify database roles on fresh and existing PostgreSQL
+        run: bash scripts/k8s/database-roles-smoke.sh
       - name: Build reviewed synthetic STG/PROD overlays (never apply to cluster)
         run: |
           node scripts/k8s/prepare-site.mjs deploy/fixtures/site-ci-stg.json

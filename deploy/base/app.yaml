@@ -49,8 +49,6 @@ spec:
               value: /data/blobs
             - name: AKH_AUDIT_ROOT
               value: /data/audit/private
-            - name: AKH_BACKUP_ROOT
-              value: /data/backups
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -82,8 +80,6 @@ spec:
           volumeMounts:
             - name: audit
               mountPath: /data/audit
-            - name: backups
-              mountPath: /data/backups
             - name: content
               mountPath: /data/blobs
             - name: temporary
@@ -92,9 +88,6 @@ spec:
         - name: audit
           persistentVolumeClaim:
             claimName: knowledge-audit
-        - name: backups
-          persistentVolumeClaim:
-            claimName: knowledge-backups
         - name: content
           persistentVolumeClaim:
             claimName: knowledge-blobs
