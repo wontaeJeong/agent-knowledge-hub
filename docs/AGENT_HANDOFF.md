@@ -137,6 +137,10 @@ Controller-requested changed-data PG RED found two intermediate preview receipts
 
 
 
+## 2026-12-02 합성 Kind 배포 복구 후 지식 순환 검사
+
+OPS-011, SSO-001. `scripts/k8s/e2e.mjs`가 운영 클라이언트와 같은 지속 작업 완료·오류 판정을 재사용한다. 소스 목록은 이관된 팀 공간의 쓰기 허용과 읽기 역할 거절을 각각 검증한다. `docs/OPERATIONAL_SETUP.md`에 실행 명령을 추가했다. GitHub 일회성 Kind에서 마이그레이션, 정상 준비, 실패한 세대의 롤백, Keycloak 세 역할, 접근 제어, 멱등 발행, 고정 인용 질문과 재편입 및 Lint를 확인했다. 10세션 동시 조회에서 401이 재현되어 원인을 별도로 조사한다. 전체 합성 E2E와 사내 인증·CNI·성능 수용은 미완료다. [실제 실행](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46874454200)
+
 ## C8 round1 final-release follow-up
 
 Final self-review closed actual-PG async identity-refresh races in restore preview and exact reviewer detail. Only idempotent preview/read DTOs repeat under current authorization; no publication mutation replay. Final fullcheck494/48/16/41/251/types/build/smoke and current native6files49 pass. Preceding8files134 are carried separately. Current final browser/manifest supersedes intermediate round1; report records both. Controller rereview/CI/integration pending.
