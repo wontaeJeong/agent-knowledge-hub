@@ -29,13 +29,26 @@ const crc = (bytes: Buffer) => {
   for (const b of bytes) n = crcTable[(n ^ b) & 255] ^ (n >>> 8);
   return (n ^ 0xffffffff) >>> 0;
 };
+// Format libraries and decoders may also throw when the runtime runs out of
+// memory or interrupts the VM. Preserve that distinction at every format boundary.
+function parserErrorCode(error: unknown, invalidInput: string): string {
+  if (
+    error instanceof Error &&
+    /^(?:out of memory|interrupted|PARSER_LIMIT|array buffer allocation failed)$/i.test(
+      error.message,
+    )
+  )
+    return "PARSER_LIMIT";
+  return invalidInput;
+}
 export async function zipEntries(bytes: Buffer): Promise<Entry[]> {
   return new Promise((resolve, reject) => {
     yauzl.fromBuffer(
       bytes,
       { lazyEntries: true, strictFileNames: true, validateEntrySizes: true },
       (error, zip) => {
-        if (error || !zip) return reject(Error("INVALID_ARCHIVE"));
+        if (error || !zip)
+          return reject(Error(parserErrorCode(error, "INVALID_ARCHIVE")));
         const result: Entry[] = [];
         let count = 0,
           total = 0,
@@ -47,7 +60,7 @@ export async function zipEntries(bytes: Buffer): Promise<Entry[]> {
             reject(Error(code));
           }
         };
-        zip.on("error", () => fail("INVALID_ARCHIVE"));
+        zip.on("error", (err) => fail(parserErrorCode(err, "INVALID_ARCHIVE")));
         zip.on("end", () => {
           if (!ended) {
             ended = true;
@@ -80,7 +93,8 @@ export async function zipEntries(bytes: Buffer): Promise<Entry[]> {
           )
             return fail("UNSAFE_ARCHIVE");
           zip.openReadStream(entry, (err, stream) => {
-            if (err || !stream) return fail("INVALID_ARCHIVE");
+            if (err || !stream)
+              return fail(parserErrorCode(err, "INVALID_ARCHIVE"));
             const chunks: Buffer[] = [];
             let size = 0;
             stream.on("data", (chunk: Buffer) => {
@@ -91,7 +105,9 @@ export async function zipEntries(bytes: Buffer): Promise<Entry[]> {
                 fail("ARCHIVE_LIMIT");
               } else chunks.push(chunk);
             });
-            stream.on("error", () => fail("INVALID_ARCHIVE"));
+            stream.on("error", (err) =>
+              fail(parserErrorCode(err, "INVALID_ARCHIVE")),
+            );
             stream.on("end", () => {
               if (ended) return;
               const data = Buffer.concat(chunks);
@@ -115,8 +131,8 @@ function decode(bytes: Buffer, encoding: ImportSelection["encoding"]): string {
     const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
     if (text.includes("\0")) throw Error();
     return text;
-  } catch {
-    throw Error("ENCODING_REQUIRED");
+  } catch (error) {
+    throw Error(parserErrorCode(error, "ENCODING_REQUIRED"));
   }
 }
 function timestamp(
@@ -256,8 +272,8 @@ export async function parseImport(
                   .filter((x) => x.trim())
                   .map((x) => JSON.parse(x))
               : JSON.parse(text);
-        } catch {
-          throw Error("INVALID_JSON");
+        } catch (error) {
+          throw Error(parserErrorCode(error, "INVALID_JSON"));
         }
         const normalized =
           data &&
@@ -341,8 +357,8 @@ export async function parseImport(
             info: true,
             max_record_size: 65_536,
           });
-        } catch {
-          throw Error("INVALID_CSV");
+        } catch (error) {
+          throw Error(parserErrorCode(error, "INVALID_CSV"));
         }
         if (rows.length && !(selection.csv.text in rows[0].record))
           throw Error("CSV_MAPPING_REQUIRED");

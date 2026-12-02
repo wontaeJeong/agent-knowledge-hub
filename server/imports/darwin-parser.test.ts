@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -117,6 +117,17 @@ testDarwin(
         code,
       );
     }
+    // This valid file fits the 25 MiB upload limit. Its measurement array
+    // exceeds the guest heap during JSON.parse, before record selection.
+    const report = source(
+      "measurements.json",
+      '{"schemaVersion":1,"records":[{"id":"one","text":"report","samples":[' +
+        "{}, ".repeat(4_600_000) +
+        "{}]}]}",
+    );
+    await expect(isolatedParse([report], defaultSelection)).rejects.toThrow(
+      "PARSER_LIMIT",
+    );
     const files = [source("next.txt", "after timeout")];
     await expect(isolatedParse(files, defaultSelection, 1)).rejects.toThrow(
       "PARSER_LIMIT",
@@ -206,3 +217,41 @@ testDarwin(
   },
   30_000,
 );
+
+test("canonical JSON and decoding distinguish runtime exhaustion from malformed data", async () => {
+  const valid = [
+    source("valid.json", '{"schemaVersion":1,"records":[{"text":"report"}]}'),
+  ];
+  // Exhaustion is exercised in the real VM above. Inject the same runtime
+  // exceptions here to verify diagnostics independently of host memory or speed.
+  for (const message of ["out of memory", "interrupted"]) {
+    const parse = spyOn(JSON, "parse").mockImplementationOnce(() => {
+      throw Error(message);
+    });
+    try {
+      await expect(parseImport(valid, defaultSelection)).rejects.toThrow(
+        "PARSER_LIMIT",
+      );
+    } finally {
+      parse.mockRestore();
+    }
+  }
+  const decode = spyOn(TextDecoder.prototype, "decode").mockImplementationOnce(
+    () => {
+      throw RangeError("Out of memory");
+    },
+  );
+  try {
+    await expect(parseImport(valid, defaultSelection)).rejects.toThrow(
+      "PARSER_LIMIT",
+    );
+  } finally {
+    decode.mockRestore();
+  }
+  await expect(
+    parseImport(
+      [source("invalid.json", '{invalid "out of memory"}')],
+      defaultSelection,
+    ),
+  ).rejects.toThrow("INVALID_JSON");
+});
