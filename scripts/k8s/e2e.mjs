@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { tsImport } from "tsx/esm/api";
+
+const { resolveJob } = await tsImport("../../src/operational/jobs-client.ts", import.meta.url);
 
 // Only synthetic accounts/data. Never point this test at a real company realm.
 const origin = "http://localhost:28080";
@@ -61,6 +64,13 @@ class Client {
     this.csrf = this.me.csrfToken;
     return this;
   }
+  async job(path, body) {
+    const receipt = await this.api(path, body, randomUUID());
+    return resolveJob({ get: (url) => this.api(url) }, receipt, {
+      expectQueued: true,
+      maxWaitMs: 180000,
+    });
+  }
   async api(path, body, key) {
     const res = await this.fetch(`/api/v1${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -78,7 +88,7 @@ class Client {
     const data = await res.json();
     if (!res.ok)
       throw Error(
-        `${res.status}:${data.code || "HTTP_ERROR"}:${data.requestId || ""}`,
+        `${path}: ${res.status}:${data.code || "HTTP_ERROR"}:${data.requestId || ""}`,
       );
     return data;
   }
@@ -133,16 +143,17 @@ try {
     },
     readers: [writer.me.principalId, reviewer.me.principalId],
   });
-  const batch = await writer.api("/ingest", {
+  const batch = await writer.job("/ingest", {
     sourceIds: [sourceId],
     mode: "offline",
   });
   const proposals = await reviewer.api("/changesets");
   assert.ok(proposals.items.find((b) => b.id === batch.id).updates.length >= 3);
-  assert.equal(
-    (await reader.api("/sources")).items.some((s) => s.id === sourceId),
-    false,
-  );
+  const visibleSources = await writer.api("/sources");
+  assert.ok(visibleSources.items.some((source) => source.id === sourceId));
+  const deniedSources = await reader.fetch("/api/v1/sources");
+  assert.equal(deniedSources.status, 403, "Read-role source list is denied");
+  assert.equal((await deniedSources.json()).code, "FORBIDDEN");
   step("source ACL and multi-page bootstrap");
   await reviewer.api(`/changesets/${batch.id}/approve`, { hash: batch.hash });
   const key = randomUUID();
@@ -158,7 +169,7 @@ try {
   );
   assert.deepEqual(published, replay);
   step("approval atomic publication and idempotent retry");
-  const answer = await writer.api("/query", {
+  const answer = await writer.job("/query", {
     question: "백업",
     mode: "offline",
   });
@@ -168,7 +179,7 @@ try {
   const filed = await writer.api(`/answers/${answer.id}/file`, {});
   assert.ok(filed.id);
   step("answer reingestion proposal");
-  const lint = await reviewer.api("/lint", {});
+  const lint = await reviewer.job("/lint", {});
   assert.ok(Array.isArray(lint.issues));
   step("persisted Lint");
   const restrictedPages = await reader.api("/pages");
@@ -222,7 +233,7 @@ try {
       readers: [writer.me.principalId, reviewer.me.principalId],
     });
     const ingestStarted = performance.now();
-    const modelBatch = await writer.api("/ingest", {
+    const modelBatch = await writer.job("/ingest", {
       sourceIds: [modelSourceId],
       mode: "model",
     });
@@ -244,7 +255,7 @@ try {
     const ingestMs = Math.round(performance.now() - ingestStarted);
     step("real model multi-page ingest and checked publication");
     const t = performance.now();
-    const modelAnswer = await writer.api("/query", {
+    const modelAnswer = await writer.job("/query", {
       question: "백업은 어떻게 수행해야 하나요?",
       mode: "model",
     });
