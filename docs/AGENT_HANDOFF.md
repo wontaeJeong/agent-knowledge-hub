@@ -115,6 +115,10 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. 검색 조건을 사용자가 명�
 - 수정 경로는 server/convenience/{properties,bulk}, server/workflows/bulk, server/jobs/{runtime,service}, server/runtime/main, BulkEditor와 PropertiesForm이다. 실제 PostgreSQL 33파일 403건, 추가 격리 bulk 파일 30건과 전체 프로젝트 검사를 실행했다. 1440×1000·390×844 및 light/dark에서 최종 제품 지문으로 다시 촬영했다. 앞선 두 단계 검증은 이력으로 남는다. [실행 기록](../.superpowers/sdd/2026-11-16-essential-convenience/task-10-report.md) · [18장과 실제 브라우저 조건](ui-validation/2026-11-18-properties-bulk/README.md)
 - 구버전 화면은 실제 needs-review를 ‘실패’로 표시한다. 새 자산을 준비하고 새 서버와 함께 활성화한다. 스키마 145 및 접수된 작업·검토 상태를 유지한다. 새 검증 범위에 비해 오래된 미리보기의 연결 의존성이 달라지면 해당 문서에 새 동의가 필요하다. 운영 인수·지속 데이터 스키마 다운그레이드·지식 품질 효과는 미검증이다.
 
+## 2026-12-02 릴리스 05 · STG 승격과 격리 복구
+
+OPS-002·004·005. 최신 STG UID·세대·ready replica, digest별 이미지 시험, 인증된 canary 읽기, 백업 ID·체크섬을 대조한 복원 영수증을 수동 PROD 승인에 연결했다. 기존 PROD PVC에도 최신 데이터 사본과 같은 DB·현재 스키마의 복원 훈련 사본을 대조한다. RPO, 복원 시간, 훈련과 smoke 유효 기간을 사이트별로 적용한다. 두 개의 임시 PostgreSQL 16에서 AKH3 DB+첨부 백업, 현재 원장 재적용, 격리 DB 복원 및 평문·DB 정리를 실행했다. 마지막 합성 훈련의 손실 가능 구간은 152ms, 격리 복원과 정리는 634ms였다. 서비스 재개까지의 RTO와 실제 STG/PROD 운영 승인·배포는 미측정이다. [실행 절차](OPERATIONAL_SETUP.md)
+
 ## 2026-11-18 C10 리뷰 수정 2차
 
 - PR #76. EDT-005, SRH-002/003/004. `server/questions/search.ts`가 현재 workflow 또는 해당 버전의 스냅샷에서 정식 환경 값을 우선 읽는다. 중첩 문자열은 정식 키가 없는 기존 자료에서만 사용한다.

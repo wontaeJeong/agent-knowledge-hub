@@ -119,10 +119,13 @@ function fakeKubectl(environment, options = {}) {
       const name = args[args.indexOf("secret") + 1];
       return JSON.stringify(secrets[name]);
     }
+    if (command.includes("get configmap knowledge-promotion-")) return JSON.stringify(options.evidence ?? {});
+    if (command.includes("get pvc data-knowledge-db-0")) return options.hasPVC ? "pvc/data-knowledge-db-0" : "";
+    if (command.includes("SELECT EXISTS (SELECT FROM pg_tables")) return "t";
     if (command.includes("get deployment knowledge-app")) {
-      return JSON.stringify({ spec: { template: { spec: {
-        containers: [{ name: "app", image: options.stageImage || appImage }],
-      } } } });
+      return JSON.stringify({metadata:{uid:"stg-uid",generation:8},
+        spec:{replicas:1,template:{spec:{containers:[{name:"app",image:options.stageImage || appImage}]}}},
+        status:{observedGeneration:8,updatedReplicas:1,availableReplicas:1,replicas:1,readyReplicas: options.unready ? 0 : 1, conditions:[{type:"Available",status:"True"}]} });
     }
     if (options.failMigration && command.includes("wait --for=condition=complete"))
       throw Object.assign(Error("synthetic migration failure"), { status: 1 });
@@ -176,4 +179,19 @@ test("PROD requires explicit approval and identical staged app image", () => {
   assert.throws(() => deploySite({ ...context, approveProd: true },
     mismatched.executor), /APP_IMAGE_NOT_PROMOTED_FROM_STG/);
   assert.ok(!mismatched.calls.some((c) => c.includes("apply -f -")));
+});
+
+test("failed/stale STG and an unverified existing PROD DB stop before any apply or migration", ()=>{
+  const now = new Date().toISOString();
+  const backup = {version:1,backupId:"00112233-4455-6677-8899-aabbccddeeff",database:"knowledge",archiveSha256:"c".repeat(64),schemaSha256:"e".repeat(64),databaseSha256:"b".repeat(64),capturedAt:now,verifiedAt:now,restoreMs:20,systemIdentifier:"12345"};
+  const record = {version:1,current:{id:"00112233-4455-6677-8899-aabbccddeeff",checksum:"c".repeat(64),capturedAt:new Date(now).toISOString()},stage:{uid:"stg-uid",generation:8,image:appImage},backup,smoke:{pageId:"canary",version:1,checkedAt:now},imageVerification:{image:appImage,verifiedAt:now}};
+  const evidence = {immutable:true,data:{"evidence.json":JSON.stringify(record)}};
+  const args = {context:"company-cluster", environment:"prod",site:"site",apply:true,approveProd:true,stageEvidence:"knowledge-promotion-00112233-4455-6677-8899-aabbccddeeff"};
+  for (const [options,error] of [[{unready:true},/STG_GENERATION_NOT_READY/],[{},/INVALID_STAGE_EVIDENCE/],[{evidence,hasPVC:true},/EXISTING_PROD_RESTORE_RECEIPT_REQUIRED/]]) {
+    const {executor,calls}=fakeKubectl("prod",options);
+    assert.throws(()=>deploySite(args,executor),error);
+    assert.ok(!calls.some(c=>c.includes("apply -f -") || c.includes("create -f -")));
+  }
+  const {executor}=fakeKubectl("prod",{evidence});
+  assert.equal(deploySite(args,executor).status,"deployed");
 });
