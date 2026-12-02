@@ -12,23 +12,36 @@ export function spawnParser(entry: string, cwd = process.cwd()) {
     env: {
       LANG: "C.UTF-8",
       NODE_ENV: "production",
-      BUN_JSC_useJIT: "false",
-      BUN_JSC_structureHeapSizeInKB: "65536",
-      MIMALLOC_ARENA_RESERVE: "8192",
-      MALLOC_ARENA_MAX: "1",
+      // Darwin bounds the guest's Wasm memory. The other hosts also need
+      // Bun's own allocations to fit within their process allocation limit.
+      ...(process.platform === "darwin"
+        ? {}
+        : {
+            BUN_JSC_useJIT: "false",
+            BUN_JSC_structureHeapSizeInKB: "65536",
+            MIMALLOC_ARENA_RESERVE: "8192",
+            MALLOC_ARENA_MAX: "1",
+          }),
     },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
     serialization: "advanced",
   };
   if (process.platform === "win32") {
-    return boundWindowsParser(() => spawn(process.execPath, args, options), dataLimit);
+    return boundWindowsParser(
+      () => spawn(process.execPath, args, options),
+      dataLimit,
+    );
   }
   if (process.platform === "linux") {
-    return spawn("/usr/bin/prlimit", [
-      `--data=${dataLimit}:${dataLimit}`, "--", process.execPath, ...args,
-    ], options);
+    return spawn(
+      "/usr/bin/prlimit",
+      [`--data=${dataLimit}:${dataLimit}`, "--", process.execPath, ...args],
+      options,
+    );
   }
-  throw Error("PARSER_REQUIRES_LINUX");
+  if (process.platform === "darwin")
+    return spawn(process.execPath, args, options);
+  throw Error("PARSER_UNSUPPORTED_PLATFORM");
 }
 
 export async function isolatedParse(
@@ -37,7 +50,9 @@ export async function isolatedParse(
   timeout = 30_000,
 ): Promise<ParsedImport> {
   return new Promise((resolve, reject) => {
-    const child = spawnParser(fileURLToPath(new URL("./parser-child.ts", import.meta.url)));
+    const child = spawnParser(
+      fileURLToPath(new URL("./parser-child.ts", import.meta.url)),
+    );
     let settled = false;
     const done = (error: Error | null, result?: ParsedImport) => {
       if (settled) return;

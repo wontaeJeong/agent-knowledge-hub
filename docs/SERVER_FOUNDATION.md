@@ -41,7 +41,7 @@ bun run check:server
 DATABASE_URL="$TEST_DATABASE_URL" bun run db:migrate
 ```
 
-서버 회귀는 Linux Bun 컨테이너에서 실행하므로 macOS·Windows에서도 커널 메모리 제한을 포함한 편입 경로를 검증한다. Linux에서는 같은 시험 DB를 지정하고 `bun run test:server`를 직접 실행할 수 있다.
+전체 서버 회귀는 PostgreSQL 17 클라이언트를 포함한 Linux 시험 이미지에서 실행한다. macOS·Windows·Linux에서 호스트 편입 경로만 검사하려면 데이터베이스 생성 권한이 있는 폐기 가능한 PostgreSQL의 `TEST_DATABASE_URL`을 설정하고 `bun scripts/test-server.mjs server/imports/service.test.ts`를 실행한다. 이 명령은 파일 전용 DB와 호스트의 Bun 파서 자식을 사용한다.
 
 시험은 고유 workspace fixture를 만들며 외부 DB에 자동 fallback하지 않는다. **폐기 가능한 시험 DB에서만 실행한다.** rollback 시험은 테이블 constraint를 일시 추가하므로 운영 DB/공유 개발 DB에서 실행하면 안 된다. 시험 compose는 localhost 포트와 tmpfs를 사용한다. 컨테이너 제거 시 시험 데이터는 사라진다.
 

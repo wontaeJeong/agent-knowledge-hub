@@ -11,7 +11,8 @@ CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료�
 - macOS에서 Bun만 PATH에 둔 전체 기본 검사가 통과했다. 웹 75파일 572개, HTTP·도구 48개, 평가 41개, 요구사항 251개, 두 타입 검사·정적 빌드·HTTP smoke를 실행했다. PR #80의 인용·Lint 회귀 3개를 Bun으로 이관한 뒤 웹 76파일 575개와 전체 기본 검사를 다시 통과했다. 실제 Chromium으로 초기 화면, 운영 미리보기, 지연 로딩 리소스를 확인했다. Linux arm64 정적 이미지는 UID 1000에서 health와 HTTP 검사를 통과했다.
 - `server/usage.ts`의 조회·CSV 내보내기는 PostgreSQL 이벤트 상한의 마이크로초를 보존한다. 날짜 경계와 상한 직전·직후를 고정한 회귀에서 기존 집계의 즉시 기록 누락을 재현하고 수정했다.
 - 파일별 PostgreSQL 임시 DB와 별도 Bun 테스트 프로세스를 유지한다. Compose 시험 이미지에는 PostgreSQL 17 클라이언트를 넣어 백업·복구 시험을 실행한다. 서버 이미지의 동일 빌드로 신규·기존 PostgreSQL 17 마이그레이션, readiness, 익명 거부와 인증 조회를 [Ubuntu에서 실행했다](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46863426508/job/143399487868).
-- Linux 파서는 실행 전 데이터 영역 soft/hard 제한을 각각 256 MiB로 고정하고 부모가 30초 초과 시 자식을 종료한다. 로컬 Linux arm64와 CI의 Linux x64에서 자식 IPC, 제한과 최소 환경을 확인했다. macOS·Windows의 전체 편입 경로는 Linux 서버/워커 컨테이너를 사용한다. 네이티브 호스트 워커는 자원 제한을 적용할 수 없어 입력을 거부한다.
+- `server/imports/`의 파서 자식은 세 OS에서 호스트 직접 편입을 지원한다. Linux 커널은 데이터 영역, Windows Job Object는 private commit, macOS는 게스트 WebAssembly 선형 메모리와 QuickJS 할당을 256 MiB로 제한한다. 부모는 30초가 지나면 자식을 종료한다. macOS의 Bun·IPC 메모리는 게스트 한도에 포함되지 않는다. CI에서 macOS와 Windows는 각 호스트의 PostgreSQL과 Bun으로 편입 서비스를 실행한다.
+- 로컬 macOS 호스트의 Bun 1.4.5와 폐기 가능한 PostgreSQL 16으로 편입 서비스 13건(62개 assertion)을 통과했다. 실제 파서 자식으로 ZIP·CSV·JSON·텍스트, EUC-KR·UTF-16LE, 시간 제한·할당 거부·재시도를 확인했다. 같은 호스트에서 일반화 JSON 23,624,921바이트의 19,000레코드가 30초 안에 편입 파서를 통과했다. 호스팅된 두 OS에서는 PostgreSQL 17을 사용한다.
 - 로컬 Docker 저장장치 I/O 오류로 중단된 전수 실행은 성공 집계에서 제외한다. 최종 커밋별 3개 OS 기본 검사, Linux PostgreSQL 전체 회귀, 정적·운영 이미지와 K8s 검사 결과는 [PR 필수 검사](https://github.com/wontaeJeong/agent-knowledge-hub/pull/92/checks)를 따른다. 실제 모델 또는 운영 클러스터 배포는 수행하지 않았다.
 
 ## 2026-11-18 C12 연결 인수

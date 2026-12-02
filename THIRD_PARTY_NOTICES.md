@@ -12,6 +12,9 @@ Direct package metadata at the packaged lockfile versions. Preserve original not
 | katex | 0.19.1 | MIT |
 | mermaid | 12.3.0 | MIT |
 | parse5 | 8.0.1 | MIT |
+| @jspm/core | 2.1.0 | Apache-2.0 |
+| quickjs-emscripten-core | 0.32.0 | MIT |
+| @jitl/quickjs-wasmfile-release-sync | 0.32.0 | MIT |
 | pg | 8.23.1 | MIT |
 | openid-client | 6.8.4 | MIT |
 | yaml | 2.9.1 | ISC |

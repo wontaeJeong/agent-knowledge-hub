@@ -19,7 +19,7 @@
     "typecheck": "bun --bun tsc -b --pretty",
     "doctor": "bun scripts/doctor.mjs",
     "check": "bun run doctor && bun run test && bun run test:imports && bun run test:evaluation && bun run check:requirements && bun run check:server && bun run build && bun run test:smoke",
-    "test:imports": "bun test --isolate ./server/imports/parser.test.ts ./server/imports/organizer.test.ts ./server/imports/isolated-parser.test.ts ./server/imports/windows-parser-job.test.ts",
+    "test:imports": "bun test --isolate ./server/imports/parser.test.ts ./server/imports/organizer.test.ts ./server/imports/isolated-parser.test.ts ./server/imports/windows-parser-job.test.ts ./server/imports/darwin-parser.test.ts",
     "test:smoke": "bun scripts/smoke.mjs",
     "test:server": "bun test --isolate ./scripts/test-server.test.mjs && bun scripts/test-server.mjs",
     "check:server": "bun --bun tsc -p tsconfig.server.json",
@@ -33,6 +33,8 @@
     "test:evaluation": "bun test --isolate ./scripts/evaluation/*.test.mjs"
   },
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@jspm/core": "2.1.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "csv-parse": "7.0.3",
     "dompurify": "3.4.17",
@@ -43,6 +45,7 @@
     "openid-client": "6.8.4",
     "parse5": "8.0.1",
     "pg": "8.23.1",
+    "quickjs-emscripten-core": "0.32.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sharp": "0.35.5",

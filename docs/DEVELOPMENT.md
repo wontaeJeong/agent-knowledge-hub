@@ -24,7 +24,7 @@ macOS, Linux, Windows에서 같은 명령을 사용한다. 의존성을 바꾸�
 | --- | --- |
 | `bun run doctor` | 고정 Bun 버전와 개발 의존성 존재 확인. 비밀값을 출력하지 않으며 잠금 파일 동기화 검사를 대신하지 않음 |
 | `bun run check` | 진단 → 도메인/도구 테스트 → 251개 요구사항 연결 → 서버 타입검사 → 타입검사/빌드 → HTTP smoke. PR 매트릭스와 동일 |
-| `bun run test:server` | Linux에서 폐기 가능한 PostgreSQL 시험 DB로 서버 회귀 실행. macOS·Windows에서는 가이드의 Compose 명령 사용. [서버 가이드](SERVER_FOUNDATION.md)의 TEST_DATABASE_URL 설정 필요 |
+| `bun run test:server` | 폐기 가능한 PostgreSQL 시험 DB로 서버 회귀 실행. 전체 회귀용 PostgreSQL 17 클라이언트를 포함한 Compose 실행법과 호스트 편입 시험 명령은 [서버 가이드](SERVER_FOUNDATION.md) 참조 |
 | `bun run test` | 전체 도메인 및 HTTP/개발 도구 회귀. 모델 호출은 로컬 가짜 공급자로 검사 |
 | `bun run test:watch` | src 테스트 변경 감시 |
 | `bun test ./src/domain/wiki.test.ts` | 특정 도메인 테스트만 실행 |
@@ -58,7 +58,7 @@ docker compose down
 
 `.github/workflows/ci.yml`은 PR, main push, merge queue, 수동 실행에서 다음을 수행한다.
 
-1. Ubuntu, macOS, Windows의 Bun 1.4.5에서 `bun install --frozen-lockfile`와 `bun run check`.
+1. Ubuntu, macOS, Windows의 Bun 1.4.5에서 `bun install --frozen-lockfile`와 `bun run check`. macOS와 Windows에서는 네이티브 PostgreSQL 17과 Bun 워커로 자료 편입 서비스도 검사한다.
 2. Ubuntu에서 실제 Docker 이미지 빌드 → health 대기 → 같은 HTTP smoke → 컨테이너 정리.
 3. Ubuntu에서 검증된 `dist/`를 7일 보관하는 `static-demo-<commit>` artifact로 제공. Actions 실행 화면에서 다운로드하고 압축을 푼 뒤 `bun run test:smoke <정적 서버 주소>`로 재확인할 수 있다. 모델 중계를 포함한 배포 패키지는 아니다.
 4. 별도 PostgreSQL 17.6 합성 시험 서비스에서 서버 타입검사/통합 회귀. 모든 매트릭스·Docker·서버 회귀가 성공해야 마지막 `check`가 성공. 실패·취소·건너뜀은 통과로 처리하지 않는다. 기본 `bun run check`는 DB가 필요 없으며 DB 통합 시험은 별도 명령이다.

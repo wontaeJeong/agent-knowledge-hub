@@ -56,7 +56,7 @@ bun scripts/k8s/test.mjs
 kubectl kustomize deploy/overlays/local
 ```
 
-자료 편입 워커는 Linux `/usr/bin/prlimit`으로 파서 자식의 메모리를 제한한다. macOS·Windows에서는 위의 로컬 Kind 설치로 Linux 워커를 실행한다. 호스트에서 직접 편입을 시도하면 `PARSER_REQUIRES_LINUX`가 반환된다.
+자료 편입 워커는 Linux·macOS·Windows 호스트에서 Bun으로 직접 실행할 수 있다. 마이그레이션을 적용한 PostgreSQL과 서버 설정을 준비한 뒤 `bun run start:import-worker`로 실행한다. 운영체제별 메모리 제한과 시간 제한은 [자료 편입 가이드](DATA_INGESTION.md)를 따른다.
 
 운영 이미지는 `Dockerfile.server`이고 정적 데모 `Dockerfile`과 구분한다. 단일 앱8080에서 UI/업무 API/인증을 제공한다. migration과 업무 시작은 별도 명령이다. 빠른 로컬 서버 개발은 kind DB/IdP를 명시적으로 port-forward하고 환경을 공급하여 수행할 수 있다. 최종 배포 시험은 실제 이미지로 다시 한다.
 
