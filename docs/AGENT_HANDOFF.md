@@ -92,6 +92,10 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. 일반 검색 및 빠른 검색에�
 - 실제 기능 진입점·서비스를 대상으로 6개 RED를 확인했다. 최종 집중 55개, 전체 프런트엔드 564개 및 독립 PostgreSQL 15파일 150개를 검증했다. 0→1→0, 영수증만 남은 상태, 만료 승인 실행 거부와 새 미리보기의 부분 차단을 확인했다.
 - Chromium 네 조건에서 임의 503 응답 한 번과 합성 IME 이벤트를 제공한 후 실제 서버를 다시 조회해 입력·선택·저장을 확인했다. 일반 검색에서도 쿠키를 교체해 이전 조건·이름이 사라짐을 확인했다. 환경 및 캡처 해시는 [검증 기록](ui-validation/2026-11-18-saved-views/README.md)에 있다.
 
+## 2026-12-02 릴리스 08 · 준비 상태와 DB 외부 장애 감지
+
+준비 프로브의 부분 인덱스는 마이그레이션 152에 배정했다. main의 배포 가능한 피드백 원장 마이그레이션 150과 별도로 적용된다. OPS-003·006·010. 서버는 릴리스 SQL 지문을 프로세스에서 한 번 계산하고 준비 요청에는 현재 스키마·복구 격리·종료 상태만 검사한다. 통계는 별도 제한된 커넥션으로 주기 수집한다. DB와 다른 장애 영역의 감시 프로세스가 준비 상태, 통계 지연 및 미전송 알림의 나이를 점검하며 전달 실패는 같은 이벤트 ID로 재시도한다. 통계 테이블 일시 부재 중 인증 읽기, 로컬 PostgreSQL 17.6 중지·재개 중 합성 수신기의 장애·복구 수신을 확인했다. [운영 설정](OPERATIONAL_SETUP.md)
+
 ## 2026-11-18 C11 독립 리뷰 1차 수정
 
 UXC-10 / SRH-002·009, UX-001·004, ACL-008. 최초 신원과 실제 쿠키가 다른 탭의 개인 이름을 표시할 수 있던 UI 오류를 수정했다. 서버 권한 검사는 기존에도 각 요청의 쿠키에 적용됐다. 개인 보기·검색·예시는 응답 전후의 세션과 현재 접근을 확인한 뒤 표시한다. 정상 재확인에서 미저장 입력·커서·재시도 키가 복원되고, 권한 거부 또는 계정 전환 시 해당 편집 상태를 폐기한다.
@@ -211,6 +215,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - RED8/94와 mode guard RED9/95 exit1, route/console/Navigation/Home/Composer/Overview focused121 exit0. 최종 fullcheck frontend447/Node48/import16/eval41/requirements251/types/build/smoke exit0. native는 재실행하지 않았다: backend 동일 바이트이므로 이전4파일50 +6파일130, 고유10파일180을 carry한다(단일 현재180 실행 아님).
 - 새 backend/frontend의 actual 네 조건52PNG exit0. bare preview Overview와 native API0, 실제 기본 Home 공간 선택 후 Home 유지/운영 aggregate 요청0, 기존25항목·continuation·정확한 resume·ACL·위젯 outage·keyboard를 확인했다. 새 production fingerprint `ec5dfbbab8d29cc2e4bdb90e12960f1da6442451c264440cd116279ff071eb76`, source-manifest SHA `ba2756b38dcf59f1dd2353c411b0eae6569516da010c46dfebf7ed53b331e7fd`; [현재 증거](ui-validation/2026-11-17-personal-home/README.md).
 - 소유 DB/profile/orphan0·4394/5194 해제·parentPG 생존을 다시 확인했다. 기존 실패 증거와 이전 manifest는 보존한다. I1 수정 local 검증이며 controller re-review/PR72 exact-head CI/병합은 대기다. North Star/251기준/기존 운영·모델·접근성·digest 비용 한계는 그대로다.
+
+## 2026-12-02 합성 자료로 개발 에이전트 호스트 확인
+
+릴리즈 22에서 Codex는 개인 편집·동기화·명시 공유 제안, Claude Code는 연결·첫 공유 문서 동기화, OpenCode는 비동기 연결과 도구 목록까지 확인했다. [호스트·버전별 실행 기록](ui-validation/2026-12-02-agent-hosts/README.md)
 
 ## 2026-12-02 업무 파일럿과 호스트별 독립 판정
 

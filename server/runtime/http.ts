@@ -52,7 +52,7 @@ import type { RefinementService } from "../refinement/service";
 import { extensionErrorStatuses } from "./errors";
 import type { HttpAdmission } from "./admission";
 import type { OperationsRouteInput } from "../operations/routes";
-import { assertOperationalStartup } from "../operations/recovery";
+import { databaseReady } from "../operations/observability";
 import type { ShutdownController } from "../operations/monitoring";
 import { runtimeCapabilities, type RuntimeJobsBridge } from "../jobs/runtime";
 import { handleJobRoute } from "../jobs/http";
@@ -175,10 +175,8 @@ export function createRuntimeHandler(options: {
       if (path === "/healthz" && req.method === "GET")
         return send(200, { ok: true });
       if (path === "/readyz" && req.method === "GET") {
-        await assertSchemaCurrent(options.pool);
-        await assertOperationalStartup(options.pool);
-        if (options.probe && (await options.probe(req, res))) return;
-        return send(200, { ok: true });
+        const ready = !options.shutdown?.draining && await databaseReady(options.pool).catch(() => false);
+        return send(ready ? 200 : 503, { ready });
       }
       if (options.probe && (await options.probe(req, res))) return;
       if (path === "/metrics" && req.method === "GET")
