@@ -1,5 +1,14 @@
 # 실수와 교훈 기록
 
+### 2026-12-02 — 배포 가드가 웹 DB 연결에 관리자 비밀번호를 요구함
+
+릴리스 04. 분리된 합성 자격으로 기존 배포 가드의 거부와 Job의 웹 Secret 참조를 재현했다. 임시 DB를 별도 생성하여 기존 앱 소유권과 확장 소유권을 구분해 이관했고, 전용 migration·백업·복구와 웹 CRUD 역할을 시험했다. 웹에서 백업 PVC도 마운트하고 있어 해당 mount를 제외하는 회귀의 실패를 먼저 확인했다. 전체 운영 경로에서의 자격 회전은 미실행이다. [역할별 검증](../scripts/k8s/database-roles-smoke.sh)
+
+### 2026-12-02 — 인용과 Lint 완료 후 결과 소실
+
+- 릴리즈 검토 07의 기존 경로에서 공통 갱신이 인용 본문과 Lint 결과를 지웠다. 새 회귀 3개가 모두 실패했다. 실제 앱과 동일한 StrictMode로 지속 작업을 시험하자 효과 재실행 때 이미 중단된 AbortController를 재사용하는 오류도 재현됐다.
+- 읽기 결과를 보존하고 세션·목록 갱신 뒤 도착한 결과를 버린다. 대기 신호는 효과 실행마다 생성한다. 인증 경로 회귀 3개와 전체 UI 검사가 통과했다. 캡처 도중 실행 방식 선택기가 2개인 화면에서 모호한 선택자가 실패하여 해당 폼의 선택기로 좁혔고 양쪽 폭에서 재실행했다.
+
 ### 2026-11-18 — C12 재실행 실패 시 초기화 연결과 캡처 세트
 
 - 최종 리뷰에서 시딩이 끝나기 전에 예외가 나면 하네스가 내부 풀을 인수하지 못하고, 한 자원의 정리 오류가 뒤 자원 정리를 건너뛸 수 있음을 확인했다. 고정 PNG와 JSON을 단계별로 갱신하던 방식은 중간 실패로 서로 다른 실행이 섞일 수 있었다. 앞선 정상 캡처에서 이 두 문제가 발생한 기록은 없다.
@@ -30,6 +39,10 @@
 - 다음 실행은 발행 직후 의미 검색 작업을 요청했지만 503을 반환할 합성 공급자에 요청이 도달하지 않아 호출 횟수 단언이 실패했다. 전송 목적지를 승인한 원본은 초기 합성 자료뿐이었고 새로 등록한 원본은 추가 동의가 없었다. 해당 실행은 모델 장애의 증거에서 제외했다. 초기 원본만 있는 시점에 의미 검색을 옮겼다.
 - 최종 실행에서 공급자가 실제 503을 한 번 반환했고 작업이 `MODEL_UNAVAILABLE`로 재시도 대기했다. 뒤이어 같은 공간의 수동 발행, 키워드 검색과 수신함 댓글 앵커가 통과했다. 중간 실패는 제품 수정 없이 인수 하네스에서 정정했다. [최종 실행](ui-validation/2026-11-18-convenience-acceptance/README.md)
 
+### 2026-12-02 — 팀 원본 공개 요청의 최종 독자 확인 (릴리즈 03)
+
+기존 비관리자 작성자 화면은 본인만 독자로 표시했고 이전 검토자를 요청에 남겼다. 입력을 읽을 수 없는 팀원과 철회 후 승인을 포함한 DB 시험, 검토자를 바꾸는 화면 시험을 고정했다. 회귀는 수정 뒤 통과했다. 공간·원본 범위가 같아야 하는 제약과 발행 전 별도 승인을 유지한다.
+
 ### 2026-11-18 — 같은 저장 보기 예시를 다시 선택하면 폐기한 입력이 남음
 
 - C11 독립 리뷰에서 ‘최근 변경’의 이름과 조건을 고친 뒤 같은 예시 선택과 폐기를 수락해도 이전 입력 두 개가 남았다. API 쓰기가 발생하기 전 편집 폼에서 재현됐다.
@@ -46,6 +59,10 @@
 
 - 전달된 검색어를 폐기할 때 컴포넌트의 key도 바뀌어 403 안내가 사라지고 빈 검색이 실행됐다. 전달 revision만 별도로 유지하고, 확정 거부 상태가 명시적 재조회 전에 수동 초점 이벤트로 풀리지 않게 했다. 개인 문자열의 폐기, 요청 횟수, 재조회 뒤 빈 폼을 함께 검사했다. 결합 테스트의 첫 RED는 홈 위젯용 fixture 누락이어서 이미 지원하는 저장 보기에서 빠른 검색을 열어 실제 계약 실패를 다시 확인했다.
 - 보기 이름 조합 중 저장이 가능했고 조합 문자열 소실도 발생했다. 검색 조건은 미완료 조합이 미저장 변경으로 기록되기 전에 새 서버 revision이 적용됐다. 두 입력 폼에서 조합 시작·완료 상태를 공유하고 검증 시작 전에 DOM의 값을 수집한다. 변경된 조합문이 있으면 경쟁 revision을 자동 반영하지 않는다. 실제 Chromium과 합성 입력 회귀에서 같은 revision 복원·경쟁 충돌·거부 시 폐기를 확인했다.
+
+### 2026-12-02 — 편입 중 다른 제안 생성으로 모델 결과가 폐기됨
+
+릴리즈 11 회귀에서 모델 호출 중 별도 페이지 제안을 저장하자 기존 `expectedStateHash`가 제안 목록 변경을 감지해 `STALE_VERSION`을 반환했다. 현재 권한·원본·전체 전송 입력 및 검토 결정에 범위를 맞추고 대상 기준 버전과 기존 실행 fence를 보존했다. 실제 DB의 독립 편입·중복 발행·입력 변경 회귀를 통과했다. 시험 목록의 잘못된 발행 파일명은 기존 버전 발행 통합 시험 경로로 고쳐 실행했다.
 
 ### 2026-11-18 — C11 일반 검색 진입점·일시 장애·IME·삭제 승인
 
@@ -125,6 +142,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 
 - Final self-review reproduced async identity-refresh revocation returning stale induced-ID metadata in restore preview and exact review detail, each RED2. Only idempotent preview and read-only exact-detail projections now repeat under current canonical authorization after refresh; business mutations are never replayed. Six affected native files49 and final fullcheck494/48/16/41/251/types/build/smoke pass. The preceding eight files134 are carried separately, not claimed as one current183 run. Fresh final four-config capture supersedes earlier round1 screenshots/source hashes; original intermediate evidence remains preserved.
 
+### 2026-12-02 — 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
+
+첫 합성 PNG가 실제 업로드의 이미지 검사에서 415로 거절되어 왕복이 시작되지 않았다. sharp로 유효한 정적 PNG를 생성하고 두 차례 왕복했다. 구문 검사의 heading 타입을 좁힌 뒤 TypeScript 검사와 전체 대상 통합 시험을 재실행했다.
+
 ### 2026-11-18 C8 task review round1: published identity and restore-plan preservation
 
 - I1 review identified a real defect: writing linkReferences into existing versions.data changes domain baseSnapshots and input-envelope fingerprints. The initial report understated this as rereview cost; already approved work can conflict irreparably and prior answers disappear from discovery/refiling. Actual PG RED2 reproduced changed JSON/hash and empty citation rank. Rebuild now changes only derived index entries; GREEN4 proves byte/hash and approval identity preservation, successful pending publication and prior answer refiling/discovery, alongside migration/restart/drift checks.
@@ -153,12 +174,20 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 상태: 같은 최종 wave 내 수정/로컬 검증 완료, 새 source-bound 증거·실패 로그·hash/cleanup을 기록했다. backend 변경이 없어 native50+130은 carry다. 독립 재검토/원격 CI/병합과 기존 운영·접근성·scale·품질 후속은 별도이며 검증 완료로 승격하지 않는다.
 
 
+### 2026-12-02 — 검토 제안과 고정 기준 버전 본문 비교 (릴리즈 19)
+
+기존 비교는 기준 v1이어도 목록의 v3 본문을 읽었고 빈 문자열을 신규 문서로 취급했다. 4개 운영 화면 회귀에서 재현했다. 현재 권한으로 확인한 고정 버전을 사용한 후 4개와 기존 회귀를 통과했다.
+
 ### 2026-11-17 — C6 최종 리뷰의 목록 단절·템플릿 fence와 실제 keyboard blur
 
 - F1 실제 probe는 승인/숨은25행 뒤의 유효한 이전 요청이 목록에서 영구 누락됨을 확인했다. F2는 completed workspace receipt 뒤 bare template 본문이 저장·목록에 재노출됨을 확인했다. 기존 exact-resume/erasure 회귀는 누적 목록과 template 쓰기 경계를 포함하지 않았다.
 - native RED5(목록2/fence3)를 확인하고 기존 GET의 bounded continuation/exact lookup 및 기존 fence 적용으로 수정했다. 초기 경계 시험은 Vitest에서 제거된 test(name,fn,options) signature, LegacyAccessService import, 수십 실제 요청의 기본5초 budget으로 실패했다. options 위치·canonical index import·해당 다량 요청 시험만30/60초로 정정했다. 실패 로그 c6-finalwave-*를 보존하며 no-tests/type failure를 GREEN으로 세지 않는다.
 - 첫 실제 capture는 Next의 native disabled blur가 body로 이동한 뒤 focus 복구를 놓쳤다. JSDOM은 disabled button.blur도 무시하여 첫 재현 fixture가 실패했고, 실제 Chromium blur를 enabled→blur→disabled로 명시 모사해 의도한 null-focus RED를 확인했다. pending 중 새로운 outside focus/pointer/window blur/pagehide만 취소하고 current DOM queue로 복구하도록 수정했다. empty는 통과했지만 stale-error focus는 추가 RED였고 같은 경계로 보완했다. focus 없는 programmatic click/disabled 외부 input을 의도로 취급한 fixture도 실제 focusable 외부 버튼과 선행 focus로 바로잡았다.
 - 중간 fullcheck424/native249는 첫 capture 이전 bytes다. 실제 focus 제품 변경 후 client26/fullcheck429를 다시 검증했으며 backend 동일249는 반복하지 않았다. 실제 final capture/runtime/manifest/cleanup과 현재 최종 숫자는 evidence/report에 별도 확정한다. 합성 실행은 운영/품질 인수를 뜻하지 않는다.
+
+### 2026-12-02 — 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
+
+첫 업로드의 완료 응답을 지연시킨 뒤 다음 자료를 입력하자 제출하지 않은 메모가 빈 문자열로 바뀌었다. 파일과 메모의 변경 여부를 독립적으로 확인해 이전 제출에서 소비된 입력만 지우도록 수정했다. 실제 Chromium에서 두 번 전송한 내용과 파일 목록을 검증했다.
 
 ### 2026-11-17 — C6 등록된 파생 사본의 삭제 closure 누락
 
@@ -1321,3 +1350,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 ### 2026-12-02 검색 응답의 전체 공간 이중 산출
 
 CI의 검색·HTTP 통합 시험 세 건이 기본 5초 안에 끝나지 않았다. 새 회귀에서 인증이 있는 검색은 결과를 버릴 때도 전체 공간을 한 번 더 조회하는 것을 확인했다. 첫 조회에서는 권한만 확인하고 마지막 실시간 세션 검사 뒤에 목록·계보·페이지 경계를 한 번 구성한다. 서버 결과의 철회·커서·순서와 조회 호출 수를 함께 검증한다.
+
+### 2026-12-02 PostgreSQL HTTP 회귀의 실행 시간
+
+서로 다른 PR의 GitHub 회귀에서 영속 작업을 제출하고 실행한 뒤 재조회하는 한 시험이 Vitest 기본 5초 제한을 넘었다. 같은 코드의 로컬 DB 시험은 11건이 통과했다. 시험이 임시 HTTP 서버의 잔여 연결을 명시적으로 해제하고 거절 응답을 끝까지 읽도록 수정했다. 여러 실제 HTTP 요청과 DB 발행을 포함하는 이 시험의 제한은 15초로 설정한다. 2026-12-02의 실패 로그는 Actions 실행 46857842698 및 46859336066에 남아 있다.

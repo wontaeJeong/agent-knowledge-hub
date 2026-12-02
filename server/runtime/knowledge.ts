@@ -455,7 +455,7 @@ export class RuntimeService {
       async () => {
         const done = await execution?.completed("ingest");
         if (done !== undefined) return done as IngestResult;
-        const { state, fingerprint } = await transaction(
+        const { state } = await transaction(
           this.pool,
           ctx.workspaceId,
           async (db) => {
@@ -566,15 +566,17 @@ export class RuntimeService {
               evaluationGuard.rules,
             );
           recheckFeedback = async (db) => {
+            const currentState = (await this.view(db, ctx, execution)).state;
             const fresh = await rejectedFeedback(
               db,
               ctx,
-              state,
+              currentState,
               recommendationIds,
               sourceIds,
             );
             if (
               digest(fresh) !== digest(feedback) ||
+              digest(await sourceCorrections(db, ctx, currentState, sourceIds)) !== digest(corrections) ||
               digest(await humanDecisions(db, ctx, dependencyIds)) !==
                 digest(decisions)
             )
@@ -689,6 +691,15 @@ export class RuntimeService {
             sourceIds,
           );
         }
+        // The structural compiler reads these existing targets and linked summaries;
+        // new target IDs are fenced by createBatch's base-version check.
+        if (mode === "offline") {
+          const consulted = new Set(updates.flatMap((d) => [d.id, ...d.links]));
+          const pageIds = state.pages.filter((p) => consulted.has(p.id)).map((p) => p.id);
+          inputEnvelope = await transaction(this.pool, ctx.workspaceId, (db) =>
+            captureEnvelope(db, ctx, state, pageIds, sourceIds),
+          );
+        }
         updates = updates.filter((d) => {
           const p = state.pages.find((p) => p.id === d.id);
           if (!p) return true;
@@ -698,18 +709,17 @@ export class RuntimeService {
         if (mode === "model" || execution)
           await ctx.authorization?.revalidate();
         if (!updates.length) {
+          const validateNoChanges = async (db: PoolClient) => {
+            await policyCheck?.(db);
+            await ctx.authorization?.assertSession(db);
+            if (inputEnvelope)
+              await assertEnvelope(db, ctx, await loadState(db, ctx.workspaceId), inputEnvelope);
+            await recheckFeedback?.(db);
+            for (const id of recommendationIds)
+              if (!(await currentRecommendation(db, ctx, id))) throw Error("STALE_VERSION");
+          };
           if (!execution) {
-            await transaction(this.pool, ctx.workspaceId, async (db) => {
-              await policyCheck?.(db);
-              await ctx.authorization?.assertSession(db);
-              const fresh = await loadState(db, ctx.workspaceId);
-              if (inputEnvelope)
-                await assertEnvelope(db, ctx, fresh, inputEnvelope);
-              if (digest(fresh) !== fingerprint) throw Error("STALE_VERSION");
-              for (const id of recommendationIds)
-                if (!(await currentRecommendation(db, ctx, id)))
-                  throw Error("STALE_VERSION");
-            });
+            await transaction(this.pool, ctx.workspaceId, validateNoChanges);
             throw Error("NO_CHANGES");
           }
           const noChanges: NoChanges = {
@@ -720,7 +730,7 @@ export class RuntimeService {
             processedSourceIds: [],
           };
           return transaction(this.pool, ctx.workspaceId, async (db) => {
-            await policyCheck?.(db);
+            await validateNoChanges(db);
             await execution.beforeWrite(db);
             return execution.persist(db, "ingest", async () => noChanges);
           });
@@ -745,7 +755,6 @@ export class RuntimeService {
             drafts.parse(updates),
             sourceIds,
             {
-              expectedStateHash: fingerprint,
               mode,
               candidates,
               evolutionReason,

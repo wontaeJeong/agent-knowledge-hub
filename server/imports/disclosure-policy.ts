@@ -71,3 +71,47 @@ export async function assertDisclosureAudience(
           throw Error("SOURCE_SCOPE_CONFLICT");
       }
 }
+
+/** Recipient choices are bound to one author's selected import and its current source ACLs. */
+export async function disclosureReaderChoices(
+  db: PoolClient,
+  ctx: Context,
+  envelope?: InputEnvelope,
+) {
+  const actor = await effectiveAccess(db, ctx);
+  if (
+    actor.space.namespaceKind !== "team" ||
+    !actor.capabilities.includes("source.create") ||
+    !actor.capabilities.includes("changeset.propose")
+  )
+    return [];
+  const candidates = await db.query<{ id: string }>(
+    `SELECT p.id FROM access_team_members m JOIN access_principals p ON p.id=m.principal_id
+     WHERE m.team_id=$1 AND m.active AND p.active AND p.kind='human' ORDER BY p.id`,
+    [actor.space.namespaceId],
+  );
+  let ids = candidates.rows.map((row) => row.id);
+  if (envelope) {
+    for (const [kind, resources] of [
+      ["source", envelope.sourceIds],
+      ["page", envelope.pageIds],
+    ] as const) {
+      for (const resource of resources) {
+        const allowed = new Set(
+          await readers(db, ctx.workspaceId, kind, resource),
+        );
+        ids = ids.filter((id) => allowed.has(id));
+      }
+    }
+  }
+  const eligible: string[] = [];
+  for (const principalId of ids) {
+    const access = await effectiveAccess(db, {
+      workspaceId: ctx.workspaceId,
+      principalId,
+    });
+    if (access.capabilities.includes("knowledge.read"))
+      eligible.push(principalId);
+  }
+  return eligible;
+}

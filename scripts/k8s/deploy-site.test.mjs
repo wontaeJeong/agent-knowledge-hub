@@ -8,25 +8,30 @@ const goodSecrets = () => {
   const password = "not-a-real-secret-for-testing";
   return {
     app: { type: "Opaque", data: {
-      DATABASE_URL: encoded("postgres://knowledge:" + password +
+      DATABASE_URL: encoded("postgres://knowledge_app:runtime-synthetic-password" +
         "@knowledge-db:5432/knowledge"),
       OIDC_CLIENT_SECRET: encoded("another-fake-test-secret"),
       AUDIT_EXPORT_KEY: encoded("e".repeat(32)),
       AUDIT_SIGNING_KEY: encoded("s".repeat(32)),
       AKH_METRICS_TOKEN: encoded("m".repeat(32)),
     } },
+    migration: { type: "Opaque", data: { DATABASE_URL: encoded("postgres://knowledge_migrator:migration-synthetic-pass@knowledge-db:5432/knowledge") } },
+    backup: { type: "Opaque", data: { DATABASE_URL: encoded("postgres://knowledge_backup:backup-synthetic-password@knowledge-db:5432/knowledge") } },
     db: { type: "Opaque", data: { password: encoded(password) } },
     tls: { type: "kubernetes.io/tls", data: {
       "tls.crt": encoded("test-certificate"), "tls.key": encoded("test-key"),
     } },
   };
 };
-test("live secrets agree on DB credentials and required OIDC/TLS keys", () => {
+test("live secrets separate database credentials and required OIDC/TLS keys", () => {
   assert.deepEqual(liveSecretFailures(goodSecrets(), "knowledge-tls"), []);
   const mismatch = goodSecrets();
-  mismatch.db.data.password = encoded("different-db-password");
+  mismatch.db.data.password = encoded("runtime-synthetic-password");
   assert.ok(liveSecretFailures(mismatch, "knowledge-tls")
     .some((e) => e.includes("DATABASE_URL")));
+  const swapped = goodSecrets();
+  swapped.migration.data.DATABASE_URL = swapped.app.data.DATABASE_URL;
+  assert.ok(liveSecretFailures(swapped, "knowledge-tls").length);
   const override = goodSecrets();
   override.app.data.OIDC_ALLOW_HTTP = encoded("true");
   assert.ok(liveSecretFailures(override, "knowledge-tls")
@@ -90,10 +95,10 @@ test("operational secrets are strong, independent, allowlisted and redacted", ()
     assert.ok(liveSecretFailures(secrets, "knowledge-tls").some((e) => e.includes("environment override")));
   }
   const backup = goodSecrets();
-  backup.app.data.AGENT_KNOWLEDGE_HUB_BACKUP_KEY = encoded("b".repeat(32));
-  backup.app.data.BACKUP_KEY_ID = encoded("v1");
-  backup.app.data.BACKUP_KEYS_JSON = encoded(JSON.stringify({ v1: "b".repeat(32) }));
+  backup.backup.data.AGENT_KNOWLEDGE_HUB_BACKUP_KEY = encoded("b".repeat(32));
+  backup.backup.data.BACKUP_KEY_ID = encoded("v1");
+  backup.backup.data.BACKUP_KEYS_JSON = encoded(JSON.stringify({ v1: "b".repeat(32) }));
   assert.deepEqual(liveSecretFailures(backup, "knowledge-tls"), []);
-  backup.app.data.BACKUP_KEYS_JSON = encoded(JSON.stringify({ v1: "c".repeat(32) }));
+  backup.backup.data.BACKUP_KEYS_JSON = encoded(JSON.stringify({ v1: "c".repeat(32) }));
   assert.ok(liveSecretFailures(backup, "knowledge-tls").length);
 });

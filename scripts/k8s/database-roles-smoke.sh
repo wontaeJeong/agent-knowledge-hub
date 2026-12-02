@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+prefix="akh-roles-$(openssl rand -hex 8)"
+source_db="$prefix-source"
+recovery_db="$prefix-recovery"
+trap 'docker rm -fv "$source_db" "$recovery_db" >/dev/null 2>&1 || true' EXIT
+start_db() {
+  docker run -d --name "$1" -p 127.0.0.1::5432 -e POSTGRES_USER=knowledge \
+    -e POSTGRES_PASSWORD=synthetic-dba-only postgres:17.6-alpine >/dev/null
+  for ((i=0; i<60; i++)); do
+    if docker exec "$1" pg_isready -h 127.0.0.1 -U knowledge >/dev/null; then return; fi
+    sleep 1
+  done
+  return 1
+}
+start_db "$recovery_db"
+docker exec "$recovery_db" psql -U knowledge -c 'CREATE ROLE knowledge_restore LOGIN CREATEDB'
+for scenario in fresh legacy; do
+  start_db "$source_db"
+  port=$(docker port "$source_db" 5432/tcp | cut -d: -f2)
+  target="@127.0.0.1:$port/knowledge"
+  psql_source() { docker exec -i "$source_db" psql -X -v ON_ERROR_STOP=1 -U knowledge; }
+  psql_source <<'SQL'
+CREATE ROLE knowledge_app LOGIN PASSWORD 'runtime-synthetic';
+CREATE ROLE knowledge_migrator LOGIN PASSWORD 'migrate-synthetic';
+CREATE ROLE knowledge_backup LOGIN PASSWORD 'backup-synthetic';
+SQL
+  if [[ $scenario == legacy ]]; then
+    DATABASE_URL="postgres://knowledge:synthetic-dba-only$target" npm run migrate:server
+    psql_source <<<"INSERT INTO workspaces VALUES('before-cutover');"
+  fi
+  psql_source < deploy/database/provision.sql
+  export TEST_DATABASE_URL="postgres://knowledge_migrator:migrate-synthetic$target"
+  DATABASE_URL="$TEST_DATABASE_URL" npm run migrate:server
+  RUNTIME_TEST_URL="postgres://knowledge_app:runtime-synthetic$target" node --import tsx scripts/k8s/database-roles-smoke.mts
+  dbname="restore_$scenario"
+  docker exec "$recovery_db" createdb -U knowledge_restore "$dbname"
+  docker exec "$source_db" pg_dump -U knowledge_backup -d knowledge -Fc |
+    docker exec -i "$recovery_db" pg_restore -U knowledge_restore --no-owner --no-acl --exit-on-error -d "$dbname"
+  count=$(docker exec "$recovery_db" psql -At -U knowledge_restore -d "$dbname" -c 'SELECT count(*) FROM publications')
+  [[ $count == 1 ]]
+  if [[ $scenario == legacy ]]; then
+    [[ $(docker exec "$recovery_db" psql -At -U knowledge_restore -d "$dbname" -c "SELECT count(*) FROM workspaces WHERE id='before-cutover'") == 1 ]]
+  fi
+  docker rm -fv "$source_db" >/dev/null
+  echo "$scenario: role separation, publication, read, backup and isolated logical restore passed"
+done
