@@ -6,6 +6,9 @@
 |---|---|---|
 | Codex CLI 0.173.0 | `codex app-server --listen stdio://`에 초기화 후 `mcpServerStatus/list` 요청. 임시 thread에서 `mcpServer/tool/call` 실행 | 위키 도구 9개를 발견했다. 동기화와 고정된 합성 공유 문서 읽기, 개인 수정본 쓰기·재동기화·다시 읽기, 명시적인 공유 제안까지 통과했다. 제안 상태는 pending이었다. |
 | Claude Code 2.1.261 | 별도 CLAUDE_CONFIG_DIR에서 `claude mcp add-json`으로 stdio 엔트리를 등록한 뒤 `claude mcp list` 실행 | CLI가 Connected를 반환했다. 커넥터의 새 상태 파일에서 공유 문서 1개, 성공한 동기화 시각, 오류 없음이 확인됐다. |
+| OpenCode 2.3.0 | 합성 커넥터를 등록한 전용 서버의 MCP 상태를 조회하고 같은 서버에 연결한 CLI에서 목록을 확인했다. | 0·162ms에는 빈 목록, 272ms에는 pending, 383ms에는 connected였다. 실제 stdio 초기화와 tools/list에서 커넥터 버전 0.1.0과 도구 9개를 확인했다. |
+
+Codex 검증 후 서버의 공유본은 기존 v1 본문이었고, 개인 변경은 별도의 검토 대기 제안으로 남았다. OpenCode에서는 시작 직후의 단발 `mcp list --standalone`이 빈 목록으로 종료했다. 임시 서버의 `/api/mcp`가 준비된 후 같은 주소로 `opencode mcp list --server URL`을 실행해 연결을 확인했다.
 
 ## 재현 조건
 
