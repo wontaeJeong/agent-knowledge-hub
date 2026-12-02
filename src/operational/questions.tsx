@@ -1,4 +1,4 @@
-import {DocumentBody} from "./document-navigation";
+import { DocumentBody } from "./document-navigation";
 import { normalizeSearchFilters } from "./convenience/search-client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, OperationalApi, snapshotPath } from "./api";
@@ -59,8 +59,82 @@ type FeedbackItem = {
     version: number;
     status: string;
     recipientIds: string[];
+    publishedVersion?: number | null;
+    reason?: string | null;
+    canClaim?: boolean;
+    canDecide?: boolean;
   }[];
 };
+const workLabels: Record<string, string> = {
+  "pending-unassigned": "담당자 미배정",
+  pending: "재검토 대기",
+  claimed: "담당자 검토 중",
+  proposed: "수정 제안 연결됨 · 발행 대기",
+  published: "수정 버전 발행됨",
+  dismissed: "기각됨",
+};
+type Decision =
+  | { action: "claim" }
+  | { action: "dismiss"; reason: string }
+  | { action: "link"; batchId: string };
+function FeedbackActions({
+  work,
+  busy,
+  decide,
+}: {
+  work: FeedbackItem["work"][number];
+  busy: boolean;
+  decide: (value: Decision) => void;
+}) {
+  const [batch, setBatch] = useState(""),
+    [reason, setReason] = useState("");
+  if (work.canClaim)
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => decide({ action: "claim" })}
+      >
+        담당 맡기
+      </button>
+    );
+  if (!work.canDecide) return null;
+  return (
+    <fieldset disabled={busy}>
+      <legend>신고 처리</legend>
+      <label>
+        수정 제안 ID
+        <input
+          value={batch}
+          maxLength={100}
+          onChange={(e) => setBatch(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={!batch.trim()}
+        onClick={() => decide({ action: "link", batchId: batch.trim() })}
+      >
+        수정 제안 연결
+      </button>
+      <label>
+        기각 사유
+        <textarea
+          value={reason}
+          maxLength={5000}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={!reason.trim()}
+        onClick={() => decide({ action: "dismiss", reason: reason.trim() })}
+      >
+        사유를 남기고 기각
+      </button>
+    </fieldset>
+  );
+}
 const root = "/questions";
 type TurnRequest = {
   threadId: string;
@@ -589,6 +663,27 @@ export function QuestionsWorkbench({
       if (current === generation.current) fail(e);
     }
   }
+  async function decide(
+    feedbackId: string,
+    work: FeedbackItem["work"][number],
+    decision: Decision,
+  ) {
+    const current = generation.current;
+    setBusy(true);
+    try {
+      await api.post(root + "/feedback/decision", {
+        feedbackId,
+        pageId: work.pageId,
+        version: work.version,
+        ...decision,
+      });
+      if (current === generation.current) await readFeedback();
+    } catch (e) {
+      if (current === generation.current) fail(e);
+    } finally {
+      if (current === generation.current) setBusy(false);
+    }
+  }
   const fields = [
     ["type", "문서 유형"],
     ["businessOwner", "업무 담당자"],
@@ -626,7 +721,7 @@ export function QuestionsWorkbench({
           <h3>
             {snapshot.title} · v{snapshot.version.number}
           </h3>
-          <DocumentBody content={snapshot.version.content}/>
+          <DocumentBody content={snapshot.version.content} />
           <button type="button" onClick={() => setSnapshot(null)}>
             인용 본문 닫기
           </button>
@@ -902,10 +997,23 @@ export function QuestionsWorkbench({
                     >
                       {w.pageId} · v{w.version}
                     </button>{" "}
-                    ·{" "}
-                    {w.status === "pending-unassigned"
-                      ? "담당자 미배정"
-                      : "재검토 대기"}
+                    · {workLabels[w.status] ?? w.status}
+                    {w.reason && <p>기각 사유 · {w.reason}</p>}
+                    {w.publishedVersion && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void openSnapshot(w.pageId, w.publishedVersion!)
+                        }
+                      >
+                        수정 버전 v{w.publishedVersion} 열기
+                      </button>
+                    )}
+                    <FeedbackActions
+                      work={w}
+                      busy={busy}
+                      decide={(d) => void decide(item.id, w, d)}
+                    />
                   </li>
                 ))}
               </ul>

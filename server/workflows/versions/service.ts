@@ -15,7 +15,7 @@ import {compareText,segmentAnchors,resolveAnchor,type Anchor} from "./diff";
 import {currentMetadata,validatePlannedMetadata,assertVersionPlansCurrent,type MetadataSnapshot,type RestorePlan} from "./metadata";
 export {capturePublishedVersionMetadata,beginVersionMetadataChange,finishVersionMetadataChange,assertVersionPlansCurrent,applyApprovedVersionMetadataPlans,validateVersionMetadataPlans} from "./metadata";
 export type {RestorePlan,MetadataSnapshot} from "./metadata";
-export type VersionAuthorizer=(db:PoolClient,ctx:Context,action:string,resource?:{kind:"page"|"source";id:string})=>Promise<void>;
+export type VersionAuthorizer=(db:PoolClient,ctx:Context,action:Action,resource?:{kind:"page"|"source";id:string})=>Promise<void>;
 const id=z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),hash=z.string().regex(/^[a-f0-9]{64}$/),positive=z.number().int().positive();
 const why=z.string().trim().min(1).max(2000);
 export const restoreFields=["content","title","summary","category","tags","properties","environment","parentId","lifecycle","relations","sources"] as const;
@@ -57,7 +57,7 @@ export class VersionService {
   if(number){const v=page.versions.find(v=>v.number===number)!;for(const sourceId of new Set([...v.sourceIds,...versionProvenance(v).sourceIds]))await requireRead(db,ctx,"source",sourceId);for(const dependency of versionProvenance(v).pageIds)if(!(await visiblePageIds(db,ctx,state)).has(dependency))throw Error("NOT_FOUND");}
   return page;
  }
- private async versionDb(db:PoolClient,ctx:Context,pageId:string,number:number){
+ async versionDb(db:PoolClient,ctx:Context,pageId:string,number:number){
   const p=await this.page(db,ctx,pageId,number),v=p.versions.find(v=>v.number===number)!;
   const m=(await db.query("SELECT snapshot,snapshot_hash,anchors FROM version_metadata WHERE workspace_id=$1 AND page_id=$2 AND number=$3",[ctx.workspaceId,pageId,number])).rows[0];
   if(m)for(const source of m.snapshot.sources??[])await requireRead(db,ctx,"source",source.id);
@@ -137,7 +137,7 @@ export class VersionService {
   return {pageId:comment.page_id,originalVersion:comment.version,targetVersion,original:original??null,...(original?resolveAnchor(original,next.anchors.anchors):{status:"unresolved",resolved:false,target:null}),originalHref:`/api/v1/pages/${comment.page_id}/versions/${comment.version}`};
  });}
 
- private async batch(db:PoolClient,ctx:Context,batchId:string,expectedHash?:string){
+ async readBatchDb(db:PoolClient,ctx:Context,batchId:string,expectedHash?:string){
   const row=(await db.query("SELECT data,hash FROM batches WHERE workspace_id=$1 AND id=$2",[ctx.workspaceId,id.parse(batchId)])).rows[0];if(!row||row.data.requestAuthorizationPending)throw Error("NOT_FOUND");
   const batch=row.data as RuntimeBatch;if(expectedHash&&(row.hash!==expectedHash||fixedHash(batch)!==expectedHash))throw Error("APPROVAL_STALE");
   const state=await loadState(db,ctx.workspaceId);for(const sourceId of new Set([...batch.snapshots.map(s=>s.id),...batch.updates.flatMap(d=>d.sourceIds),...(batch.inputEnvelope?.sourceIds??[])]))await requireRead(db,ctx,"source",sourceId);
@@ -154,12 +154,12 @@ export class VersionService {
   return {actual,proposedBy:b.proposedBy??actual,importAuthorId:b.importAuthorId??null,responsibleUserId:b.responsibleUserId??actual,producer:b.producer??{kind:"unknown"}};
  }
  async previewDecision(ctx:Context,input:unknown){const d=decisionSchema.parse(input);return this.run(ctx,"changeset.approve",async db=>{
-  const {batch,state}=await this.batch(db,ctx,d.batchId,d.expectedHash);await this.decisionActor(db,ctx,batch);
+  const {batch,state}=await this.readBatchDb(db,ctx,d.batchId,d.expectedHash);await this.decisionActor(db,ctx,batch);
   if(!["pending","approved"].includes(batch.status))throw Error("STALE_VERSION");const requested=new Set(d.pageIds);if(requested.size!==d.pageIds.length||d.pageIds.some(id=>!batch.updates.some(p=>p.id===id)))throw Error("VALIDATION_FAILED");
   const selected=d.decision==="approve"?requested:new Set(batch.updates.map(p=>p.id).filter(id=>!requested.has(id))),edges=closure(batch,selected,state);return {allowed:!edges.length,edges,selectedPageIds:[...selected],originalRetired:true,requiresIndependentReview:true};
  });}
  async decideSelection(ctx:Context,input:unknown){const parsed=z.object({...decisionSchema.shape,reasons:z.record(id,why)}).strict().parse(input),d:Decision=parsed;
-  const ready=await this.run(ctx,"changeset.approve",async db=>{const checked=await this.batch(db,ctx,d.batchId,d.expectedHash),attribution=await this.decisionActor(db,ctx,checked.batch);if(!["pending","approved"].includes(checked.batch.status))throw Error("STALE_VERSION");
+  const ready=await this.run(ctx,"changeset.approve",async db=>{const checked=await this.readBatchDb(db,ctx,d.batchId,d.expectedHash),attribution=await this.decisionActor(db,ctx,checked.batch);if(!["pending","approved"].includes(checked.batch.status))throw Error("STALE_VERSION");
    const ids=new Set(d.pageIds);if(ids.size!==d.pageIds.length||d.pageIds.some(id=>!checked.batch.updates.some(p=>p.id===id)||!parsed.reasons[id]))throw Error("VALIDATION_FAILED");
    const chosen=new Set(checked.batch.updates.map(p=>p.id).filter(id=>d.decision==="approve"?ids.has(id):!ids.has(id)));if(closure(checked.batch,chosen,checked.state).length)throw Error("DEPENDENCY_CLOSURE_REQUIRED");
    await assertVersionPlansCurrent(db,ctx,d.batchId,d.expectedHash);
@@ -167,9 +167,9 @@ export class VersionService {
    return {...checked,plans,attribution,updates:checked.batch.updates.filter(p=>chosen.has(p.id)),stateHash:fingerprint(checked.state)};
   });
   let result:{batchId:string|null;hash:string|null;decisionId:string}|undefined,retired=false;
-  const retire=async(db:PoolClient)=>{const original=await this.batch(db,ctx,d.batchId,d.expectedHash);await this.decisionActor(db,ctx,original.batch);if(fingerprint(original.state)!==ready.stateHash||!["pending","approved"].includes(original.batch.status))throw Error("STALE_VERSION");await db.query("UPDATE batches SET data=jsonb_set(data,'{status}','\"rejected\"') WHERE workspace_id=$1 AND id=$2",[ctx.workspaceId,d.batchId]);await db.query("DELETE FROM approvals WHERE workspace_id=$1 AND batch_id=$2",[ctx.workspaceId,d.batchId]);retired=true;};
+  const retire=async(db:PoolClient)=>{const original=await this.readBatchDb(db,ctx,d.batchId,d.expectedHash);await this.decisionActor(db,ctx,original.batch);if(fingerprint(original.state)!==ready.stateHash||!["pending","approved"].includes(original.batch.status))throw Error("STALE_VERSION");await db.query("UPDATE batches SET data=jsonb_set(data,'{status}','\"rejected\"') WHERE workspace_id=$1 AND id=$2",[ctx.workspaceId,d.batchId]);await db.query("DELETE FROM approvals WHERE workspace_id=$1 AND batch_id=$2",[ctx.workspaceId,d.batchId]);retired=true;};
   const write=async(db:PoolClient,created?:{id:string;hash:string})=>{
-   const original=await this.batch(db,ctx,d.batchId,d.expectedHash);await this.decisionActor(db,ctx,original.batch);if(!["pending","approved"].includes(original.batch.status)&&!(retired&&original.batch.status==="rejected"))throw Error("STALE_VERSION");
+   const original=await this.readBatchDb(db,ctx,d.batchId,d.expectedHash);await this.decisionActor(db,ctx,original.batch);if(!["pending","approved"].includes(original.batch.status)&&!(retired&&original.batch.status==="rejected"))throw Error("STALE_VERSION");
    const decisionId=randomUUID();let derivedHash:string|null=null;
    if(created){const r=(await db.query("SELECT data FROM batches WHERE workspace_id=$1 AND id=$2",[ctx.workspaceId,created.id])).rows[0];const data={...r.data,proposedBy:ready.attribution.proposedBy,responsibleUserId:ready.attribution.responsibleUserId,producer:ready.attribution.producer,versionDecisionParent:d.batchId,...(ready.batch.importAuthorId?{importAuthorId:ready.batch.importAuthorId}:{}),...(ready.batch.importRunId?{importRunId:ready.batch.importRunId}:{})};derivedHash=fixedHash(data);await db.query("UPDATE batches SET data=$3,hash=$4 WHERE workspace_id=$1 AND id=$2",[ctx.workspaceId,created.id,data,derivedHash]);await db.query("UPDATE access_batch_authors SET principal_id=$3 WHERE workspace_id=$1 AND batch_id=$2",[ctx.workspaceId,created.id,ready.attribution.actual]);}
    await db.query("INSERT INTO versions_decisions(id,workspace_id,original_batch_id,original_hash,actor_id,decision,selected_page_ids,reasons,attribution,derived_batch_id,derived_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",[decisionId,ctx.workspaceId,d.batchId,d.expectedHash,ctx.principalId,d.decision,d.pageIds,parsed.reasons,ready.attribution,created?.id??null,derivedHash]);

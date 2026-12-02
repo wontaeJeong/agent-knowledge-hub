@@ -401,6 +401,10 @@ export class RuntimeService {
         (r) =>
           !r.data.requestAuthorizationPending &&
           (r.data as Batch).snapshots.every((s) => ids.has(s.id)) &&
+          (r.data.authorityComparisons ?? []).every(
+            (c: { baseline: { id: string }[]; proposed: { id: string }[] }) =>
+              [...c.baseline, ...c.proposed].every((s) => ids.has(s.id)),
+          ) &&
           (
             (r.data as Batch & { contextDependencyIds?: string[] })
               .contextDependencyIds ?? []
@@ -421,15 +425,31 @@ export class RuntimeService {
         hash: r.hash,
         status: r.data.status,
         updates: r.data.updates,
-        ...(Array.isArray(r.data.versionMetadataChanges) ? {
-          restoreRelationChanges: r.data.versionMetadataChanges
-            .filter((p:{relationChanges?:{induced:string[]}}) => p.relationChanges?.induced.length)
-            .map((p:{pageId:string;relationChanges:{induced:string[]}}) => ({pageId:p.pageId,relationChanges:{induced:p.relationChanges.induced}})),
-        } : {}),
+        ...(Array.isArray(r.data.versionMetadataChanges)
+          ? {
+              restoreRelationChanges: r.data.versionMetadataChanges
+                .filter(
+                  (p: { relationChanges?: { induced: string[] } }) =>
+                    p.relationChanges?.induced.length,
+                )
+                .map(
+                  (p: {
+                    pageId: string;
+                    relationChanges: { induced: string[] };
+                  }) => ({
+                    pageId: p.pageId,
+                    relationChanges: { induced: p.relationChanges.induced },
+                  }),
+                ),
+            }
+          : {}),
         triage: r.triage ?? "untriaged",
         proposedBy: r.data.importAuthorId ?? r.data.proposedBy,
         ...(r.data.reviewFeedback
           ? { reviewFeedback: r.data.reviewFeedback }
+          : {}),
+        ...(r.data.authorityComparisons
+          ? { authorityComparisons: r.data.authorityComparisons }
           : {}),
         ...(r.data.candidates ? { candidates: r.data.candidates } : {}),
         ...(r.data.evolutionReason

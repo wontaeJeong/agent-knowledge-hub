@@ -1,3 +1,4 @@
+import { VersionService } from "../workflows/versions/service";
 import { InboxService, type InboxContent } from "./inbox";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -596,6 +597,7 @@ export class CollaborationService {
       >();
     const fingerprints: unknown[] = [];
     for (const n of events) {
+      if (n.kind.startsWith("feedback-")) continue; // Personal inbox only.
       try {
         if (n.data.eventId) {
           if (
@@ -777,6 +779,29 @@ export class CollaborationService {
     ctx: Context,
     row: Row,
   ): Promise<InboxContent | null> {
+    if (row.kind.startsWith("feedback-")) {
+      const result = (await db.query(`SELECT w.batch_id,w.reason,(p.result->'versions'->>w.page_id)::integer AS published
+        FROM question_feedback f JOIN question_feedback_work w ON w.workspace_id=f.workspace_id AND w.feedback_id=f.id
+        LEFT JOIN publications p ON p.workspace_id=w.workspace_id AND p.batch_id=w.batch_id
+        WHERE f.workspace_id=$1 AND f.id=$2 AND f.principal_id=$3 AND w.page_id=$4
+        AND (CASE WHEN $5='feedback-published' THEN (p.result->'versions'->>w.page_id)::integer ELSE w.page_version END)=$6`,
+        [ctx.workspaceId,row.data.feedbackId,ctx.principalId,row.page_id,row.kind,row.version])).rows[0];
+      if (!result) return null;
+      const title = row.kind === "feedback-published" && result.published ? "신고한 답변의 수정 버전이 발행되었습니다."
+        : row.kind === "feedback-dismissed" && result.reason ? "답변 오류 신고가 기각되었습니다."
+        : row.kind === "feedback-proposed" && result.batch_id ? "답변 오류 신고에 수정 제안이 연결되었습니다." : null;
+      if (!title) return null;
+      let target: InboxContent["target"] = {kind:"feedback"};
+      if (row.kind === "feedback-published") {
+        try {
+          await new VersionService(this.pool, this.hooks.authorize).versionDb(db,ctx,row.page_id,row.version);
+          target = {kind:"document",pageId:row.page_id,version:row.version};
+        } catch (e) {
+          if (!(e instanceof Error && ["FORBIDDEN","NOT_FOUND","STALE_VERSION"].includes(e.message))) throw e;
+        }
+      }
+      return {type:"feedback-result",title,target,actionState:row.kind,authorizationHash:fingerprint([title,target])};
+    }
     const p = preferences(
       (await this.prefRow(db, ctx.workspaceId, ctx.principalId))?.data ?? {},
     );

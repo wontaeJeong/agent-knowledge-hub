@@ -8,6 +8,12 @@ GOV-008~010, CORE-006, EDT-001. release-status와 요구사항 근거·현황 �
 
 OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
 
+### 2026-12-02 · QNA-008 답변 신고 처리
+
+- 운영 질문 재검토함에서 권한 있는 사람이 건을 맡고 기각 사유나 기존 수정 제안을 연결한다. 미이관 공간은 검토자, 이관 공간은 분류 관리 권한과 현재 원본 접근을 확인한다. 신고에 연결한 제안이 충돌·기각되면 다른 제안을 연결할 수 있다.
+- 변경 경로는 questions/feedback·http, 마이그레이션 150, collaboration/inbox·service, 버전 조회 서비스와 운영 질문·알림 화면이다. 발행 영수증의 정확한 수정 버전과 개인 알림을 같은 트랜잭션에서 연결한다. 권한이 철회되면 상태 알림에서 문서 링크를 제거한다.
+- PostgreSQL 인수 시험으로 동시 인수, 미이관 독자·철회된 검토자의 처리 거부, 발행 재전달, 충돌 제안 교체, 발행 후 다른 신고 처리와 원본 철회를 확인했다. 합성 OIDC·실제 운영 HTTP·PostgreSQL·Chromium에서 1440×900과 390×844 화면을 캡처하고 신고자가 수정 v2를 열 수 있는지 확인했다. 사내 IdP와 배포 환경은 별도 인수 대상이다.
+
 ## 2026-12-02 릴리즈 검토 07 · 고정 인용과 위키 점검
 
 CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료된 Lint 0건·복수 건을 표시한다. `src/operational/App.tsx`의 쓰기 후 갱신과 결과 읽기를 분리하고 React StrictMode에서도 작업 대기가 동작하게 했다. `read-results.test.tsx`가 인증된 두 경로와 지속 작업 응답을 검증한다. Node 24에서 npm test(575+48), 요구사항 251개 검사, build를 통과했다. [1440px·390px Chromium 합성 자료](ui-validation/2026-12-02-release-read-results). 모델 품질과 운영 인수는 별도다.
@@ -25,6 +31,10 @@ CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료�
 ## 2026-12-02 — 2차 릴리즈 09·14 의존성과 지원 런타임
 
 SEC-012 관련 MCP SDK 전이 의존성 세 개를 업데이트했다. 2026-12-02 npm 운영 의존성 감사 결과는 Critical 1·Moderate 2에서 0건으로 바뀌었다. 공지된 Windows 배치 실행 조건의 제품 악용 여부는 미검증이다. 잠금 파일, package.json, doctor와 회귀, 개발 문서, CI의 두 Linux 최소 버전을 함께 변경했다. Node 22.22.2와 24.15.0 각각 깨끗한 npm ci 및 npm run check 성공. 기본 검사는 STDIO MCP 계약을 포함한다. 실제 사내 에이전트 호스트와 운영 인수는 별도다.
+
+## 2026-12-02 릴리스 01 · 최종 서버 이미지 기동
+
+OPS-011. Dockerfile.server에 런타임 import를 포함하고 Verify의 필수 서버 이미지 검사를 추가했다. `bash scripts/server-image/smoke.sh`는 동일한 최종 이미지의 기동·이관 명령으로 PostgreSQL 17.6 신규 DB와 v147의 기존 세션을 각각 검증한다. 로컬 Docker에서 두 경우 모두 /readyz 200, /api/v1/me 익명 401과 합성 사용자 200을 확인했고 Node 24.22.2의 `npm run check`가 통과했다. 04 통합 후에는 같은 최종 이미지에서 이관 전용 계정으로 마이그레이션하고 웹 CRUD 계정으로 기동한다. registry digest는 별도 workflow_dispatch로 pull해 같은 검사를 실행할 수 있다. 사내 SSO 로그인, STG/PROD 승격, 실제 지식 품질은 별도 인수가 필요하다.
 
 ## 2026-11-18 C11 저장 보기 예시 재선택
 
@@ -45,6 +55,12 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. `OperationalApi`의 개인 응답�
 
 - 독립 DOM 시험에서 제출 후 두 번째 편집이 유실되고 변경 뒤 이탈이 허용된 현상을 재현했다. 수정 후 요청 중 필드가 제출값으로 잠기고 변경 뒤 취소 시 원 화면을 유지했다. 최종 집중 6파일 103개, 프런트엔드 571개, PostgreSQL 15파일 150개를 통과했다.
 - Chromium 네 조건에서 DB 권한을 회수하기 전에 정상 응답을 받은 뒤 전달을 지연했다. 같은 principal·space·CSRF의 후속 200에서 읽기 권한만 없어졌을 때 입력·결과가 사라졌다. 저장 중 잠금과 정상 이동, 목록·공간·뒤로가기의 취소를 확인했다. [실행 기록](ui-validation/2026-11-18-saved-views/README.md)
+
+## 2026-12-02 릴리즈 06 인증 공급자 일시 장애
+
+IAM-001·002, ACL-008. `runtime/auth`, `identity/adapters`와 `jobs/identity`는 요청을 거부하면서 일시적 UserInfo·디렉터리 장애에서는 세션 및 종속 자격을 보존한다. 토큰 거절·신원 불일치는 세션을 폐기하고 감사 이벤트를 남긴다. 기존 실행은 매회 현재 권한을 검사한다. 일반 작업은 제한된 backoff, 예약 발행은 다음 점검, 모델 호출 전 편입은 10초 뒤 최대 다섯 번의 기존 한도 내에서 재시도한다. 모델 호출 뒤 편입 실패는 자동 재전송하지 않는다.
+
+Node 24 `npm run check`, 격리 PostgreSQL 16 및 루프백 IdP 8파일 103개 통과. 독립 검토에서 추가한 migration 149는 장애 예약의 다음 재시각을 저장한다. 먼저 도래한 장애 25건도 다른 정상 예약의 차례를 막지 않는 회귀, 일시 DNS 해석 실패 뒤 세션 보존, 이관 재실행까지 PostgreSQL 3파일 21건과 전체 검사를 다시 통과했다. 실제 사내 IdP의 응답 형식·그룹/계정 철회 지연·감사 보존과 운영 재시도 시간은 인수 대상이다.
 
 ## 2026-12-02 팀 원본 공개 요청의 최종 독자 확인 (릴리즈 03)
 
@@ -104,6 +120,10 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. 검색 조건을 사용자가 명�
 - 공식 기준의 정책 거부는 해당 항목에서 종료하고 독립 문서는 검토를 요청한다. 원래 사용자·세션·입력·영속 작업을 확인해야 영수증이 존재한다. 다른 사용자의 작업은 관리자 목록에서 제외한다. 임시 읽기 실패 뒤 현재 권한으로 확인한 체크박스를 복구하고, 일반 속성과 고급 JSON은 같은 사용자 입력 값을 검증·전송한다.
 - 수정 경로는 server/convenience/{properties,bulk}, server/workflows/bulk, server/jobs/{runtime,service}, server/runtime/main, BulkEditor와 PropertiesForm이다. 실제 PostgreSQL 33파일 403건, 추가 격리 bulk 파일 30건과 전체 프로젝트 검사를 실행했다. 1440×1000·390×844 및 light/dark에서 최종 제품 지문으로 다시 촬영했다. 앞선 두 단계 검증은 이력으로 남는다. [실행 기록](../.superpowers/sdd/2026-11-16-essential-convenience/task-10-report.md) · [18장과 실제 브라우저 조건](ui-validation/2026-11-18-properties-bulk/README.md)
 - 구버전 화면은 실제 needs-review를 ‘실패’로 표시한다. 새 자산을 준비하고 새 서버와 함께 활성화한다. 스키마 145 및 접수된 작업·검토 상태를 유지한다. 새 검증 범위에 비해 오래된 미리보기의 연결 의존성이 달라지면 해당 문서에 새 동의가 필요하다. 운영 인수·지속 데이터 스키마 다운그레이드·지식 품질 효과는 미검증이다.
+
+## 2026-12-02 릴리스 05 · STG 승격과 격리 복구
+
+OPS-002·004·005. 최신 STG UID·세대·ready replica, digest별 이미지 시험, 인증된 canary 읽기, 백업 ID·체크섬을 대조한 복원 영수증을 수동 PROD 승인에 연결했다. 기존 PROD PVC에도 최신 데이터 사본과 같은 DB·현재 스키마의 복원 훈련 사본을 대조한다. RPO, 복원 시간, 훈련과 smoke 유효 기간을 사이트별로 적용한다. 두 개의 임시 PostgreSQL 16에서 AKH3 DB+첨부 백업, 현재 원장 재적용, 격리 DB 복원 및 평문·DB 정리를 실행했다. 마지막 합성 훈련의 손실 가능 구간은 152ms, 격리 복원과 정리는 634ms였다. 서비스 재개까지의 RTO와 실제 STG/PROD 운영 승인·배포는 미측정이다. [실행 절차](OPERATIONAL_SETUP.md)
 
 ## 2026-11-18 C10 리뷰 수정 2차
 
@@ -192,6 +212,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 새 backend/frontend의 actual 네 조건52PNG exit0. bare preview Overview와 native API0, 실제 기본 Home 공간 선택 후 Home 유지/운영 aggregate 요청0, 기존25항목·continuation·정확한 resume·ACL·위젯 outage·keyboard를 확인했다. 새 production fingerprint `ec5dfbbab8d29cc2e4bdb90e12960f1da6442451c264440cd116279ff071eb76`, source-manifest SHA `ba2756b38dcf59f1dd2353c411b0eae6569516da010c46dfebf7ed53b331e7fd`; [현재 증거](ui-validation/2026-11-17-personal-home/README.md).
 - 소유 DB/profile/orphan0·4394/5194 해제·parentPG 생존을 다시 확인했다. 기존 실패 증거와 이전 manifest는 보존한다. I1 수정 local 검증이며 controller re-review/PR72 exact-head CI/병합은 대기다. North Star/251기준/기존 운영·모델·접근성·digest 비용 한계는 그대로다.
 
+## 2026-12-02 업무 파일럿과 호스트별 독립 판정
+
+릴리즈 12·22와 CORE-006·CORE-008 평가 경로에 사전 등록, 독립 판정, 전체 분모와 후속 업무 결과 보고를 연결했다. 구현은 `server/evaluation/run.ts`와 `scripts/evaluation/pilot.mjs`, 운영 입력은 [평가 계약](EVALUATION.md)을 따른다. Node 평가 회귀, PostgreSQL 17.6 합성 3단계 유지·네이티브 커넥터 2개 및 전체 로컬 정적 검사를 실행했다. 실제 승인 호스트·모델·독립 판정자의 업무 결과는 미확인이다.
+
 ## 2026-12-02 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
 
 EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·PostgreSQL 16 시험 호스트를 재사용했다. 동일한 문서에 반복 제목, 표, 코드, 내부 문서 링크, 합성 PNG를 넣고 두 번씩 편집·독립 승인·발행·내보내기·가져오기·재승인·재발행했다. 각 회차에 저장 본문, Markdown 구문, 실제 링크 대상, 첨부 바이트, 고정 버전과 작성 제안자·발행자를 대조했다. 저장소 왕복 시험 11개, npm test 572+48, 요구사항 251개, 서버 타입 검사와 build를 통과했다. 서버 제품·UI 변경은 없다. 실제 조직 자료·브라우저 보조기기·운영 배포는 이 시험 범위 밖이다.
@@ -234,6 +258,10 @@ UX-006. 데모 공통 Modal과 운영 PreviewDialog는 네이티브 dialog, 초�
 - 변경: server/operations/erasure.ts, server/retention/inventory.ts, server/workflows/{service,manual-disclosure}.ts와 new-document/lineage-closure/erasure 회귀. 실제 제출/발행 descendant source·batch·version redaction, private 양쪽 삭제·template 갱신·hold·복구·spoof를 검사했다.
 - 최종 코드 검증: native15파일239, 단1회 fullcheck421/48/16/41/251/types/build/smoke 각각 exit0. 마지막 backend 변경 뒤 새 runtime의4조건 capture 및17제품/3harness/41artifact manifest를 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 확정했다. 기존 Vite chunk 경고와 운영/OS IME/품질 인수 한계는 유지한다.
 - North Star의 근거·파생 지식 삭제와 접근 상한을 보존하며 승인/독립 증거/성과는 구분한다. I1/I3/I4와 M3 예외는 유지, M1/M2 부채는 controller 최종 triage 대상이다. 재검토·새 head CI·PR71 병합은 controller가 수행한다.
+
+## 2026-12-02 — 2차 릴리즈 18 도메인 근거 우선순위
+
+KNO-007. PostgreSQL 151과 정련·편입·승인·발행 경로가 도메인별 규칙, 원본 해시와 분류를 고정한다. 검토자는 정련 화면에서 규칙을 설정하고 변경집합에서 기준·반증·사람의 예외 사유를 검토한다. 반복 요약이 더 강한 기존 기준을 대체하는 경로와 재검토 중 철회를 회귀로 고정했다. 보존·삭제 인벤토리는 새 테이블과 원본 계보를 처리한다. 실제 조직의 정책 정의와 독립 모델 평가가 필요하다. [합성 시험과 화면](ui-validation/2026-12-02-domain-authority/README.md)
 
 ## 2026-12-02 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
 

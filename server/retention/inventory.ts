@@ -13,6 +13,7 @@ const productTables = new Set([
   "workflow_access_requests","workflow_activity","workflow_comments","workflow_document_state","workflow_draft_disclosures","workflow_draft_recovery_grants","workflow_draft_revision_history","workflow_draft_save_mutations","workflow_drafts","workflow_events","workflow_notifications","workflow_preferences","workflow_source_state","workflow_subscriptions","workflow_templates",
   "runtime_answers","runtime_execution_grants","runtime_jobs","runtime_lints","runtime_request_traces",
   "agent_api_keys","agent_device_clients","agent_device_grants","agent_key_audit","agent_key_requests","agent_outcomes","agent_personal_pages","agent_personal_revisions","agent_requests","agent_review_signals",
+  "refinement_authority_policies","refinement_authority_sources",
   "refinement_claims","refinement_evidence","refinement_outcomes","refinement_requests","refinement_reviews",
   "durable_jobs","durable_job_outbox","durable_model_calls","durable_schedules","durable_schedule_versions","durable_schedule_runs",
   "storage_imports","storage_import_sources","storage_import_effects","storage_snapshots","storage_attachment_links","storage_attachment_slots","storage_attachment_versions","storage_blobs",
@@ -36,6 +37,8 @@ export function contains(value: unknown, target: string): boolean {
  * without materializing them in the service or exposing them in a receipt. */
 function privateProjection(table:string):string | undefined {
   if(isPersonalViewTable(table))return savedViewProjection;
+  if(table === "refinement_authority_policies" || table === "refinement_authority_sources")
+    return `(to_jsonb(t)-'domain'-'exception_rule') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if(table === "workflow_bulk_requests" || table === "workflow_bulk_items") return `(to_jsonb(t)-'reason'-'patch'-'result'-'session_id'-'token_hash') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "batches") return `(to_jsonb(t)-'data') || jsonb_build_object('sourceIds',(SELECT jsonb_agg(s->'id') FROM jsonb_array_elements(t.data->'snapshots') s),'pageIds',(SELECT jsonb_agg(u->'id') FROM jsonb_array_elements(t.data->'updates') u),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "scheduled_publications") return `(to_jsonb(t)-'session_id'-'request_key'-'result') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
@@ -62,7 +65,7 @@ function privateProjection(table:string):string | undefined {
   return undefined;
 }
 export function unknownPrivateReference(row: {table:string;data:Record<string,unknown>}) {
-  if (row.table === "personal_saved_views")return true;
+  if (row.table === "personal_saved_views" || row.table === "refinement_authority_policies")return true;
   if (row.table === "durable_jobs") return row.data.kind !== "retention";
   if (row.table === "durable_job_outbox") return row.data.job_kind !== "retention";
   return ["runtime_answers","runtime_lints","batches","requests","publications","storage_imports","storage_import_effects","workflow_comments","workflow_notifications","workflow_preferences","workflow_templates","workflow_events","workflow_document_state","workflow_source_state","refinement_evidence","refinement_claims","refinement_outcomes","refinement_requests","refinement_reviews","version_metadata","version_metadata_events","version_restore_previews","version_restore_plans","versions_decisions","governance_events","governance_handoffs","collaboration_digest_plans","policy_events","policy_private_import_sources","model_source_policies","agent_api_keys","agent_device_clients","agent_device_grants","agent_key_audit","agent_key_requests","model_usage_events","workflow_access_requests","identity_emergencies"].includes(row.table);

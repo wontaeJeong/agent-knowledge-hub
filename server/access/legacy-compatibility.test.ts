@@ -227,6 +227,13 @@ test("pre-010 migration captures only proven session membership and leaves unver
         expect(
           (await fetch(base + "/api/v1/changesets", { headers })).status,
         ).toBe(200);
+        if (role === "reader") {
+          const decision = await fetch(base+"/api/v1/questions/feedback/decision",{
+            method:"POST",headers:{...headers,origin:"http://localhost","x-csrf-token":"csrf","content-type":"application/json"},
+            body:JSON.stringify({action:"claim",feedbackId:"unassigned",pageId:"topic",version:1}),
+          });
+          expect(decision.status).toBe(403);
+        }
         const created = await fetch(base + "/api/v1/sources", {
           method: "POST",
           headers: {
