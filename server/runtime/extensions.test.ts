@@ -480,6 +480,14 @@ test("actual probes expose protected measured metrics, keep liveness independent
     expect(text).toContain("akh_model_input_tokens_known 0");
     expect(text).not.toContain(f.workspaceId);
     expect(text).not.toContain("기존 내용");
+    await f.pool.query("ALTER TABLE durable_model_calls RENAME TO unavailable_model_stats");
+    try {
+      expect((await fetch(url + "/readyz")).status).toBe(200);
+      const pages = await fetch(base + "/api/v1/pages", { headers: { cookie: `akh_session=${cookie}` } });
+      expect(pages.status).toBe(200);
+    } finally {
+      await f.pool.query("ALTER TABLE unavailable_model_stats RENAME TO durable_model_calls");
+    }
     expect((await fetch(url + "/readyz")).status).toBe(200);
     shutdown.draining = true;
     expect((await fetch(url + "/readyz")).status).toBe(503);

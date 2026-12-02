@@ -762,10 +762,11 @@ export class StorageService {
           for (const pid of [...inputs.pageIds, ...(p.links ?? [])])
             pageIds.add(pid);
           const tree = await db.query(
-            "SELECT parent_id FROM workflow_document_state WHERE workspace_id=$1 AND page_id=$2",
+            "SELECT parent_id,data->>'replacementId' AS replacement_id FROM workflow_document_state WHERE workspace_id=$1 AND page_id=$2",
             [ctx.workspaceId, pageId],
           );
           if (tree.rows[0]?.parent_id) pageIds.add(tree.rows[0].parent_id);
+          if (tree.rows[0]?.replacement_id) pageIds.add(tree.rows[0].replacement_id);
           if (pageIds.size > 100 || sourceIds.size > 100)
             throw Error("PAYLOAD_TOO_LARGE");
         }
@@ -889,6 +890,8 @@ export class StorageService {
     }
     if (!keys.size) throw Error("INVALID_MANIFEST");
     for (const p of d.pages) {
+      const target = z.record(z.string(),z.unknown()).optional().parse(p.operational?.data)?.replacementId;
+      if (target && !keys.has("page:" + id.parse(target))) throw Error("INCOMPLETE_PROVENANCE");
       if (p.operational?.parent_id) {
         const pid = id.parse(p.operational.parent_id);
         if (!keys.has("page:" + pid)) throw Error("INCOMPLETE_PROVENANCE");

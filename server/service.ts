@@ -6,10 +6,8 @@ import {
   addResource,
   audit,
   membership,
-  requireRead,
-  loadState,
 } from "./repository";
-import { visiblePageIds } from "./provenance";
+import { pageVisibility } from "./page-reads";
 import * as publication from "./publication";
 import { authorizeManaged, effectiveAccess } from "./access/index";
 import { legacyStoredRole } from "./access/legacy-compat";
@@ -120,13 +118,7 @@ export class KnowledgeService {
       async (db) => {
         await membership(db, ctx);
         await authorizeManaged(db, ctx, "knowledge.read", { kind: "page", id });
-        if (
-          !(
-            await visiblePageIds(db, ctx, await loadState(db, ctx.workspaceId))
-          ).has(id)
-        )
-          throw Error("NOT_FOUND");
-        await requireRead(db, ctx, "page", id);
+        if (!(await pageVisibility(db, ctx, [id])).has(id)) throw Error("NOT_FOUND");
         const p = await db.query(
           "SELECT data FROM pages WHERE workspace_id=$1 AND id=$2",
           [ctx.workspaceId, id],
@@ -136,36 +128,6 @@ export class KnowledgeService {
           [ctx.workspaceId, id, version ?? null],
         );
         if (!p.rowCount || !v.rowCount) throw Error("NOT_FOUND");
-        // Current titles must not leak through an older, otherwise readable version.
-        const latest = await db.query(
-          "SELECT data FROM versions WHERE workspace_id=$1 AND page_id=$2 ORDER BY number DESC LIMIT 1",
-          [ctx.workspaceId, id],
-        );
-        for (const sourceId of latest.rows[0].data.sourceIds)
-          await requireRead(db, ctx, "source", sourceId);
-        for (const sourceId of v.rows[0].data.sourceIds)
-          await requireRead(db, ctx, "source", sourceId);
-        const visited = new Set<string>([id]);
-        const pending: string[] = [...(p.rows[0].data.links ?? [])];
-        while (pending.length) {
-          const link = pending.pop()!;
-          if (visited.has(link)) continue;
-          visited.add(link);
-          const target = await db.query(
-            "SELECT data FROM pages WHERE workspace_id=$1 AND id=$2",
-            [ctx.workspaceId, link],
-          );
-          if (!target.rowCount) continue;
-          await requireRead(db, ctx, "page", link);
-          const latestTarget = await db.query(
-            "SELECT data FROM versions WHERE workspace_id=$1 AND page_id=$2 ORDER BY number DESC LIMIT 1",
-            [ctx.workspaceId, link],
-          );
-          if (!latestTarget.rowCount) throw Error("NOT_FOUND");
-          for (const sourceId of latestTarget.rows[0].data.sourceIds)
-            await requireRead(db, ctx, "source", sourceId);
-          pending.push(...(target.rows[0].data.links ?? []));
-        }
         return {
           id,
           title: p.rows[0].data.title as string,
@@ -173,6 +135,7 @@ export class KnowledgeService {
         };
       },
       { principalId: ctx.principalId, operation: "page.read" },
+      "shared",
     );
   }
 }

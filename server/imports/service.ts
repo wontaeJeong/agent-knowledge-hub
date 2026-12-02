@@ -1,4 +1,4 @@
-import { personalOwner, qualifiedReviewers, readDisclosureInputs, assertDisclosureAudience } from "./disclosure-policy";
+import { disclosureReaderChoices, personalOwner, qualifiedReviewers, readDisclosureInputs, assertDisclosureAudience } from "./disclosure-policy";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -693,6 +693,7 @@ export class ImportService {
             run.error_code = "SOURCE_SCOPE_CONFLICT";
           }
         }
+      const latest = runs.rows.find(run => run.result);
       // Imported records are private to their creator, even for workspace reviewers.
       const parsed: ParsedImport | null = row.parsed
         ? {
@@ -709,6 +710,9 @@ export class ImportService {
         files: files.rows,
         parsed,
         runs: runs.rows.map((r) => this.runView(r)),
+        ...(latest?.status === "review_ready" && latest.input_revision === row.revision ? {
+          disclosureReaders: await disclosureReaderChoices(db, ctx, latest.input_envelope),
+        } : {}),
       };
     });
   }
@@ -943,7 +947,7 @@ export class ImportService {
       const claim = await this.pool
         .query(`UPDATE import_runs SET status='running',stage=CASE WHEN mode='preflight' THEN 'parsing' ELSE 'compiling' END,
         lease_token=lease_token+1,lease_until=clock_timestamp()+interval '120 seconds',attempt=attempt+1,updated_at=clock_timestamp()
-        WHERE (workspace_id,id)=(SELECT workspace_id,id FROM import_runs WHERE (status='queued' OR (status='running' AND lease_until<clock_timestamp()))
+        WHERE (workspace_id,id)=(SELECT workspace_id,id FROM import_runs WHERE ((status='queued' AND (error_code IS DISTINCT FROM 'AUTH_BACKEND_UNAVAILABLE' OR updated_at<=clock_timestamp()-interval '10 seconds')) OR (status='running' AND lease_until<clock_timestamp()))
         AND attempt<5 ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`);
       if (!claim.rowCount) return false;
       row = claim.rows[0];
@@ -1131,7 +1135,9 @@ export class ImportService {
               row.workspace_id,
               row.id,
               row.lease_token,
-              code === "IMPORT_CANCELLED"
+              code === "AUTH_BACKEND_UNAVAILABLE" && Number(row.calls) === 0 && !modelBindings.size && row.attempt < 5
+                ? "queued"
+                : code === "IMPORT_CANCELLED"
                 ? "cancelled"
                 : code === "AUTHORIZATION_REQUIRED" ||
                     code === "UNAUTHENTICATED"

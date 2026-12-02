@@ -54,7 +54,10 @@ export function migrationJob(deployment, name) {
                 {
                   name: "DATABASE_URL",
                   valueFrom: {
-                    secretKeyRef: { name: secret, key: "DATABASE_URL" },
+                    secretKeyRef: {
+                      name: deployment.metadata?.namespace === "agent-knowledge-hub-local" ? secret : "knowledge-migration-secret",
+                      key: "DATABASE_URL",
+                    },
                   },
                 },
                 {

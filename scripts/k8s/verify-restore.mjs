@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
-  readFile,
+  readFile, writeFile,
   mkdtemp,
   realpath,
   open,
@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
@@ -34,31 +34,32 @@ if (
   );
   process.exit(1);
 }
-// Verification is deliberately restricted to the disposable local kind database.
+// Site restores are confined to a separate cluster, reached through an explicit
+// loopback tunnel using a restore-only account. The local Kind rehearsal remains supported.
 const url = new URL(env.DATABASE_URL);
-if (url.hostname !== "127.0.0.1" || url.port !== "55459")
+const isolated = env.RESTORE_TARGET === "ISOLATED_RECOVERY_CLUSTER";
+if (url.hostname !== "127.0.0.1" || !url.port ||
+    (isolated ? (url.username !== "knowledge_restore" || url.pathname !== "/postgres" || url.search || url.hash)
+              : url.port !== "55459"))
   throw Error("LOCAL_RESTORE_FORWARD_REQUIRED");
-const base = [
-  "--context",
-  "kind-knowledge-hub-dev",
-  "-n",
-  "agent-knowledge-hub-local",
-  "exec",
-  "-i",
-  "knowledge-db-0",
-  "--",
-];
-const run = (args, input) =>
-  execFileSync("kubectl", [...base, ...args], {
-    input,
-    maxBuffer: 512 * 1024 * 1024,
-  });
+const role = isolated ? "knowledge_restore" : "knowledge";
+const base = ["--context","kind-knowledge-hub-dev","-n","agent-knowledge-hub-local","exec","-i","knowledge-db-0","--"];
+const clientEnv = isolated ? {
+  PATH: env.PATH, PGHOST: url.hostname, PGPORT: url.port, PGUSER: role,
+  PGPASSWORD: decodeURIComponent(url.password), PGDATABASE: "postgres", PGCONNECT_TIMEOUT: "5",
+} : env;
+const command = args => isolated ? args : ["kubectl", ...base, ...args];
+const run = (args, input) => {
+  const [bin,...flags] = command(args);
+  return execFileSync(bin,flags,{input,env:clientEnv,maxBuffer:512 * 1024 * 1024,stdio:"pipe"});
+};
 const database = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
 let created = false,
   pool,
   verified,
   recoveryRoot,
-  successful = false;
+  successful = false, receipt;
+const started = Date.now();
 try {
   const { readRecoveryLedger, secureRestoredDatabase } = await import("../../server/operations/recovery.ts");
   const ledger = readRecoveryLedger(
@@ -78,7 +79,7 @@ try {
   }
   const streaming = magic.toString() === "AKH3\r\n";
   let bundle;
-  const started = Date.now();
+
   if (streaming)
     verified = await verifyArchive({
       file,
@@ -87,19 +88,29 @@ try {
       maxStagingBytes: Number(env.BACKUP_MAX_PLAINTEXT_BYTES ?? 16 * 1024 ** 3),
     });
   else bundle = openBundle(await readFile(file, "utf8"), keys);
-  run(["createdb", "-U", "knowledge", database]);
+  const manifest = streaming ? verified.manifest : bundle.manifest;
+  if (isolated && !env.RESTORE_STAGING_DIRECTORY) throw Error("PRIVATE_RESTORE_STAGING_REQUIRED");
+  if (isolated) {
+    const restoredSystem = run(["psql","-X","-At","-d","postgres","-c","SELECT system_identifier::text FROM pg_control_system()"]).toString().trim();
+    if (!/^\d+$/.test(manifest.metadata?.systemIdentifier) || manifest.metadata.systemIdentifier === restoredSystem)
+      throw Error("SEPARATE_RESTORE_CLUSTER_REQUIRED");
+  }
+  run(["createdb", "-U", role, database]);
   created = true;
   const restoreArgs = [
     "pg_restore",
     "-U",
-    "knowledge",
+    role,
     "--exit-on-error",
     "--no-owner",
+    "--no-acl",
     "-d",
     database,
   ];
   if (streaming) {
-    const child = spawn("kubectl", [...base, ...restoreArgs], {
+    const [bin,...flags] = command(restoreArgs);
+    const child = spawn(bin, flags, {
+      env: clientEnv,
       stdio: ["pipe", "pipe", "pipe"],
       signal: AbortSignal.timeout(Number(env.RESTORE_TIMEOUT_MS ?? 1800000)),
     });
@@ -121,7 +132,6 @@ try {
     connectionString: url.href,
     connectionTimeoutMillis: 5000,
   });
-  const manifest = streaming ? verified.manifest : bundle.manifest;
   const identity = manifest.metadata?.systemIdentifier
     ? {
         backupId: manifest.metadata.backupId,
@@ -134,7 +144,7 @@ try {
     : undefined;
   const security = await secureRestoredDatabase(pool, ledger, identity);
   recoveryRoot = await mkdtemp(
-    join(await realpath(tmpdir()), "akh-verified-restore-"),
+    join(await realpath(env.RESTORE_STAGING_DIRECTORY || tmpdir()), "akh-verified-restore-"),
   );
   const destination = join(recoveryRoot, "content");
   const referenceClient = await pool.connect();
@@ -169,28 +179,35 @@ try {
       await dir.close();
     }
   } else await restoreFiles(bundle, destination, security.deletedHashes);
+  receipt = identity && {version:1,...identity,capturedAt:manifest.metadata.capturedAt,schemaSha256:manifest.metadata.schemaSha256};
   successful = true;
-  console.log(
-    `격리 DB+파일 복원 및 삭제/권한 제한 재적용 검증: ${Date.now() - started} ms, ${refs.length} blob 참조. 현재 소유권·세션·정책 재편입 전 서비스 재개 금지. 격리 DB: ${database}. 폐기용 파일: ${destination}`,
-  );
 } catch {
   console.error("복원 검증 실패. 기존 운영 DB는 수정하지 않았습니다.");
   process.exitCode = 1;
 } finally {
-  if (verified) await discardVerifiedArchive(verified).catch(() => {});
-  if (recoveryRoot && !successful)
-    await rm(recoveryRoot, { recursive: true, force: true });
+  const retain = successful && process.argv.includes("--retain-quarantined") &&
+    env.CONFIRM_RETAIN_ISOLATED_RESTORE === "KEEP_QUARANTINED_FOR_CURRENT_POLICY";
+  try {
+    if (verified) await discardVerifiedArchive(verified);
+  } catch { console.error("검증용 평문 staging 정리 실패"); process.exitCode = 1; }
+  try {
+    if (recoveryRoot && !retain) await rm(recoveryRoot, {recursive:true,force:true});
+  } catch { console.error("격리 복원 파일 정리 실패"); process.exitCode = 1; }
   await pool?.end();
-  const retain =
-    process.argv.includes("--retain-quarantined") &&
-    env.CONFIRM_RETAIN_ISOLATED_RESTORE ===
-      "KEEP_QUARANTINED_FOR_CURRENT_POLICY" &&
-    successful;
-  if (created && !retain)
-    try {
-      run(["dropdb", "-U", "knowledge", database]);
-    } catch {
-      console.error(`직접 생성한 임시 DB 정리 실패: ${database}`);
-      process.exitCode = 1;
+  if (created && !retain) {
+    try { run(["dropdb", "-U", role, database]); }
+    catch { console.error(`직접 생성한 임시 DB 정리 실패: ${database}`); process.exitCode = 1; }
+  }
+  if (successful && !process.exitCode) {
+    const restoreMs = Date.now() - started;
+    console.log(`격리 DB+파일 복원 및 삭제/권한 제한 재적용 검증: ${restoreMs} ms`);
+    if (retain) console.log(`격리 보존: ${database}, ${join(recoveryRoot,"content")}`);
+    else console.log(`정리한 복원 디렉터리: ${recoveryRoot}`);
+    if (env.RESTORE_RECEIPT_FILE) {
+      if (!isolated || !receipt || !Number.isFinite(Date.parse(receipt.capturedAt)) || retain) throw Error("ISOLATED_CLEAN_RESTORE_REQUIRED_FOR_RECEIPT");
+      const hash = createHash("sha256");
+      for await (const bytes of createReadStream(file)) hash.update(bytes);
+      await writeFile(env.RESTORE_RECEIPT_FILE, JSON.stringify({...receipt,archiveSha256:hash.digest("hex"),restoreMs,verifiedAt:new Date().toISOString()})+"\n", {mode:0o600,flag:"wx"});
     }
+  }
 }

@@ -371,3 +371,33 @@ test("expired consent and substituted worker identity fail closed; site disable 
     "FEATURE_DISABLED",
   );
 });
+
+test("a provider outage defers a due publication until the same live grant is verified", async () => {
+  const f = await setup();
+  const scheduled = await schedule(f);
+  await due(f);
+  await new ScheduledPublicationService(f.pool, async () => { throw Error("AUTH_BACKEND_UNAVAILABLE"); }).runDue();
+  expect(await f.service.read(f.ctx, scheduled.id)).toMatchObject({ status: "scheduled" });
+  expect(await f.service.runDue()).toMatchObject({ examined: 0 });
+  await f.pool.query("UPDATE scheduled_publications SET retry_at=clock_timestamp() WHERE id=$1", [scheduled.id]);
+  expect((await f.pool.query("SELECT 1 FROM publications WHERE workspace_id=$1", [f.workspaceId])).rowCount).toBe(0);
+  await f.service.runDue();
+  expect(await f.service.read(f.ctx, scheduled.id)).toMatchObject({ status: "published" });
+});
+
+test("temporarily unavailable grants cannot fill every subsequent due scan", async () => {
+  const f = await setup();
+  const s = await schedule(f);
+  await due(f);
+  await f.pool.query("INSERT INTO batches SELECT workspace_id,id||n,data,hash FROM batches CROSS JOIN generate_series(1,25)n WHERE workspace_id=$1 AND id=$2", [f.workspaceId, f.b.id]);
+  await f.pool.query(`INSERT INTO scheduled_publications(workspace_id,id,batch_id,hash,principal_id,session_id,grant_role,grant_expires_at,due_at,request_key,request_hash)
+    SELECT workspace_id,id||n,batch_id||n,hash,principal_id,session_id,grant_role,grant_expires_at,due_at-interval '2 seconds',request_key||n,request_hash FROM scheduled_publications CROSS JOIN generate_series(1,25)n WHERE id=$1`, [s.id]);
+  const worker = new ScheduledPublicationService(f.pool, async row => {
+    if (row.id !== s.id) throw Error("AUTH_BACKEND_UNAVAILABLE");
+    return f.ctx;
+  });
+  expect(await worker.runDue()).toMatchObject({ examined: 25 });
+  expect(await worker.runDue()).toMatchObject({ examined: 1 });
+  expect(await f.service.read(f.ctx, s.id)).toMatchObject({status:"published"});
+  await f.pool.query("UPDATE scheduled_publications SET status='cancelled' WHERE workspace_id=$1 AND status='scheduled'", [f.workspaceId]);
+});

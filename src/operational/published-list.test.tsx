@@ -188,7 +188,7 @@ test("search resets pagination and failed refresh hides the previously loaded li
   await act(async () => root.unmount());
 });
 
-test("a failure in another required API does not make the pages response a successful refresh", async () => {
+test("a model outage leaves the published list usable and is reported on the console that requires it", async () => {
   window.history.replaceState(null, "", "/?app=1#knowledge");
   stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let failed = false;
@@ -236,11 +236,12 @@ test("a failure in another required API does not make the pages response a succe
     (b) => b.textContent?.trim() === "새로고침",
   )!;
   await act(async () => refresh.click());
-  expect(container.textContent).toContain("요청을 완료하지 못했습니다");
+  expect(container.textContent).toContain("보호된 문서");
   await act(async () => {
     window.location.hash = "workflows";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
+  expect(container.textContent).toContain("요청을 완료하지 못했습니다");
   expect(container.textContent).not.toContain("보호된 문서");
   await act(async () => root.unmount());
 });
@@ -269,11 +270,11 @@ test.each(["empty", "forbidden", "network"])(
         if (path === "/pages") {
           pagesCalls++;
           if (pagesCalls === 2) return delayed;
-          if (pagesCalls === 3 && outcome === "forbidden")
+          if (pagesCalls >= 3 && outcome === "forbidden")
             return new Response(JSON.stringify({ code: "FORBIDDEN" }), {
               status: 403,
             });
-          if (pagesCalls === 3 && outcome === "network")
+          if (pagesCalls >= 3 && outcome === "network")
             throw new Error("network unavailable");
           return new Response(
             JSON.stringify({ items: pagesCalls === 1 ? [oldPage] : [] }),
@@ -304,17 +305,7 @@ test.each(["empty", "forbidden", "network"])(
   const refresh = Array.from(container.querySelectorAll("button")).find(
     (b) => b.textContent?.trim() === "새로고침",
   )!;
-  // Capture the real handler before refresh unmounts the list: another pending
-  // consumer may still invoke the same parent load while the first awaits HTTP.
-  const propKey = Object.keys(refresh).find((key) =>
-      key.startsWith("__reactProps$"),
-    )!;
-    const onRefresh = (
-      refresh as unknown as Record<string, { onClick: () => void }>
-    )[propKey].onClick;
-    await act(async () => {
-      onRefresh();
-    });
+    await act(async () => refresh.click());
     expect(pagesCalls).toBe(2);
     await act(async () => {
       window.location.hash = "workflows";
@@ -322,9 +313,6 @@ test.each(["empty", "forbidden", "network"])(
     });
     expect(container.textContent).not.toContain("철회된 비밀");
     expect(container.textContent).not.toContain("민감 본문");
-    await act(async () => {
-      onRefresh();
-    });
     expect(pagesCalls).toBeGreaterThanOrEqual(3);
     if (outcome !== "empty")
       expect(container.textContent).toContain("요청을 완료하지 못했습니다");

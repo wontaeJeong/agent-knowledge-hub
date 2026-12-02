@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { stageIdentity, validateStageEvidence, assertSourceBackup, promotionPolicy } from "./promotion-evidence.mjs";
 import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
 import { productionFailures, splitRelease, migrationJob as createMigrationJob } from "./release.mjs";
@@ -32,7 +34,6 @@ export function liveSecretFailures(secrets, expectedTLS) {
     "AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION",
     "AGENT_KNOWLEDGE_HUB_LLM_THINKING",
     "AUDIT_EXPORT_KEY", "AUDIT_SIGNING_KEY", "AKH_METRICS_TOKEN",
-    "AGENT_KNOWLEDGE_HUB_BACKUP_KEY", "BACKUP_KEYS_JSON", "BACKUP_KEY_ID",
     "AKH_ALERT_RELAY_TOKEN",
     "AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_HMAC_KEY_BASE64",
   ]);
@@ -44,9 +45,9 @@ export function liveSecretFailures(secrets, expectedTLS) {
     .map((key) => decode(app, key));
   if (!operational.every(strong) || new Set(operational).size !== operational.length)
     errors.push("independent strong audit and metrics keys required");
-  const backup = decode(app, "AGENT_KNOWLEDGE_HUB_BACKUP_KEY");
-  const backupId = decode(app, "BACKUP_KEY_ID");
-  const backupRing = decode(app, "BACKUP_KEYS_JSON");
+  const backup = decode(secrets.backup, "AGENT_KNOWLEDGE_HUB_BACKUP_KEY");
+  const backupId = decode(secrets.backup, "BACKUP_KEY_ID");
+  const backupRing = decode(secrets.backup, "BACKUP_KEYS_JSON");
   if ([backup, backupId, backupRing].some((value) => value !== null)) {
     try {
       const validId = (value) => typeof value === "string" &&
@@ -71,20 +72,20 @@ export function liveSecretFailures(secrets, expectedTLS) {
   const clientSecret = decode(app, "OIDC_CLIENT_SECRET");
   if (!clientSecret || clientSecret === "local-test-only" || clientSecret.length < 12)
     errors.push("production OIDC client secret missing");
-  const connection = decode(app, "DATABASE_URL");
-  try {
-    if (!connection) throw Error("MISSING");
-    const url = new URL(connection);
-    if (!["postgres:", "postgresql:"].includes(url.protocol) ||
-      url.username !== "knowledge" ||
-      url.hostname !== "knowledge-db" ||
-      (url.port && url.port !== "5432") ||
-      url.pathname !== "/knowledge" ||
-      decodeURIComponent(url.password) !== dbPassword ||
-      url.searchParams.size > 0 || url.hash)
-      errors.push("application DATABASE_URL does not match the namespace database");
-  } catch {
-    errors.push("application DATABASE_URL is absent or invalid");
+  const passwords = new Set([dbPassword]);
+  for (const [secret, role] of [[app, "knowledge_app"], [secrets.migration, "knowledge_migrator"], [secrets.backup, "knowledge_backup"]]) {
+    try {
+      const url = new URL(decode(secret, "DATABASE_URL"));
+      const password = decodeURIComponent(url.password);
+      if (secret.type !== "Opaque" || !["postgres:", "postgresql:"].includes(url.protocol) ||
+        url.username !== role || url.hostname !== "knowledge-db" ||
+        (url.port && url.port !== "5432") || url.pathname !== "/knowledge" ||
+        password.length < 16 || passwords.has(password) || url.search || url.hash)
+        throw Error();
+      passwords.add(password);
+    } catch {
+      errors.push(role + " DATABASE_URL must use its dedicated namespace role and independent password");
+    }
   }
   if (tls?.type !== "kubernetes.io/tls" ||
     !decode(tls, "tls.crt") || !decode(tls, "tls.key") ||
@@ -115,7 +116,7 @@ export function rolloutPlan(resources) {
 }
 
 /** Explicit context + apply flag; no implicit current-context production release. */
-export function deploySite({ context, environment, site, apply = false, approveProd = false },
+export function deploySite({ context, environment, site, apply = false, approveProd = false, stageEvidence, prodBackup },
   executor = execFileSync) {
   const namespace = expectedNamespace(environment);
   if (!context || /\s/.test(context) || context.startsWith("-"))
@@ -148,6 +149,8 @@ export function deploySite({ context, environment, site, apply = false, approveP
   const failures = liveSecretFailures({
     app: readSecret("knowledge-secrets"),
     db: readSecret("knowledge-db-secret"),
+    migration: readSecret("knowledge-migration-secret"),
+    backup: readSecret("knowledge-backup-secret"),
     tls: readSecret(tlsName),
   }, tlsName);
   if (failures.length) throw Error("LIVE_SECRETS_INVALID: " + failures.join("; "));
@@ -156,10 +159,24 @@ export function deploySite({ context, environment, site, apply = false, approveP
     const stage = JSON.parse(run(["--context", context, "-n",
       "agent-knowledge-hub-stg", "get", "deployment", "knowledge-app",
       "-o", "json"]));
-    const promoted = stage.spec?.template?.spec?.containers?.find((c) =>
-      c.name === "app")?.image;
-    if (promoted !== plan.image)
-      throw Error("APP_IMAGE_NOT_PROMOTED_FROM_STG");
+    stageIdentity(stage, plan.image);
+    if (!/^knowledge-promotion-[0-9a-f-]{36}$/.test(stageEvidence ?? ""))
+      throw Error("STG_EVIDENCE_NAME_REQUIRED");
+    const evidence = JSON.parse(run(["--context", context, "-n", "agent-knowledge-hub-stg",
+      "get", "configmap", stageEvidence, "-o", "json"]));
+    const siteConfig = resources.find(r => r.kind === "ConfigMap" && r.data?.APP_ORIGIN);
+    const policy = promotionPolicy(JSON.parse(siteConfig?.data?.AKH_PROMOTION_POLICY ?? "{}"));
+    validateStageEvidence(stage, plan.image, evidence, Date.now(), policy);
+    const pvc = kube(["get","pvc","data-knowledge-db-0","--ignore-not-found","-o","name"]).trim();
+    if (pvc) {
+      const existing = kube(["exec","knowledge-db-0","--","psql","-X","-At","-v","ON_ERROR_STOP=1","-U","knowledge_backup","-d","knowledge","-c",
+        "SELECT EXISTS (SELECT FROM pg_tables WHERE schemaname='public')"]).trim();
+      if (existing !== "f") {
+        if (existing !== "t" || !prodBackup) throw Error("EXISTING_PROD_RESTORE_RECEIPT_REQUIRED");
+        assertSourceBackup(kube, prodBackup, policy);
+      }
+    }
+
   }
 
   kube(["apply", "-f", "-"], JSON.stringify({
@@ -182,12 +199,15 @@ export function deploySite({ context, environment, site, apply = false, approveP
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [context, environment, site, ...flags] = process.argv.slice(2);
   try {
-    if (!site || flags.some((f) => !["--apply", "--approve-prod"].includes(f)))
+    if (!site || flags.some((f) => !["--apply", "--approve-prod"].includes(f) && !f.startsWith("--stage-evidence=") && !f.startsWith("--prod-backup=")))
       throw Error("Usage: bun scripts/k8s/deploy-site.mjs CONTEXT stg|prod SITE_DIR [--apply] [--approve-prod]");
+    const backupFlag = flags.find(f=>f.startsWith("--prod-backup="));
     const result = deploySite({
+      prodBackup: backupFlag && JSON.parse(readFileSync(backupFlag.slice("--prod-backup=".length),"utf8")),
       context, environment, site,
       apply: flags.includes("--apply"),
       approveProd: flags.includes("--approve-prod"),
+      stageEvidence: flags.find(f=>f.startsWith("--stage-evidence="))?.slice("--stage-evidence=".length),
     });
     console.log(JSON.stringify(result));
     console.log("Static checks do not verify CNI enforcement, SSO login, backup restoration or load acceptance.");

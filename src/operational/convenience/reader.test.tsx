@@ -141,6 +141,7 @@ test("latest reader rejects removed anchors and clears revoked permissions befor
   const { DocumentSnapshot } = await import("./DocumentSnapshot");
   const { ApiError } = await import("../api");
   const snap = {
+    replacement: {id:"merged", title:"통합된 문서",reason:"편집자 통합 결정"},
     pageId: "doc",
     number: 2,
     isCurrentVersion: true,
@@ -180,14 +181,18 @@ test("latest reader rejects removed anchors and clears revoked permissions befor
   );
   expect(get).toHaveBeenCalledWith("/versions/pages/doc/latest?visit=1");
   expect(host.textContent).toContain("현재 이름");
+  expect(host.querySelector('[aria-label="문서 통합 안내"] a')?.getAttribute("href")).toBe("/?app=1&space=space&document=merged");
+  expect(host.textContent).toContain("편집자 통합 결정");
   expect(host.textContent).not.toContain("읽기 검증");
   expect(host.textContent).toContain("위치가 변경되었거나 사라졌습니다");
   await act(async () => window.dispatchEvent(new Event("focus")));
   expect(host.textContent).not.toContain("첫 한글 문단");
+  expect(host.textContent).not.toContain("편집자 통합 결정");
   await act(async () => window.dispatchEvent(new Event("focus")));
   expect(host.textContent).toContain("현재");
   await act(async () => late!(snap));
   expect(host.textContent).not.toContain("첫 한글 문단");
+  expect(host.textContent).not.toContain("편집자 통합 결정");
   await act(async () => root.unmount());
 });
 test("latest/fixed copy uses the selected stable block and denied Clipboard exposes selectable exact URL", async () => {

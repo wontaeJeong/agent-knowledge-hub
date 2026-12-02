@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { cycleDialogFocus, useModalFocus } from "../ui/dialog-focus";
+import { useState } from "react";
 import { X } from "lucide-react";
 import { Badge, Button } from "../ui/primitives";
 
@@ -24,40 +25,14 @@ export function PreviewDialog({
   operation: PreviewOperation;
   close: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
+  const ref = useModalFocus();
   const [error, setError] = useState("");
-  useEffect(() => {
-    previousFocus.current ??= document.activeElement as HTMLElement | null;
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => {
-      dialog?.close();
-      previousFocus.current?.focus();
-    };
-  }, []);
   return (
     <dialog
       className="console-dialog"
       ref={ref}
       aria-labelledby="preview-dialog-title"
-      onKeyDown={(e) => {
-        if (e.key !== "Tab") return;
-        const controls = [
-          ...e.currentTarget.querySelectorAll<HTMLElement>(
-            "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href]",
-          ),
-        ];
-        const first = controls[0],
-          last = controls.at(-1);
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }}
+      onKeyDown={cycleDialogFocus}
       onCancel={(e) => {
         e.preventDefault();
         close();

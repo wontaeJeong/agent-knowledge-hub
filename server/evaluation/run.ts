@@ -14,6 +14,9 @@ import { runMaintenance } from "../../scripts/evaluation/maintenance.mjs";
 // @ts-expect-error trusted evaluator is server-side JavaScript
 import * as evaluation from "../../scripts/evaluation/evolution.mjs";
 
+// @ts-expect-error trusted offline evaluation contract is server-side JavaScript
+import { registerPilot } from "../../scripts/evaluation/pilot.mjs";
+
 /** Offline host entry point; caller supplies authenticated runtime driver and an explicit review callback.
  * Heldout labels are used only by the evaluator, never by maintenance or a model transmission. */
 export async function runPolicyBoundExperiment({
@@ -24,6 +27,7 @@ export async function runPolicyBoundExperiment({
   heldout,
   expected,
   config,
+  pilotProtocol,
   signal,
 }: {
   runtime: RuntimeService;
@@ -41,12 +45,15 @@ export async function runPolicyBoundExperiment({
   heldout: unknown[];
   expected: unknown;
   config: {
+    appCommit?: string;
+    datasetVersion?: string;
     model: string;
     provider: string;
     seed: number;
     repeats: number;
     budget: { calls: number; maxTokens: number; timeoutMs: number };
   };
+  pilotProtocol?: Record<string, unknown>;
   signal?: AbortSignal;
 }) {
   evaluation.validatePlan(stages, heldout, expected, config);
@@ -59,6 +66,15 @@ export async function runPolicyBoundExperiment({
   const actor = await driver.verifyActors();
   if (actor.workspaceId !== ctx.workspaceId || actor.editor !== ctx.principalId)
     throw Error("EVALUATION_IDENTITIES_INVALID");
+  const pilot = pilotProtocol
+    ? registerPilot({
+        protocol: pilotProtocol,
+        config,
+        identities: actor,
+        heldout,
+        expected,
+      })
+    : undefined;
   const available = await driver.sources();
   const selectedIds = new Set(stages.flatMap((s) => s.sourceIds));
   const selected = available.filter((s) => selectedIds.has(s.id));
@@ -251,6 +267,7 @@ export async function runPolicyBoundExperiment({
   });
   return {
     kind: "policy-bound-unvalidated",
+    ...(pilot && { pilot }),
     maintenance,
     evaluation: result,
     benefit: "미확인",

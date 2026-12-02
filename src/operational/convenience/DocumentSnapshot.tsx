@@ -1,3 +1,4 @@
+import { ReplacementNotice, type Replacement } from "./ReplacementNotice";
 import { useEffect, useState, useRef } from "react";
 import type { AttachmentReader } from "../../ui/Markdown";
 import type { OperationalApi } from "../api";
@@ -15,6 +16,7 @@ type Props = {
   readAttachment?: AttachmentReader;
 };
 type Snapshot = {
+  replacement?: Replacement | null;
   pageId: string;
   number: number;
   isCurrentVersion?: boolean;
@@ -105,6 +107,7 @@ function SnapshotSession({
             ? "과거 발행 기록 · 현재 권고 아님"
             : "발행 기록 · 버전 고정 조회 (현재 여부 알 수 없음)"}
       </p>
+      <ReplacementNotice spaceId={spaceId} replacement={snapshot?.replacement} />
       {error ? (
         <p role="alert">{error}</p>
       ) : snapshot ? (
