@@ -110,8 +110,10 @@ node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
 
 운영 대상 네임스페이스는 사전에 생성하고 아래 **서로 다른 Secret**을 승인된 비밀 관리 흐름(External Secrets/Secret 관리 등)으로 주입한다. 환경에 따라 namespace 생성 예: `kubectl --context CONTEXT_NAME apply -f deploy/overlays/stg/namespace.yaml` 및 `deploy/overlays/prod/namespace.yaml` (다른 컨텍스트나 클러스터에 잘못 생성하지 않도록 주의). 비밀번호를 쉘 인자·레포·로그·PR에 기록하지 않는다.
 
-- `knowledge-db-secret`: `password`. 환경별로 서로 다른 충분히 긴 비밀번호.
-- `knowledge-secrets`: `DATABASE_URL` (`postgres://knowledge:<password>@knowledge-db:5432/knowledge`, 실제 비밀번호 URL 인코딩), `OIDC_CLIENT_SECRET`. 다른 모델 키 등 선택적 비밀도 여기서 공급.
+- `knowledge-db-secret.password`는 기존 초기 DBA `knowledge` 전용이다. `knowledge-secrets.DATABASE_URL`은 `knowledge_app`, `knowledge-migration-secret.DATABASE_URL`은 `knowledge_migrator`, `knowledge-backup-secret.DATABASE_URL`은 `knowledge_backup`으로 접속한다. 세 URL은 각자 고유한 URL 인코딩 비밀번호와 대상 `knowledge-db:5432/knowledge`를 사용한다. OIDC와 앱용 키는 `knowledge-secrets`에 둔다.
+- 신규 설치 시 DB StatefulSet과 Service, 해당 namespace 격리 정책·볼륨을 먼저 준비한다. 기존 PVC는 검증한 백업을 보관한 뒤 점검 창에서 앱·작업자를 정지하고 기존 관리자 연결을 종료한다. 기존 관리자 비밀번호를 실제 DB와 DB Secret 양쪽에서 회전한 뒤 새 앱 Secret을 공급한다. 기존 PVC의 비밀번호는 StatefulSet 환경 변수 교체만으로 바뀌지 않는다.
+- DBA가 대상 DB에 세 개의 LOGIN 역할을 만들고 사이트 Secret 관리 절차로 각 비밀번호를 설정한다. `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, 역할 멤버십 없음이 전제다. 전용 `knowledge` DB의 `public`에 다른 제품 객체가 없는지 확인한다. DBA 연결에서 `psql -X -f deploy/database/provision.sql`을 실행한다. 이 트랜잭션은 기존 앱 테이블·함수·시퀀스의 소유권을 마이그레이션 역할로 이관한다. 시스템 및 확장 객체는 PostgreSQL이 관리한다. 스키마 이관이 실패하면 신규 앱을 기동하지 말고 원인을 확인한다.
+- 이어서 배포 도구가 전용 migration Secret으로 스키마와 역할별 권한을 적용한다. 앱은 데이터 CRUD와 발행을 수행한다. 스키마 원장과 백업·복구 메타데이터는 조회 전용이다. 백업 역할은 덤프와 백업 영수증을 기록한다. 복원용 LOGIN `knowledge_restore`와 별도 Secret은 격리된 복구 클러스터에만 두고 해당 클러스터에서만 CREATEDB, 대상 DB 소유권 및 복구 검사에 필요한 `pg_control_system()` 실행을 부여한다. 복구 Job에서 `pg_restore --no-owner --no-acl --exit-on-error`로 복원한다. 원래 DB의 권한을 복사하지 않고 현재 정책에 맞게 다시 부여한다. 로컬 Kind는 합성 단일 DBA 설정을 유지한다.
 - `knowledge-tls` 또는 사이트에서 명시한 이름: `kubernetes.io/tls` 형식의 유효한 TLS 인증서와 키. Hostname/SAN/체인은 별도로 실제 TLS 검증이 필요.
 
 ```bash
@@ -122,7 +124,7 @@ node scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg --apply
 node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod --apply --approve-prod --stage-evidence="$STG_EVIDENCE" --prod-backup="$PROD_RESTORE_RECEIPT"
 ```
 
-운영 스크립트는 리소스가 실제 네임스페이스 1곳을 가리키는지, 기본 격리·허용 네트워크 정책·리소스 제한·TLS·이미지 digest/앱 1·DB 1 상태인지 정적으로 확인한다. `--apply` 때 **대상 컨텍스트/네임스페이스의 Secret 존재와 DB URL↔DB 비밀번호 일치**를 먼저 확인한다. PROD는 같은 컨텍스트의 STG Deployment App 이미지 digest와 다르면 차단한다. 이후 인프라 적용→DB StatefulSet 준비→**별도 migration Job 성공**→App 배포/rollout 순서로 실행한다. Migration Job은 서버와 같은 이미지·네트워크 경계에서 `migrate:server`를 실행하되 DATABASE_URL과 선택적 ACCESS_BOOTSTRAP_JSON만 참조한다. 전체 앱 Secret/envFrom·모델/감사 키·운영 PVC·probe는 상속하지 않는다. 실패하면 새 App 배포를 진행하지 않는다.
+운영 스크립트는 리소스가 실제 네임스페이스 1곳을 가리키는지, 기본 격리·허용 네트워크 정책·리소스 제한·TLS·이미지 digest/앱 1·DB 1 상태인지 정적으로 확인한다. `--apply` 때 **대상 컨텍스트/네임스페이스의 Secret 존재와 DB URL의 역할·목적지·비밀번호 분리**를 먼저 확인한다. PROD는 같은 컨텍스트의 STG Deployment App 이미지 digest와 다르면 차단한다. 이후 인프라 적용→DB StatefulSet 준비→**별도 migration Job 성공**→App 배포/rollout 순서로 실행한다. Migration Job은 서버와 같은 이미지·네트워크 경계에서 `migrate:server`를 실행하되 DATABASE_URL과 선택적 ACCESS_BOOTSTRAP_JSON만 참조한다. 전체 앱 Secret/envFrom·모델/감사 키·운영 PVC·probe는 상속하지 않는다. 실패하면 새 App 배포를 진행하지 않는다.
 
 주의: 현재 앱의 `Recreate` 배포는 중단이 발생할 수 있다. DB 스키마 변경은 **하위 호환 마이그레이션만** 기존 앱 실행 중 적용한다. 실행기는 정적 검사·요청 순서 도구이지 DB 롤백/무중단 운영·실제 CNI 정책 집행/IdP·TLS 연결/SSO 그룹 권한·모델 엔드포인트/복원을 보장하지 않는다. 단일 클러스터의 STG·PROD는 공유 노드/Ingress/스토리지 장애의 영향권에 있을 수 있다. 승인된 클러스터, DNS, ingress-controller label, Secret 공급, 스토리지 및 실제 사용자 승인/규정은 운영자가 확인해야 한다.
 
@@ -130,9 +132,9 @@ CI에서는 비밀 없이 `deploy/fixtures/site-ci-*.json`만 렌더링하여 �
 
 ### 현재 운영 서버와의 호환 조건
 
-- `knowledge-secrets`의 필수 `AUDIT_EXPORT_KEY`, `AUDIT_SIGNING_KEY`, `AKH_METRICS_TOKEN`은 서로 다른 32자 이상 키다. 선택적 백업을 설정하면 `AGENT_KNOWLEDGE_HUB_BACKUP_KEY`, `BACKUP_KEY_ID`, `BACKUP_KEYS_JSON`을 함께 제공하고 현재 ID의 keyring 값과 일치시킨다. 이전 복원용 keyring 키도 보존한다. 감사·metrics·백업 키를 재사용하지 않는다.
+- `knowledge-secrets`의 필수 `AUDIT_EXPORT_KEY`, `AUDIT_SIGNING_KEY`, `AKH_METRICS_TOKEN`은 서로 다른 32자 이상 키다. 선택적 백업 키는 전용 `knowledge-backup-secret`에 `AGENT_KNOWLEDGE_HUB_BACKUP_KEY`, `BACKUP_KEY_ID`, `BACKUP_KEYS_JSON`을 함께 제공하고 현재 ID의 keyring 값과 일치시킨다. 이전 복원용 keyring 키도 보존한다. 감사·metrics·백업 키를 재사용하지 않는다.
 - 추가 allowlist는 `AKH_ALERT_RELAY_TOKEN`, `AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_HMAC_KEY_BASE64`와 기존 LLM 연결/자격증명 키, `NODE_EXTRA_CA_CERTS`뿐이다. NODE_ENV, APP_ORIGIN, issuer/역할, ACCESS_BOOTSTRAP_JSON, 기능 기본값, 목적지 registry 정책은 Secret에서 금지한다. bootstrap은 별도 리뷰한 ConfigMap 설정으로만 전달한다.
-- base의 `/data/blobs`, `/data/audit`, `/data/backups`는 서로 다른 환경 내 PVC다. DB 5Gi + backup staging 5Gi + blob 10Gi + audit 5Gi + backup 20Gi의 총 요청 45Gi/5 PVC를 반영해 synthetic 예제 quota는 60Gi로 둔다. 실제 용량·외부 백업·감사 보호 인수는 별도다.
+- base의 blob·audit·backup PVC는 분리되어 있다. 웹 Pod는 blob·audit만 마운트하고 백업 Job이 승인된 백업 저장소를 사용한다. DB 5Gi + backup staging 5Gi + blob 10Gi + audit 5Gi + backup 20Gi의 총 요청 45Gi/5 PVC를 반영해 synthetic 예제 quota는 60Gi로 둔다. 실제 용량·외부 백업·감사 보호 인수는 별도다.
 - `modelEgress`는 네트워크 허용일 뿐 원본 반출 승인이 아니다. 선택적 `modelTransmissionDestinations`는 신뢰된 운영자가 리뷰한 전체 registry 배열(`id`, 정확한 최종 `url`, `purposes`, 명시적 `classifications`, `active`)이며 기본값은 `[]`다. 선택적 `modelDestinationId`는 그중 활성 항목을 선택한다. URL에는 자격증명/query/fragment를 넣지 않는다. 원본별 인간 Admin 승인·현재 권한/원본 상한·정확한 목적지/입력 계보 검사는 별도로 필요하며 업로드나 전역 모델 연결이 이를 승인하지 않는다.
 - `node scripts/k8s/test.mjs`는 native Kind + 전용 DB가 필요한 `operations-backup-db.test.mjs`만 명시적으로 미실행 처리하고 나머지 K8s/operations 단위를 모두 실행한다. 이 CI job은 native Kind 백업/복원 인수 근거가 아니다.
 
