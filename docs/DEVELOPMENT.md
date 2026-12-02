@@ -4,7 +4,7 @@
 
 ## 처음 시작하기
 
-지원 환경은 **Node 22.12 이상인 22.x 또는 24.x LTS, npm 10 이상**이다. 새 환경은 Node 24를 권장한다. `.nvmrc`와 `package.json`의 `engines`를 확인한다. Node 20/25/26 등 선언하지 않은 버전은 설치 단계에서 거부한다. 의존성의 지원 범위와 확인한 LTS만 지원하며 새 LTS는 CI를 추가한 뒤 범위를 넓힌다.
+지원 환경은 **Node 22.22.2 이상인 22.x 또는 24.15.0 이상인 24.x LTS, npm 10 이상**이다. 새 환경은 Node 24를 권장한다. `.nvmrc`와 `package.json`의 `engines`를 확인한다. Node 20/25/26 등 선언하지 않은 버전은 설치 단계에서 거부한다. 의존성의 지원 범위와 확인한 LTS만 지원하며 새 LTS는 CI를 추가한 뒤 범위를 넓힌다.
 
 ```bash
 git clone https://github.com/wontaeJeong/agent-knowledge-hub.git
