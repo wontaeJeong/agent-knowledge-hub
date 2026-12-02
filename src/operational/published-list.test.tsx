@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import OperationalApp from "./App";
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
@@ -33,7 +34,7 @@ test("published list keeps all pages and filters only explicit server recommenda
     },
     { id: "legacy", title: "이전 응답" },
   ].map((p) => ({ ...p, summary: "요약", content: "내용", version: 1 }));
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       const path = String(url).split("/api/v1")[1];
@@ -53,7 +54,7 @@ test("published list keeps all pages and filters only explicit server recommenda
       return new Response(JSON.stringify(data), { status: 200 });
     }),
   );
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -125,7 +126,7 @@ test("search resets pagination and failed refresh hides the previously loaded li
     version: 1,
     currentRecommendation: true,
   }));
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       const path = String(url).split("/api/v1")[1];
@@ -149,7 +150,7 @@ test("search resets pagination and failed refresh hides the previously loaded li
       return new Response(JSON.stringify(data), { status: 200 });
     }),
   );
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -189,9 +190,9 @@ test("search resets pagination and failed refresh hides the previously loaded li
 
 test("a model outage leaves the published list usable and is reported on the console that requires it", async () => {
   window.history.replaceState(null, "", "/?app=1#knowledge");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let failed = false;
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       const path = String(url).split("/api/v1")[1];
@@ -249,7 +250,7 @@ test.each(["empty", "forbidden", "network"])(
   "a late earlier refresh cannot restore pages after a newer %s refresh",
   async (outcome) => {
     window.history.replaceState(null, "", "/?app=1#knowledge");
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let pagesCalls = 0;
     let release!: (response: Response) => void;
     const delayed = new Promise<Response>((resolve) => {
@@ -262,7 +263,7 @@ test.each(["empty", "forbidden", "network"])(
       content: "민감 본문",
       version: 1,
     };
-    vi.stubGlobal(
+    stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
         const path = String(url).split("/api/v1")[1];
@@ -333,7 +334,7 @@ test.each(["empty", "forbidden", "network"])(
 test("session expiry clears previously visible published content", async () => {
   window.history.replaceState(null, "", "/?app=1#knowledge");
   let expired = false;
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       const path = String(url).split("/api/v1")[1];
@@ -368,7 +369,7 @@ test("session expiry clears previously visible published content", async () => {
       return new Response(JSON.stringify(data), { status: 200 });
     }),
   );
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -388,9 +389,9 @@ test("session expiry clears previously visible published content", async () => {
 
 test("switching spaces replaces the old published list", async () => {
   window.history.replaceState(null, "", "/?app=1&space=one#knowledge");
-  vi.stubGlobal("confirm", () => true);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal(
+  stubGlobal("confirm", () => true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
       const path = String(url).split("/api/v1")[1];

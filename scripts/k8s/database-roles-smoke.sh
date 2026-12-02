@@ -27,13 +27,13 @@ CREATE ROLE knowledge_migrator LOGIN PASSWORD 'migrate-synthetic';
 CREATE ROLE knowledge_backup LOGIN PASSWORD 'backup-synthetic';
 SQL
   if [[ $scenario == legacy ]]; then
-    DATABASE_URL="postgres://knowledge:synthetic-dba-only$target" npm run migrate:server
+    DATABASE_URL="postgres://knowledge:synthetic-dba-only$target" bun run migrate:server
     psql_source <<<"INSERT INTO workspaces VALUES('before-cutover');"
   fi
   psql_source < deploy/database/provision.sql
   export TEST_DATABASE_URL="postgres://knowledge_migrator:migrate-synthetic$target"
-  DATABASE_URL="$TEST_DATABASE_URL" npm run migrate:server
-  RUNTIME_TEST_URL="postgres://knowledge_app:runtime-synthetic$target" node --import tsx scripts/k8s/database-roles-smoke.mts
+  DATABASE_URL="$TEST_DATABASE_URL" bun run migrate:server
+  RUNTIME_TEST_URL="postgres://knowledge_app:runtime-synthetic$target" bun scripts/k8s/database-roles-smoke.mts
   dbname="restore_$scenario"
   docker exec "$recovery_db" createdb -U knowledge_restore "$dbname"
   docker exec "$source_db" pg_dump -U knowledge_backup -d knowledge -Fc |

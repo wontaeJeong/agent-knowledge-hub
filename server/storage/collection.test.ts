@@ -1,4 +1,4 @@
-import { it, expect, afterAll, beforeAll } from "vitest";
+import { it, expect, afterAll, beforeAll } from "bun:test";
 import { createServer, get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { UrlCollector, publicAddress, type PinnedFetch } from "./collection";

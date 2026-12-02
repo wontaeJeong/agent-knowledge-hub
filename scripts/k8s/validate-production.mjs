@@ -3,7 +3,7 @@ import { parseAllDocuments } from "yaml";
 import { productionFailures } from "./release.mjs";
 const directory = process.argv[2];
 if (!directory) {
-  console.error("Usage: node scripts/k8s/validate-production.mjs SITE_OVERLAY");
+  console.error("Usage: bun scripts/k8s/validate-production.mjs SITE_OVERLAY");
   process.exit(1);
 }
 try {

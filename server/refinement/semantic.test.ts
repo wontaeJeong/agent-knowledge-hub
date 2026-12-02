@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect } from "bun:test";
 import { createServer } from "node:http";
 import { createSemanticProvider, validateFindings } from "./semantic";
 import { claim } from "./fixtures";

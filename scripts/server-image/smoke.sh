@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build once and run both release paths with the same immutable local image ID.
+# Build once and run each supported upgrade baseline with the same immutable image.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 temp=$(mktemp -d "${PWD%/*}/.akh-server-image.XXXXXXXX")
@@ -20,6 +20,18 @@ if [[ $# == 0 ]]; then
 else
   image=$(docker image inspect --format '{{.Id}}' "$1")
 fi
+# Exercise the packaged parser with the same restrictions as the deployment and
+# without the official Bun image's optional Node-command compatibility shim.
+docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e PATH=/usr/local/bin:/usr/bin:/bin "$image" bun - <<'JS'
+import assert from "node:assert/strict";
+import { defaultSelection } from "./src/domain/imports.ts";
+import { hash } from "./server/imports/parser.ts";
+import { isolatedParse } from "./server/imports/isolated-parser.ts";
+const bytes = Buffer.from("image parser smoke");
+const source = { id: "one", name: "note.txt", bytes, sha256: hash(bytes) };
+assert.equal((await isolatedParse([source], defaultSelection)).records[0].text, "image parser smoke");
+JS
 docker network create --internal "$project" >/dev/null
 docker run -d --name "$db" --network "$project" --network-alias db \
   -e POSTGRES_USER=knowledge -e POSTGRES_PASSWORD=smoke-only postgres:17.6-alpine >/dev/null
@@ -37,13 +49,17 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=issuer \
   -addext subjectAltName=DNS:issuer -keyout "$temp/key.pem" -out "$temp/cert.pem" >/dev/null 2>&1
 docker run -d --network "$project" --network-alias issuer --name "$issuer" --user 0 \
   -v "$temp:/fixture:ro" -v "$PWD/scripts/server-image/issuer.mjs:/issuer.mjs:ro" \
-  "$image" node /issuer.mjs >/dev/null
+  "$image" bun /issuer.mjs >/dev/null
 
 # Materialize a real earlier schema with its original migration hashes.
-mkdir "$temp/previous"
+mkdir "$temp/previous" "$temp/released150"
 for migration in server/migrations/*.sql; do
   version=${migration##*/}
   if ((10#${version%%-*} <= 147)); then cp "$migration" "$temp/previous/"; fi
+  # Main shipped feedback migration 150 before release migration 149.
+  if ((10#${version%%-*} <= 148)) || [[ $version == 150-feedback-resolution.sql ]]; then
+    cp "$migration" "$temp/released150/"
+  fi
 done
 bootstrap='{"spaces":[{"workspaceId":"smoke","team":{"slug":"smoke","name":"Smoke"},"owners":[{"issuer":"https://issuer:8443","subject":"smoke-reader"}]}]}'
 seed_session() {
@@ -57,17 +73,21 @@ SQL
 admin_url=postgres://knowledge:smoke-only@db:5432/knowledge
 migrator_url=postgres://knowledge_migrator:migrate-synthetic@db:5432/knowledge
 app_url=postgres://knowledge_app:runtime-synthetic@db:5432/knowledge
-for scenario in fresh upgraded; do
+for scenario in fresh upgraded released150; do
   migrate=(docker run --rm --network "$project" -e "ACCESS_BOOTSTRAP_JSON=$bootstrap")
-  if [[ $scenario == upgraded ]]; then
+  if [[ $scenario != fresh ]]; then
+    baseline=previous
+    last=147
+    if [[ $scenario == released150 ]]; then baseline=released150; last=150; fi
     # Reset only this smoke's private container. Model the previous release's DBA-owned PVC.
     psql_db -d postgres -c 'DROP DATABASE knowledge' -c 'CREATE DATABASE knowledge'
-    "${migrate[@]}" -e "DATABASE_URL=$admin_url" -v "$temp/previous:/app/server/migrations:ro" "$image" npm run migrate:server
-    [[ $(psql_db -At -d knowledge -c 'SELECT max(version) FROM schema_migrations') == 147 ]]
+    "${migrate[@]}" -e "DATABASE_URL=$admin_url" -v "$temp/$baseline:/app/server/migrations:ro" "$image" bun run migrate:server
+    [[ $(psql_db -At -d knowledge -c 'SELECT max(version) FROM schema_migrations') == "$last" ]]
+    [[ $(psql_db -At -d knowledge -c 'SELECT count(*) FROM schema_migrations WHERE version=149') == 0 ]]
     seed_session
   fi
   psql_db -d knowledge < deploy/database/provision.sql
-  "${migrate[@]}" -e "DATABASE_URL=$migrator_url" "$image" npm run migrate:server
+  "${migrate[@]}" -e "DATABASE_URL=$migrator_url" "$image" bun run migrate:server
   if [[ $scenario == fresh ]]; then seed_session; fi
   docker run -d --name "$app" --network "$project" --read-only --tmpfs /tmp \
     --tmpfs /blobs:uid=1000,gid=1000 -v "$temp/cert.pem:/issuer.pem:ro" \
@@ -77,11 +97,11 @@ for scenario in fresh upgraded; do
     -e AUDIT_EXPORT_KEY="$(openssl rand -hex 32)" -e AUDIT_SIGNING_KEY="$(openssl rand -hex 32)" \
     "$image" >/dev/null
   for ((i=0; i<60; i++)); do
-    if docker exec "$app" node -e 'fetch("http://localhost:8080/readyz").then(async r=>process.exit(r.ok && (await r.json()).ready===true?0:1)).catch(()=>process.exit(1))'; then break; fi
+    if docker exec "$app" bun -e 'fetch("http://localhost:8080/readyz").then(async r=>process.exit(r.ok && (await r.json()).ready===true?0:1)).catch(()=>process.exit(1))'; then break; fi
     if [[ $(docker inspect -f '{{.State.Running}}' "$app") != true || $i == 59 ]]; then docker logs "$app"; exit 1; fi
     sleep 1
   done
-  docker exec -i "$app" node --input-type=module <<'JS'
+  docker exec -i "$app" bun - <<'JS'
 import assert from "node:assert/strict";
 const url = "http://localhost:8080/api/v1/me";
 assert.equal((await fetch(url)).status, 401);

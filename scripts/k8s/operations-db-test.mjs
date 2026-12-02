@@ -49,10 +49,8 @@ try {
   const result = spawnSync(
     process.execPath,
     [
-      "node_modules/vitest/vitest.mjs",
-      "run",
+      "scripts/test-server.mjs",
       "server/operations",
-      "--maxWorkers=1",
     ],
     { env: testEnv, stdio: "inherit" },
   );
@@ -60,7 +58,7 @@ try {
   if (result.status === 0) {
     const backup = spawnSync(
       process.execPath,
-      ["--test", "scripts/k8s/operations-backup-db.test.mjs"],
+      ["test", "--timeout", "120000", "./scripts/k8s/operations-backup-db.test.mjs"],
       {
         env: testEnv,
         stdio: "inherit",

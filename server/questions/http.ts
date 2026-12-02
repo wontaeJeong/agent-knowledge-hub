@@ -29,6 +29,7 @@ export async function handleQuestionRoute(
       : 25,
   });
   if (method === "GET") {
+    if (route === "/document-requests") return reply(await service.documentRequests.list(ctx,url.searchParams.get("cursor")));
     if (route === "/threads")
       return reply(await service.listThreads(ctx, page()));
     if (route === "/feedback")
@@ -46,6 +47,8 @@ export async function handleQuestionRoute(
     }
   }
   if (method === "POST") {
+    if (route === "/document-requests") return reply(await service.documentRequests.create(ctx,body),201);
+    if (route === "/document-requests/answer") return reply(await service.documentRequests.answer(ctx,body));
     if (route === "/threads")
       return reply(await service.createThread(ctx), 201);
     if (route === "/search") return reply(await service.search(ctx, body));

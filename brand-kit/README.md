@@ -25,6 +25,6 @@
 
 웹 앱의 로고는 같은 두 path를 `src/ui/brand-mark.json`에서 읽는 `BrandMark` 컴포넌트로 표시한다. 색은 `--brand-mark-primary`/`--brand-mark-secondary`가 활성 CSS `--color-accent`/`--color-accent-strong`을 따라가므로 테마 또는 팔레트 변경 시 PNG/SVG를 다시 만들 필요가 없다. 브라우저 favicon은 활성 CSS 토큰으로 갱신되며, 이 폴더의 SVG/PNG/ICO는 배포·인쇄·소셜 공유를 위한 고정 Plum 원본이다. 정적 에셋의 색상까지 바꿀 경우에만 생성기를 실행한다.
 
-프로젝트 루트에서 npm ci 후 npm run brand로 다시 생성한다. Node.js와 프로젝트의 sharp만 사용한다. 심볼·배치·색상은 scripts/generate-brand.mjs, 워드마크 윤곽은 scripts/brand-wordmark-glyphs.json, UI 아이콘은 src/ui/brand-icons.json을 편집한다. 외부 서비스·웹폰트는 호출하지 않는다.
+프로젝트 루트에서 bun install --frozen-lockfile 후 bun run brand로 다시 생성한다. Bun과 프로젝트의 sharp만 사용한다. 심볼·배치·색상은 scripts/generate-brand.mjs, 워드마크 윤곽은 scripts/brand-wordmark-glyphs.json, UI 아이콘은 src/ui/brand-icons.json을 편집한다. 외부 서비스·웹폰트는 호출하지 않는다.
 
 별도 중첩 ZIP 없이 이 폴더 전체를 에셋 팩으로 사용한다. 프로젝트 전용 심볼·아이콘·일러스트와 폰트 윤곽의 라이선스 범위를 구분해 유지한다.

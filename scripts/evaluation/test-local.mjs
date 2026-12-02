@@ -43,8 +43,7 @@ url.password = password;
 const result = spawnSync(
   process.execPath,
   [
-    "node_modules/vitest/vitest.mjs",
-    "run",
+    "scripts/test-server.mjs",
     "server/refinement",
     ...process.argv.slice(2),
   ],

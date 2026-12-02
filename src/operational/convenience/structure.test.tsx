@@ -1,7 +1,7 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import type { OperationalApi } from "../api";
 import { PageTree, DocumentStructureControls } from "./PageTree";
 import { Breadcrumbs } from "./Breadcrumbs";
@@ -375,7 +375,7 @@ test.each(["ready", "outside", "identity"] as const)(
       expect(document.activeElement).toBe(
         document.querySelector("[data-document-heading]"),
       );
-    if (mode === "outside") expect(document.activeElement).toBe(outside);
+    if (mode === "outside") expect(document.activeElement).toBe(outside!);
     if (mode === "identity")
       expect(document.activeElement).not.toBe(
         document.querySelector("[data-document-heading]"),

@@ -12,7 +12,7 @@ Codex 검증 후 서버의 공유본은 기존 v1 본문이었고, 개인 변경
 
 ## 재현 조건
 
-1. 임시 디렉터리에 [합성 서비스 설정 예시](../../../scripts/wiki-connector/example-config.json)를 복사한다. 호스트가 열 자료와 토큰, 파일의 저장 위치를 합성 공간으로 한정한다. `node scripts/wiki-connector/cli.mjs serve CONFIG.json`으로 서비스의 루프백 포트를 확인한다.
+1. 임시 디렉터리에 [합성 서비스 설정 예시](../../../scripts/wiki-connector/example-config.json)를 복사한다. 호스트가 열 자료와 토큰, 파일의 저장 위치를 합성 공간으로 한정한다. `bun scripts/wiki-connector/cli.mjs serve CONFIG.json`으로 서비스의 루프백 포트를 확인한다.
 2. 호스트마다 새로운 로컬 디렉터리를 만들고 [커넥터 설정](../../../docs/LOCAL_WIKI.md)의 stdio command와 환경변수를 등록한다. 서비스 URL 경로는 `/sync`다. 자격이나 URL이 달라지면 다른 디렉터리를 사용한다.
 3. Codex에서 도구 목록을 기다린 뒤 `wiki_status → wiki_sync → wiki_read → wiki_write → wiki_sync → wiki_read → wiki_propose_change`를 호출한다. 제안의 pageId, 공유 공간과 기준 공유 버전, 최신 개인 버전을 일치시킨다. 읽은 본문이 단계마다 각 작업본의 내용과 일치하는지, 마지막 제안이 독립 검토 대기인지 대조한다.
 4. 확보한 검증 수준을 호스트별로 기록한다. 도구 발견과 동기화, 실제 업무의 후속 성공률은 별도의 측정값이다. 두 장치의 충돌·재연결은 [클라이언트 회귀](../../../scripts/wiki-connector/client.test.mjs)와 [stdio MCP 회귀](../../../scripts/wiki-connector/mcp.test.mjs)에서 별도로 검증한다.

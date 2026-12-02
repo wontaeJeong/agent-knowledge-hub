@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { fixture, adoptFixture } from "../test-support";
 import { AccessService } from "./index";
 test("share preview fixes visible descendants and versions; creation is atomic and excludes future children", async () => {

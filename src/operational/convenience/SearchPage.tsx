@@ -1,3 +1,4 @@
+import {DocumentRequestComposer} from "./DocumentRequests";
 import { useCurrentListFocus } from "./list-focus";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OperationalApi } from "../api";
@@ -205,9 +206,10 @@ function SearchSession({
       if (pendingComposition.current?.()) verification?.onDraftChanged();
     },
   };
-  if (verification?.checking) return null;
+  const checking = !!verification?.checking;
   return (
-    <section
+    <>
+    {!checking && <section
       ref={focus.container}
       onFocusCapture={focus.onFocusCapture}
       className="op-panel search-page"
@@ -363,6 +365,12 @@ function SearchSession({
           처음부터 다시 검색
         </button>
       )}
-    </section>
+    </section>}
+    <DocumentRequestComposer
+      key={JSON.stringify(filters)}
+      api={api}
+      visible={!checking && !validation && !search.error && !search.busy && search.page?.items.length === 0 && !search.page.nextCursor}
+    />
+    </>
   );
 }

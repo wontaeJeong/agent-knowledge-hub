@@ -1,19 +1,20 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import ImportWorkbench from "./ImportWorkbench";
 import { OperationalApi } from "./api";
 import { defaultSelection } from "../domain/imports";
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   vi.restoreAllMocks();
 });
 test.each([true, false])(
   "changing review authority retains A only if explicitly checked (%s)",
   async (explicit) => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     Element.prototype.scrollIntoView = vi.fn();
     const get = async (path: string) => {
       if (path === "/imports")

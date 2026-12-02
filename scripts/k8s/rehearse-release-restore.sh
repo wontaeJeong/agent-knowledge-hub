@@ -18,7 +18,7 @@ start() {
   pg_ctl -D "$root/$1" -l "$root/$1.log" -o "-p $2 -h 127.0.0.1 -k $root/$1-socket" start >/dev/null
 }
 nextport() {
-  node -e 'const s=require("node:net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'
+  bun -e 'const s=require("node:net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'
 }
 sourceport=$(nextport)
 openssl rand -hex 24 > "$root/admin-pass"
@@ -35,8 +35,8 @@ export AUDIT_EXPORT_KEY="$(openssl rand -hex 32)" AUDIT_SIGNING_KEY="$(openssl r
 export AGENT_KNOWLEDGE_HUB_BACKUP_KEY="$(openssl rand -hex 32)"
 export BACKUP_MAX_PLAINTEXT_BYTES=33554432
 export RECOVERY_LEDGER_FILE="$root/ledger" RESTORE_RECEIPT_FILE="$root/receipt.json" AKH_DRILL_ROOT="$root"
-npm run migrate:server >/dev/null
-node --input-type=module <<'JS'
+bun run migrate:server >/dev/null
+bun - <<'JS'
 import pg from "pg";
 import {execFileSync} from "node:child_process";
 import {mkdir,writeFile} from "node:fs/promises";
@@ -57,11 +57,11 @@ try {
   await writeFile(join(root,"simulated-incident"),new Date().toISOString());
 } finally {await pool.end()}
 JS
-node --import tsx scripts/k8s/operations-recovery-ledger.mts "$RECOVERY_LEDGER_FILE"
+bun scripts/k8s/operations-recovery-ledger.mts "$RECOVERY_LEDGER_FILE"
 export DATABASE_URL="postgres://knowledge_restore:isolated-test-only@127.0.0.1:$recoveryport/postgres"
 export RESTORE_TARGET=ISOLATED_RECOVERY_CLUSTER RESTORE_STAGING_DIRECTORY="$root"
-node scripts/k8s/verify-restore.mjs "$(cat "$root/archive-path")"
-node --input-type=module <<'JS'
+bun scripts/k8s/verify-restore.mjs "$(cat "$root/archive-path")"
+bun - <<'JS'
 import {readFile} from "node:fs/promises";
 import {execFileSync} from "node:child_process";
 import assert from "node:assert/strict";

@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { sealExport } from "./service";
 import { readCurrentPolicy } from "./current-policy";

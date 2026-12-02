@@ -1,0 +1,6 @@
+1440 knowledge [{"path":"/pages","accept":"application/vnd.akh.page-summaries+json","query":null},{"path":"/pages","accept":"application/vnd.akh.page-summaries+json","query":"본문"},{"path":"/pages/guide/versions/3","accept":"*/*","query":null}]
+1440 review [{"path":"/pages","accept":"application/vnd.akh.page-summaries+json","query":null},{"path":"/jobs","accept":"*/*","query":null},{"path":"/model","accept":"*/*","query":null},{"path":"/versions/pages/guide/1","accept":"*/*","query":null}]
+1440 pinned [{"path":"/versions/pages/guide/1","accept":"*/*","query":null},{"path":"/versions/pages/guide/1","accept":"*/*","query":null}]
+390 knowledge [{"path":"/pages","accept":"application/vnd.akh.page-summaries+json","query":null},{"path":"/pages","accept":"application/vnd.akh.page-summaries+json","query":"본문"},{"path":"/pages/guide/versions/3","accept":"*/*","query":null}]
+390 review [{"path":"/pages","accept":"application/vnd.akh.page-summaries+json","query":null},{"path":"/jobs","accept":"*/*","query":null},{"path":"/model","accept":"*/*","query":null},{"path":"/versions/pages/guide/1","accept":"*/*","query":null}]
+390 pinned [{"path":"/versions/pages/guide/1","accept":"*/*","query":null},{"path":"/versions/pages/guide/1","accept":"*/*","query":null}]

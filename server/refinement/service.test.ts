@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "bun:test";
 import { fixture, adoptFixture, source } from "../test-support";
 import { RefinementService } from "./service";
 import { digest } from "../publication";

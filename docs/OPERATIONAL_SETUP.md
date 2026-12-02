@@ -14,7 +14,7 @@
 
 ## 로컬 준비
 
-Node24 LTS, npm10+, Docker, kubectl, kind가 필요하다. Docker에는 최소4GiB 메모리와 디스크 여유를 확보한다. 여러 프로젝트가 같은 VM을 쓰면 추가 여유가 필요하다. 다른 프로젝트를 중지하거나 기존 Docker VM을 임의 재시작하지 않는다.
+Bun 1.4.5, Docker, kubectl, kind가 필요하다. Docker에는 최소4GiB 메모리와 디스크 여유를 확보한다. 여러 프로젝트가 같은 VM을 쓰면 추가 여유가 필요하다. 다른 프로젝트를 중지하거나 기존 Docker VM을 임의 재시작하지 않는다.
 
 macOS Colima에서 별도 VM이 필요하다면 기존 profile을 바꾸지 않고 다음처럼 분리할 수 있다.
 
@@ -26,11 +26,11 @@ export DOCKER_CONTEXT=colima-knowledge-hub-dev
 전용 cluster 이름은 `knowledge-hub-dev`, kubectl context는 `kind-knowledge-hub-dev`다. 스크립트의 kubectl 작업은 context/namespace를 명시한다. kind 자체는 생성 시 기본 kubecontext를 바꿀 수 있으므로 필요하면 기존 context로 복귀한다.
 
 ```sh
-npm ci
-node scripts/k8s/local.mjs up
-node scripts/k8s/local.mjs status
-node scripts/k8s/local.mjs logs
-node scripts/k8s/e2e.mjs --output /tmp/knowledge-hub-kind-e2e.json
+bun install --frozen-lockfile
+bun scripts/k8s/local.mjs up
+bun scripts/k8s/local.mjs status
+bun scripts/k8s/local.mjs logs
+bun scripts/k8s/e2e.mjs --output /tmp/knowledge-hub-kind-e2e.json
 ```
 
 합성 E2E는 세 역할의 Keycloak 로그인으로 읽기·거절과 지식 순환을 검사한다. 편입·질문·점검 요청마다 멱등 키로 지속 작업을 접수하고, 같은 사용자의 작업이 성공해 반환한 결과를 검증한다. 출력 파일에는 완료한 단계와 실패 위치가 기록된다. 운영 SSO와 실제 모델 검증에는 각각 사이트 계정과 승인된 모델 설정이 필요하다.
@@ -40,7 +40,7 @@ node scripts/k8s/e2e.mjs --output /tmp/knowledge-hub-kind-e2e.json
 기본 모델은 미연결이다. 서버 설정 파일에서 필요한 세 값만 읽어 Kubernetes Secret에 넣을 수 있다. 파일을 shell로 실행하거나 전체 환경을 복사하지 않는다.
 
 ```sh
-node scripts/k8s/local.mjs up --model-env /absolute/path/to/private.env --allow-model-transmission --model-thinking disabled
+bun scripts/k8s/local.mjs up --model-env /absolute/path/to/private.env --allow-model-transmission --model-thinking disabled
 ```
 
 인식하는 키는 `AGENT_KNOWLEDGE_HUB_LLM_BASE_URL`, `_MODEL`, `_API_KEY`이며 개발 설정의 `AGENT_OPT_MODEL_BASE_URL`, `AGENT_OPT_MODEL_ID`, `AGENT_OPT_MODEL_API_KEY`도 입력 어댑터로 읽는다. `--allow-model-transmission` 또는 명시적인 `AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION=true` 없이는 모델 전송을 허용하지 않는다. 외부 DeepSeek 시험에는 합성 자료만 사용한다. 사내 자료를 외부로 보낼 권한으로 해석하지 않는다. Secret·키·설정 파일은 Git/프런트/PR에 넣지 않는다.
@@ -54,10 +54,12 @@ Keycloak fixture 사용자 UUID를 고정하여 개발 IdP Pod 재생성 시 DB�
 ## 개발·회귀
 
 ```sh
-npm run check
-node --test scripts/k8s/*.test.mjs
+bun run check
+bun scripts/k8s/test.mjs
 kubectl kustomize deploy/overlays/local
 ```
+
+자료 편입 워커는 Linux·macOS·Windows 호스트에서 Bun으로 직접 실행할 수 있다. 마이그레이션을 적용한 PostgreSQL과 서버 설정을 준비한 뒤 `bun run start:import-worker`로 실행한다. 운영체제별 메모리 제한과 시간 제한은 [자료 편입 가이드](DATA_INGESTION.md)를 따른다.
 
 운영 이미지는 `Dockerfile.server`이고 정적 데모 `Dockerfile`과 구분한다. 단일 앱8080에서 UI/업무 API/인증을 제공한다. migration과 업무 시작은 별도 명령이다. 빠른 로컬 서버 개발은 kind DB/IdP를 명시적으로 port-forward하고 환경을 공급하여 수행할 수 있다. 최종 배포 시험은 실제 이미지로 다시 한다.
 
@@ -76,7 +78,7 @@ kubectl kustomize deploy/overlays/local
 7. 사내 SSO 비활성화/철회, 모델 장애, DB 재시작, 백업복원, 10개 인증 세션 혼합 부하의 인수 기록.
 
 ```sh
-node scripts/k8s/validate-production.mjs /path/to/reviewed/site-overlay
+bun scripts/k8s/validate-production.mjs /path/to/reviewed/site-overlay
 ```
 
 이 검사는 리소스별 immutable image/개발 placeholder/평문 Secret/HTTPS·TLS/기본 거부 정책을 정적으로 검사한다. 통과가 실제 인증·네트워크·복원·지식 품질을 보장하지는 않는다. 기본 템플릿이 검사에 실패하는 것은 의도된 배포 차단이다.
@@ -99,14 +101,14 @@ node scripts/k8s/validate-production.mjs /path/to/reviewed/site-overlay
 cp deploy/examples/site-stg.example.json /secure/path/site-stg.json
 cp deploy/examples/site-prod.example.json /secure/path/site-prod.json
 # 두 JSON을 수정: 실제 호스트/IDP/이미지 digest/네트워크/자원으로 교체
-node scripts/k8s/prepare-site.mjs /secure/path/site-stg.json
-node scripts/k8s/prepare-site.mjs /secure/path/site-prod.json
+bun scripts/k8s/prepare-site.mjs /secure/path/site-stg.json
+bun scripts/k8s/prepare-site.mjs /secure/path/site-prod.json
 
 # 변경 내용을 사람이 리뷰한 다음, 실제 클러스터 적용 전 정적 검증
-node scripts/k8s/validate-production.mjs deploy/sites/stg
-node scripts/k8s/validate-production.mjs deploy/sites/prod
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
+bun scripts/k8s/validate-production.mjs deploy/sites/stg
+bun scripts/k8s/validate-production.mjs deploy/sites/prod
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
 ```
 
 생성기는 기존 `deploy/sites/stg` 또는 `deploy/sites/prod` 디렉터리를 **덮어쓰지 않는다**. 설정 갱신 시 승인된 원본 JSON을 수정하고 기존 생성 폴더를 보관/이동 후 다시 생성·검토한다. 출력은 Kustomize 설정, 이미지 digest, HTTPS/OIDC 공개 설정, Ingress·IdP/모델 egress NetworkPolicy, ResourceQuota다. DB 비밀번호, OIDC client secret, TLS 개인키 같은 **Secret은 절대 생성하지 않는다.**
@@ -121,10 +123,10 @@ node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
 
 ```bash
 # 별도 승인 후에만 적용한다. 컨텍스트를 명시하며 기본 kubectl context에 의존하지 않는다.
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg --apply
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg --apply
 
 # STG의 실사용 SSO 로그인/권한/모델/Ingress/CNI/백업·복원/합성 부하 인수 후
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod --apply --approve-prod --stage-evidence="$STG_EVIDENCE" --prod-backup="$PROD_RESTORE_RECEIPT"
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod --apply --approve-prod --stage-evidence="$STG_EVIDENCE" --prod-backup="$PROD_RESTORE_RECEIPT"
 ```
 
 운영 스크립트는 리소스가 실제 네임스페이스 1곳을 가리키는지, 기본 격리·허용 네트워크 정책·리소스 제한·TLS·이미지 digest/앱 1·DB 1 상태인지 정적으로 확인한다. `--apply` 때 **대상 컨텍스트/네임스페이스의 Secret 존재와 DB URL의 역할·목적지·비밀번호 분리**를 먼저 확인한다. PROD는 같은 컨텍스트의 STG Deployment App 이미지 digest와 다르면 차단한다. 이후 인프라 적용→DB StatefulSet 준비→**별도 migration Job 성공**→App 배포/rollout 순서로 실행한다. Migration Job은 서버와 같은 이미지·네트워크 경계에서 `migrate:server`를 실행하되 DATABASE_URL과 선택적 ACCESS_BOOTSTRAP_JSON만 참조한다. 전체 앱 Secret/envFrom·모델/감사 키·운영 PVC·probe는 상속하지 않는다. 실패하면 새 App 배포를 진행하지 않는다.
@@ -139,7 +141,7 @@ CI에서는 비밀 없이 `deploy/fixtures/site-ci-*.json`만 렌더링하여 �
 - 추가 allowlist는 `AKH_ALERT_RELAY_TOKEN`, `AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_HMAC_KEY_BASE64`와 기존 LLM 연결/자격증명 키, `NODE_EXTRA_CA_CERTS`뿐이다. NODE_ENV, APP_ORIGIN, issuer/역할, ACCESS_BOOTSTRAP_JSON, 기능 기본값, 목적지 registry 정책은 Secret에서 금지한다. bootstrap은 별도 리뷰한 ConfigMap 설정으로만 전달한다.
 - base의 blob·audit·backup PVC는 분리되어 있다. 웹 Pod는 blob·audit만 마운트하고 백업 Job이 승인된 백업 저장소를 사용한다. DB 5Gi + backup staging 5Gi + blob 10Gi + audit 5Gi + backup 20Gi의 총 요청 45Gi/5 PVC를 반영해 synthetic 예제 quota는 60Gi로 둔다. 실제 용량·외부 백업·감사 보호 인수는 별도다.
 - `modelEgress`는 네트워크 허용일 뿐 원본 반출 승인이 아니다. 선택적 `modelTransmissionDestinations`는 신뢰된 운영자가 리뷰한 전체 registry 배열(`id`, 정확한 최종 `url`, `purposes`, 명시적 `classifications`, `active`)이며 기본값은 `[]`다. 선택적 `modelDestinationId`는 그중 활성 항목을 선택한다. URL에는 자격증명/query/fragment를 넣지 않는다. 원본별 인간 Admin 승인·현재 권한/원본 상한·정확한 목적지/입력 계보 검사는 별도로 필요하며 업로드나 전역 모델 연결이 이를 승인하지 않는다.
-- `node scripts/k8s/test.mjs`는 native Kind + 전용 DB가 필요한 `operations-backup-db.test.mjs`만 명시적으로 미실행 처리하고 나머지 K8s/operations 단위를 모두 실행한다. 이 CI job은 native Kind 백업/복원 인수 근거가 아니다.
+- `bun scripts/k8s/test.mjs`는 native Kind + 전용 DB가 필요한 `operations-backup-db.test.mjs`만 명시적으로 미실행 처리하고 나머지 K8s/operations 단위를 모두 실행한다. 이 CI job은 native Kind 백업/복원 인수 근거가 아니다.
 
 ## 승격 근거와 격리 복원
 
@@ -148,10 +150,10 @@ STG의 특정 Deployment UID·세대가 동일 digest에서 관측되고, 단일
 ### 백업 생성과 복원 시험
 
 1. 원본 사이트의 백업 역할로 접속할 `DATABASE_URL`, 읽기 전용 blob 저장소 `CONTENT_DIRECTORY`, 독립 쓰기 대상 디렉터리를 준비한다. 대상 경로가 서로 겹치지 않아야 한다. 비밀 저장소에서 `AGENT_KNOWLEDGE_HUB_BACKUP_KEY`와 `BACKUP_KEY_ID`를 공급한다. 모든 변경 경로가 같은 mutation gate를 사용하는지 확인한 뒤 `BACKUP_MUTATION_GATE_CONFIRMED=true`를 설정한다. 충분한 여유 공간을 확인하고 `BACKUP_MAX_PLAINTEXT_BYTES`를 정한다.
-2. `node scripts/k8s/backup.mjs "$CONTEXT" "$NAMESPACE" "$INDEPENDENT_BACKUP_MOUNT"`를 실행한다. 기본 AKH3 아카이브는 DB 덤프와 참조 blob을 함께 암호화한다. 백업 원장에 기록한 ID·완료 시각과 SHA-256을 보관한다.
-3. 복원 직전 원본에서 `AUDIT_EXPORT_KEY`, `AUDIT_SIGNING_KEY`를 공급하고 `node --import tsx scripts/k8s/operations-recovery-ledger.mts "$RECOVERY_LEDGER_FILE"`를 실행한다. 삭제와 최신 접근 제한이 포함된 서명·암호화 원장은 독립 보관한다.
+2. `bun scripts/k8s/backup.mjs "$CONTEXT" "$NAMESPACE" "$INDEPENDENT_BACKUP_MOUNT"`를 실행한다. 기본 AKH3 아카이브는 DB 덤프와 참조 blob을 함께 암호화한다. 백업 원장에 기록한 ID·완료 시각과 SHA-256을 보관한다.
+3. 복원 직전 원본에서 `AUDIT_EXPORT_KEY`, `AUDIT_SIGNING_KEY`를 공급하고 `bun scripts/k8s/operations-recovery-ledger.mts "$RECOVERY_LEDGER_FILE"`를 실행한다. 삭제와 최신 접근 제한이 포함된 서명·암호화 원장은 독립 보관한다.
 4. 원본과 PostgreSQL system identifier가 다른 격리 클러스터를 준비한다. 제품 트래픽을 차단한다. 폐기용 DB를 만들 수 있는 전용 `knowledge_restore` 로그인에 maintenance DB `postgres`에서 `pg_control_system()` 실행 권한을 부여한다. 승인된 터널을 루프백 주소에 열어 이 역할의 `DATABASE_URL`을 `127.0.0.1:포트/postgres`로 설정한다. 원본 버전을 지원하는 createdb, dropdb, pg_restore, psql을 PATH에 둔다.
-5. 복원 프로세스에 아카이브 키링 `BACKUP_KEYS_JSON`, 두 감사 키, `RECOVERY_LEDGER_FILE`, 전용 사설 임시 디렉터리 `RESTORE_STAGING_DIRECTORY`, 아카이브와 같은 바이트 상한, `RESTORE_TARGET=ISOLATED_RECOVERY_CLUSTER`, 새 `RESTORE_RECEIPT_FILE` 경로를 공급한다. `node scripts/k8s/verify-restore.mjs "$ARCHIVE"`가 빈 격리 DB를 생성하고 원장·ACL·삭제를 재적용하며 blob 해시·크기와 복원 가능성을 확인한다. 기본 경로는 DB·평문 staging·복원 파일 정리를 끝낸 뒤에만 영수증을 쓴다. 기존 포맷 사본은 여전히 복원할 수 있다. 캡처 시각과 원본 식별자가 없는 사본에는 승격 영수증을 발급하지 않는다.
+5. 복원 프로세스에 아카이브 키링 `BACKUP_KEYS_JSON`, 두 감사 키, `RECOVERY_LEDGER_FILE`, 전용 사설 임시 디렉터리 `RESTORE_STAGING_DIRECTORY`, 아카이브와 같은 바이트 상한, `RESTORE_TARGET=ISOLATED_RECOVERY_CLUSTER`, 새 `RESTORE_RECEIPT_FILE` 경로를 공급한다. `bun scripts/k8s/verify-restore.mjs "$ARCHIVE"`가 빈 격리 DB를 생성하고 원장·ACL·삭제를 재적용하며 blob 해시·크기와 복원 가능성을 확인한다. 기본 경로는 DB·평문 staging·복원 파일 정리를 끝낸 뒤에만 영수증을 쓴다. 기존 포맷 사본은 여전히 복원할 수 있다. 캡처 시각과 원본 식별자가 없는 사본에는 승격 영수증을 발급하지 않는다.
 6. 사이트별로 백업 일관성 시각 `capturedAt`, 장애 발생 시각, 검증 완료 시각, 현재 접근 정책을 대조한 서비스 정상화 시각을 남긴다. 장애 발생부터 일관성 시각까지의 차이가 손실 가능 구간이며 복구 완료까지 걸린 시간이 실측 RTO다. 영수증의 `restoreMs`는 폐기용 복원과 정리에 걸린 부분 시간이다.
 
 ### STG 확인과 수동 PROD 승인
@@ -159,8 +161,8 @@ STG의 특정 Deployment UID·세대가 동일 digest에서 관측되고, 단일
 STG의 canary는 읽기 권한이 있는 고정 문서다. 운영자는 셸 인자에 넣지 않는 전용 읽기 토큰 `AKH_STAGE_SMOKE_TOKEN`을 설정한다. 스크립트가 STG DB의 훈련 백업 ID·checksum·원본·스키마 지문과 최신 데이터 사본의 캡처 시각을 대조하고 빈 DB 및 이전 스키마에서 이미지를 검사한다. STG HTTPS 경로에서 익명 401과 인증 문서 읽기의 ID·버전을 확인한 뒤 세대를 다시 검사한다.
 
 ```sh
-node scripts/k8s/record-stage-evidence.mjs "$CONTEXT" "$STG_RESTORE_RECEIPT" "$CANARY_PAGE_ID"
-node scripts/k8s/deploy-site.mjs "$CONTEXT" prod deploy/sites/prod --apply --approve-prod \
+bun scripts/k8s/record-stage-evidence.mjs "$CONTEXT" "$STG_RESTORE_RECEIPT" "$CANARY_PAGE_ID"
+bun scripts/k8s/deploy-site.mjs "$CONTEXT" prod deploy/sites/prod --apply --approve-prod \
   --stage-evidence="$STG_EVIDENCE" --prod-backup="$PROD_RESTORE_RECEIPT"
 ```
 
@@ -172,7 +174,7 @@ node scripts/k8s/deploy-site.mjs "$CONTEXT" prod deploy/sites/prod --apply --app
 
 ```sh
 docker run --rm --network "$APPROVED_DB_NETWORK" -e DATABASE_URL "$PREVIOUS_IMAGE_DIGEST" \
-  node --import tsx --input-type=module -e 'import { Pool } from "pg"; import { assertSchemaCurrent } from "./server/database.ts"; import { assertOperationalStartup } from "./server/operations/recovery.ts"; const p=new Pool({connectionString:process.env.DATABASE_URL}); try { await assertSchemaCurrent(p); await assertOperationalStartup(p) } finally { await p.end() }'
+  bun -e 'import { Pool } from "pg"; import { assertSchemaCurrent } from "./server/database.ts"; import { assertOperationalStartup } from "./server/operations/recovery.ts"; const p=new Pool({connectionString:process.env.DATABASE_URL}); try { await assertSchemaCurrent(p); await assertOperationalStartup(p) } finally { await p.end() }'
 ```
 
 통과하면 변경 승인을 받고 해당 digest로 복귀한 뒤 ready 및 실제 업무 읽기를 재검증한다. 실패 시 현재 DB의 원장 수정·역이관을 중단하고 검증 사본을 별도 클러스터로 복원한다. 실제 복구는 승인 후 `--retain-quarantined`와 `CONFIRM_RETAIN_ISOLATED_RESTORE=KEEP_QUARANTINED_FOR_CURRENT_POLICY`를 함께 공급한다. 남은 격리 DB와 파일의 위치를 운영자가 인계받는다. 새 독립 현재 정책의 소유권·그룹·허용 원본, 삭제·보관 제약을 `scripts/k8s/operations-current-policy.mts`의 seal → preview → import-policy → 검토한 release 순서로 이관한다. 기존 세션을 재사용하지 않는다. 권한별 읽기·거부, 삭제 파일 부재와 새 로그인을 확인한 뒤 트래픽 재개를 승인한다. 보존한 복원 환경의 폐기는 확인된 DB·파일 이름으로 별도 승인한다.
@@ -182,7 +184,7 @@ docker run --rm --network "$APPROVED_DB_NETWORK" -e DATABASE_URL "$PREVIOUS_IMAG
 앱·DB와 다른 장애 영역의 단일 감독 프로세스에서 아래 명령을 실행한다. `APP_ORIGIN`은 사이트의 HTTPS 원점, `AKH_METRICS_TOKEN`은 조회 전용 토큰, `AKH_ALERT_RELAY_URL`·`AKH_ALERT_ALLOWED_ORIGINS`·`AKH_ALERT_RELAY_TOKEN`은 승인된 독립 수신처다. `AKH_EXTERNAL_MONITOR_STATE`는 서비스 계정만 쓸 수 있는 영속 디렉터리의 사이트별 절대 파일 경로로 설정한다.
 
 ```sh
-node --import tsx scripts/k8s/external-monitor.mjs
+bun scripts/k8s/external-monitor.mjs
 ```
 
 기본 검사 주기는 30초, 통계·알림 허용 지연은 180초다. 사이트 목표에 따라 `AKH_EXTERNAL_MONITOR_INTERVAL_MS`와 `AKH_EXTERNAL_MONITOR_MAX_AGE_SECONDS`를 설정한다. 감시 프로세스는 DB에 연결하지 않고 HTTP 준비 응답과 보호된 지표를 확인한다. 실패 및 복구 전이는 독립 relay가 받으며 같은 이벤트 ID를 중복 제거해야 한다. 감시 프로세스 자체의 종료·전송 실패 로그도 외부 감독 대상이다. 사내 환경에서는 수신 시각·복구 시각과 실제 담당자 수신 기록을 남긴다.

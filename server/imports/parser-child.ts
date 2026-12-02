@@ -1,10 +1,14 @@
-import { parseImport, type ParserFile } from "./parser";
+import type { ParserFile } from "./parser";
 import type { ImportSelection } from "../../src/domain/imports";
 process.once(
   "message",
   async (input: { files: ParserFile[]; selection: ImportSelection }) => {
     try {
-      const result = await parseImport(input.files, input.selection);
+      const parse =
+        process.platform === "darwin"
+          ? (await import("./portable/host.mjs")).parsePortable
+          : (await import("./parser")).parseImport;
+      const result = await parse(input.files, input.selection);
       process.send?.({ ok: true, result }, () => process.disconnect?.());
     } catch (error) {
       const code =

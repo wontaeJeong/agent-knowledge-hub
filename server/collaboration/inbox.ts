@@ -16,10 +16,12 @@ export const inboxTypes = [
   "job-failed",
   "access-decided",
   "feedback-result",
+  "document-request-answered",
 ] as const;
 export type InboxTarget =
   | { kind: "document"; pageId: string; version?: number }
   | { kind: "feedback" }
+  | {kind:"document-requests"}
   | { kind: "comment"; pageId: string; commentId: string }
   | { kind: "review" | "job" | "access-request"; id: string };
 export interface InboxItem {

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { fixture, adoptLegacyFixture } from "../test-support";
 import { RuntimeService } from "../runtime/knowledge";

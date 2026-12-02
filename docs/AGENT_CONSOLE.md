@@ -7,9 +7,9 @@
 ## 열어보기
 
 ```bash
-npm ci
-npm run build
-npm run preview
+bun install --frozen-lockfile
+bun run build
+bun run preview
 ```
 
 - `/?preview=1`: 서버·로그인 없이 보는 합성 UI 목업. `#overview`, `#users`, `#agents`, `#access` 등 화면 직접 링크를 지원한다.

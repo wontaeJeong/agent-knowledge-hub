@@ -1,4 +1,4 @@
-import {test,expect} from 'vitest';
+import {test,expect} from 'bun:test';
 import {mkdtemp,mkdir,rm,realpath,readFile,chmod,stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';

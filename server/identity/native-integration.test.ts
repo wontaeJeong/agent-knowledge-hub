@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import * as oidc from "openid-client";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import { fixture } from "../test-support";
 import { OidcAuth, sessionHash } from "../runtime/auth";
 import {

@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { BulkEditor } from "./BulkEditor";
 import type { OperationalApi } from "./api";
 test("bulk editing requires preview, displays partial failures and selects only failures for retry", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const calls: { path: string; body: unknown }[] = [];
   const api = {
     post: async (path: string, body: unknown) => {
@@ -65,11 +66,11 @@ test("bulk editing requires preview, displays partial failures and selects only 
   } finally {
     await act(async () => root.unmount());
     el.remove();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   }
 });
 test("a scope change removes a late preview and protected results", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -105,12 +106,12 @@ test("a scope change removes a late preview and protected results", async () => 
   } finally {
     await act(async () => root.unmount());
     el.remove();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   }
 });
 
 test("partial results survive the host refresh boundary until the user refreshes", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -140,6 +141,6 @@ test("partial results survive the host refresh boundary until the user refreshes
     await act(async()=>button("결과 확인 후 문서 목록 새로고침").click());
     expect(el.textContent).toContain("호스트 목록 다시 불러오는 중");
   } finally {
-    await act(async()=>root.unmount());el.remove();vi.unstubAllGlobals();
+    await act(async()=>root.unmount());el.remove();unstubAllGlobals();
   }
 });

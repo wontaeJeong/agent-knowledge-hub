@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, onTestFinished } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import os from "node:os";
@@ -17,7 +17,7 @@ const shared = {
   version: 1,
   localCopyAllowed: true,
 };
-async function setup(t) {
+async function setup() {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wiki-client-"));
   const identities = {
     alice: { userId: "alice", spaces: ["team-a"] },
@@ -40,7 +40,7 @@ async function setup(t) {
     clients.push(c);
     return c;
   };
-  t.after(async () => {
+  onTestFinished(async () => {
     for (const c of clients) await c.close();
     await remote.close();
     await rm(dir, { recursive: true, force: true });
@@ -48,8 +48,8 @@ async function setup(t) {
   return { dir, remote, identities, connect };
 }
 
-test("local edits persist through restart, sync to personal only and are visible on another device", async (t) => {
-  const { remote, connect } = await setup(t);
+test("local edits persist through restart, sync to personal only and are visible on another device", async () => {
+  const { remote, connect } = await setup();
   const a = await connect("a");
   await a.sync();
   await a.write({ ...shared, content: "personal change" });
@@ -70,8 +70,8 @@ test("local edits persist through restart, sync to personal only and are visible
   );
 });
 
-test("simultaneous device edits preserve three versions and require a hash-bound confirmation", async (t) => {
-  const { connect } = await setup(t);
+test("simultaneous device edits preserve three versions and require a hash-bound confirmation", async () => {
+  const { connect } = await setup();
   const a = await connect("a");
   await a.sync();
   await a.write({ ...shared, content: "base personal" });
@@ -96,8 +96,8 @@ test("simultaneous device edits preserve three versions and require a hash-bound
   assert.equal((await b.read("guide")).page.content, "human reviewed merge");
 });
 
-test("new remote edits invalidate prepared merge and preserve both sides", async (t) => {
-  const { connect } = await setup(t);
+test("new remote edits invalidate prepared merge and preserve both sides", async () => {
+  const { connect } = await setup();
   const a = await connect("a");
   await a.sync();
   await a.write({ ...shared, content: "first" });
@@ -119,8 +119,8 @@ test("new remote edits invalidate prepared merge and preserve both sides", async
   assert.equal((await a.conflicts())[0].incoming.content, "remote newer");
 });
 
-test("revocation removes cached content and prepared conflicts from every response", async (t) => {
-  const { connect, identities } = await setup(t);
+test("revocation removes cached content and prepared conflicts from every response", async () => {
+  const { connect, identities } = await setup();
   const a = await connect("a");
   await a.sync();
   await a.write({ ...shared, content: "first" });
@@ -139,8 +139,8 @@ test("revocation removes cached content and prepared conflicts from every respon
   await assert.rejects(a.prepareMerge("guide", "bad"), /NOT_FOUND/);
 });
 
-test("authorization outage fails closed, pending edits survive, tokens never reach disk", async (t) => {
-  const { dir, connect, identities } = await setup(t);
+test("authorization outage fails closed, pending edits survive, tokens never reach disk", async () => {
+  const { dir, connect, identities } = await setup();
   const a = await connect("a");
   await a.sync();
   await a.write({ ...shared, content: "not lost" });
@@ -155,8 +155,8 @@ test("authorization outage fails closed, pending edits survive, tokens never rea
   );
 });
 
-test("writes queued behind a sync are not lost; repeated syncs do not create duplicate revisions", async (t) => {
-  const { connect, remote } = await setup(t);
+test("writes queued behind a sync are not lost; repeated syncs do not create duplicate revisions", async () => {
+  const { connect, remote } = await setup();
   const a = await connect("a");
   await a.sync();
   await Promise.all([a.sync(), a.write({ ...shared, content: "queued" })]);
@@ -167,8 +167,8 @@ test("writes queued behind a sync are not lost; repeated syncs do not create dup
   assert.equal(snapshot.personal[0].version, 1);
 });
 
-test("explicit proposal freezes selected personal text, never automatically publishes it", async (t) => {
-  const { connect, remote } = await setup(t);
+test("explicit proposal freezes selected personal text, never automatically publishes it", async () => {
+  const { connect, remote } = await setup();
   const a = await connect("a");
   await a.sync();
   await a.write({ ...shared, content: "proposed" });
@@ -186,8 +186,8 @@ test("explicit proposal freezes selected personal text, never automatically publ
   );
 });
 
-test("local directory is bound to endpoint and account without persisting the token", async (t) => {
-  const { connect } = await setup(t);
+test("local directory is bound to endpoint and account without persisting the token", async () => {
+  const { connect } = await setup();
   const a = await connect("a");
   await a.sync();
   await a.close();
@@ -197,8 +197,8 @@ test("local directory is bound to endpoint and account without persisting the to
   );
 });
 
-test("a lost acceptance response recovers without duplicate personal versions", async (t) => {
-  const { connect, remote } = await setup(t);
+test("a lost acceptance response recovers without duplicate personal versions", async () => {
+  const { connect, remote } = await setup();
   let lost = false;
   const proxy = http.createServer(async (req, res) => {
     const chunks = [];
@@ -222,7 +222,7 @@ test("a lost acceptance response recovers without duplicate personal versions", 
     res.end(text);
   });
   await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => proxy.close(resolve)));
+  onTestFinished(() => new Promise((resolve) => proxy.close(resolve)));
   const a = await connect("lost", {
     url: `http://127.0.0.1:${proxy.address().port}/sync`,
   });
@@ -238,8 +238,8 @@ test("a lost acceptance response recovers without duplicate personal versions", 
   );
 });
 
-test("connected polling syncs writes and close cancels scheduling without a daemon", async (t) => {
-  const { connect, remote } = await setup(t);
+test("connected polling syncs writes and close cancels scheduling without a daemon", async () => {
+  const { connect, remote } = await setup();
   const a = await connect("polling");
   await a.start();
   await a.write({ ...shared, content: "automatic" });
@@ -261,8 +261,8 @@ test("connected polling syncs writes and close cancels scheduling without a daem
   await assert.rejects(a.sync(), /CLIENT_CLOSED/);
 });
 
-test("network transport rejects redirects and does not forward authorization to another origin", async (t) => {
-  const { connect } = await setup(t);
+test("network transport rejects redirects and does not forward authorization to another origin", async () => {
+  const { connect } = await setup();
   let leaked = false;
   const target = http.createServer((req, res) => {
     leaked = Boolean(req.headers.authorization);
@@ -276,7 +276,7 @@ test("network transport rejects redirects and does not forward authorization to 
     res.end();
   });
   await new Promise((resolve) => redirect.listen(0, "127.0.0.1", resolve));
-  t.after(async () => {
+  onTestFinished(async () => {
     await new Promise((resolve) => redirect.close(resolve));
     await new Promise((resolve) => target.close(resolve));
   });
@@ -287,7 +287,7 @@ test("network transport rejects redirects and does not forward authorization to 
   assert.equal(leaked, false);
 });
 
-test("cross-space page ID collision preserves the first draft and cannot publish restricted content", async (t) => {
+test("cross-space page ID collision preserves the first draft and cannot publish restricted content", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wiki-collision-"));
   const broad = { ...shared, spaceId: "broad", content: "Broad original" };
   const restricted = {
@@ -308,7 +308,7 @@ test("cross-space page ID collision preserves the first draft and cannot publish
     url: remote.url,
     token: "alice",
   });
-  t.after(async () => {
+  onTestFinished(async () => {
     await a.close();
     await remote.close();
     await rm(dir, { recursive: true, force: true });
@@ -335,61 +335,59 @@ test("cross-space page ID collision preserves the first draft and cannot publish
   assert.ok(!JSON.stringify(visible).includes("Restricted-only"));
 });
 
-test("proposal pins the selected personal revision across authorization refresh and request races", async (t) => {
-  for (const race of ["before-access", "before-submit"]) {
-    await t.test(race, async (t) => {
-      const { remote, connect } = await setup(t);
-      const b = await connect("b");
-      await b.sync();
-      await b.write({ ...shared, content: "Selected revision" });
-      await b.sync();
-      let trigger = false;
-      const proxy = http.createServer(async (req, res) => {
-        const chunks = [];
-        for await (const c of req) chunks.push(c);
-        const body = Buffer.concat(chunks).toString();
-        const action = JSON.parse(body).action;
-        if (
-          trigger &&
-          action === (race === "before-access" ? "access" : "propose")
-        ) {
-          trigger = false;
-          await b.write({ ...shared, content: "UNSEEN private edit" });
-          await b.sync();
-        }
-        const result = await fetch(remote.url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "Bearer alice",
-          },
-          body,
-        });
-        res.writeHead(result.status, { "Content-Type": "application/json" });
-        res.end(await result.text());
+for (const race of ["before-access", "before-submit"]) {
+  test(`proposal pins the selected personal revision during ${race}`, async () => {
+    const { remote, connect } = await setup();
+    const b = await connect("b");
+    await b.sync();
+    await b.write({ ...shared, content: "Selected revision" });
+    await b.sync();
+    let trigger = false;
+    const proxy = http.createServer(async (req, res) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = Buffer.concat(chunks).toString();
+      const action = JSON.parse(body).action;
+      if (
+        trigger &&
+        action === (race === "before-access" ? "access" : "propose")
+      ) {
+        trigger = false;
+        await b.write({ ...shared, content: "UNSEEN private edit" });
+        await b.sync();
+      }
+      const result = await fetch(remote.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer alice",
+        },
+        body,
       });
-      await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-      t.after(() => new Promise((resolve) => proxy.close(resolve)));
-      const a = await connect("a", {
-        url: `http://127.0.0.1:${proxy.address().port}/sync`,
-      });
-      await a.sync();
-      assert.equal((await a.read("guide")).page.version, 1);
-      trigger = true;
-      await assert.rejects(
-        a.propose({
-          id: "pr-race",
-          pageId: "guide",
-          targetSpaceId: "team-a",
-          baseVersion: 1,
-          personalVersion: 1,
-        }),
-        /STALE_PERSONAL_VERSION/,
-      );
-      await assert.rejects(
-        remote.service.request("reviewer", "proposal", { id: "pr-race" }),
-        /FORBIDDEN/,
-      );
+      res.writeHead(result.status, { "Content-Type": "application/json" });
+      res.end(await result.text());
     });
-  }
-});
+    await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise((resolve) => proxy.close(resolve)));
+    const a = await connect("a", {
+      url: `http://127.0.0.1:${proxy.address().port}/sync`,
+    });
+    await a.sync();
+    assert.equal((await a.read("guide")).page.version, 1);
+    trigger = true;
+    await assert.rejects(
+      a.propose({
+        id: "pr-race",
+        pageId: "guide",
+        targetSpaceId: "team-a",
+        baseVersion: 1,
+        personalVersion: 1,
+      }),
+      /STALE_PERSONAL_VERSION/,
+    );
+    await assert.rejects(
+      remote.service.request("reviewer", "proposal", { id: "pr-race" }),
+      /FORBIDDEN/,
+    );
+  });
+}

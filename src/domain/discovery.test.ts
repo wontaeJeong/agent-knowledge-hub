@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { discoveryMetrics } from "./discovery";
 
 const now = new Date("2026-11-11T12:00:00.000Z");

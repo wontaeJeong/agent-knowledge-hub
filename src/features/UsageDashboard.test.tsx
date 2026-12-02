@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { UsageReport } from "./UsageDashboard";
 import { validateUsage } from "../adapters/usage";
 import type { UsageSummary } from "../domain/usage";

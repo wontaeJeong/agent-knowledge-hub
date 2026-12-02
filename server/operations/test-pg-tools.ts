@@ -32,10 +32,11 @@ export function runTestPgTool(args: string[], input?: Buffer): Buffer {
     url.hash
   )
     throw Error("UNSUPPORTED_TEST_DATABASE_URL");
+  const native = process.env.AKH_TEST_PG_NATIVE === "1";
   const env = {
     ...process.env,
     PGHOST:
-      process.platform === "darwin" &&
+      !native && process.platform === "darwin" &&
       ["127.0.0.1", "localhost"].includes(url.hostname)
         ? "host.docker.internal"
         : url.hostname,
@@ -47,6 +48,10 @@ export function runTestPgTool(args: string[], input?: Buffer): Buffer {
   const toolArgs = args.filter(
     (_, i) => args[i] !== "-U" && args[i - 1] !== "-U",
   );
+  if (native) {
+    const [command, ...optionsArgs] = toolArgs;
+    return execFileSync(command, optionsArgs, { ...options, env });
+  }
   return execFileSync(
     "docker",
     [

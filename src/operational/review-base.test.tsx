@@ -1,17 +1,18 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "bun:test";
 import OperationalApp from "./App";
 
 test.each(["record", "empty", "denied", "new"])(
   "review opens the exact proposal base (%s)",
   async (kind) => {
     window.history.replaceState(null, "", "/?app=1#review");
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const calls: string[] = [];
     let denied = kind === "denied";
-    vi.stubGlobal("fetch", async (url: string) => {
+    stubGlobal("fetch", async (url: string) => {
       const p = String(url).split("/api/v1")[1];
       calls.push(p);
       if (p === "/versions/pages/doc/1" && denied)
@@ -91,7 +92,7 @@ test.each(["record", "empty", "denied", "new"])(
     } finally {
       await act(async () => root.unmount());
       host.remove();
-      vi.unstubAllGlobals();
+      unstubAllGlobals();
     }
   },
 );

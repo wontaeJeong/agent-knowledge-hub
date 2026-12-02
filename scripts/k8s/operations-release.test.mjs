@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { releaseGate, rollbackGate } from "./operations-release.mjs";
 const image = "registry.example/akh@sha256:" + "a".repeat(64);

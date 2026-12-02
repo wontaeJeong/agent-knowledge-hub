@@ -2,7 +2,7 @@
 
 ## 현재 로컬 데모
 
-Node와 npm으로 실행한다. `npm ci` 후 `npm run dev`, 빌드는 `npm run build`다. `npm run preview`로 빌드 결과를 확인한다. 브라우저별 데이터이며 파일 DB나 서버 DB는 없다.
+Bun으로 실행한다. `bun install --frozen-lockfile` 후 `bun run dev`, 빌드는 `bun run build`다. `bun run preview`로 빌드 결과를 확인한다. 브라우저별 데이터이며 파일 DB나 서버 DB는 없다.
 
 localStorage 키는 `agent-knowledge-hub.demo.v1`, 테마 키는 `agent-knowledge-hub.theme`다. 기존 이름의 브라우저 키는 새 키로 이전하며 새 키가 있으면 우선한다. 이전 쓰기가 실패하면 원본을 보존한다. JSON 내보내기는 데모 상태의 참고 사본이며 자동 가져오기나 서버 복원 기능은 없다. 초기화는 이전 키를 포함해 해당 브라우저의 데모 데이터를 삭제한다. 저장 용량 초과 시 쓰기는 오류로 알리며 완료 처리하지 않는다.
 
@@ -35,7 +35,7 @@ localStorage 키는 `agent-knowledge-hub.demo.v1`, 테마 키는 `agent-knowledg
 
 ## 0.2 실행 경로
 
-오프라인/모델 모드의 실행과 회사 CA 설정 경계는 MODEL_SETUP.md를 따른다. .env 변경은 Node 실행기 재시작 후 적용된다. Node는 dist가 있으면 우선 사용하고 배포 ZIP에서는 demo-dist를 사용한다. npm run dev와 nginx 컨테이너는 오프라인 UI 경로이며 모델 중계는 npm run demo가 제공한다. 브라우저 종료 후 자동 점검은 아직 없다.
+오프라인/모델 모드의 실행과 회사 CA 설정 경계는 MODEL_SETUP.md를 따른다. .env 변경은 Bun 실행기 재시작 후 적용된다. Bun는 dist가 있으면 우선 사용하고 배포 ZIP에서는 demo-dist를 사용한다. bun run dev와 정적 웹 컨테이너는 오프라인 UI 경로이며 모델 중계는 bun run demo가 제공한다. 브라우저 종료 후 자동 점검은 아직 없다.
 
 ## 법적 삭제 미리보기의 에이전트 경계
 

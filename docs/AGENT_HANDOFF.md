@@ -1,5 +1,9 @@
 # 에이전트 인계
 
+## 2차 릴리즈 통합 인계
+
+검토 기준의 22개 항목은 [전반 점검](RELEASE_2_REVIEW.md)과 [변경·시험·운영 인수 기록](RELEASE_2_DELIVERY.md)에 연결했다. 통합 과정에서 main에 합쳐진 신고 처리·팀 문서 요청·Bun 1.4.5를 보존했다. Bun 잠금 파일 재현 설치와 감사, 149~152 이관, 실제 이미지와 역할, 독립 클러스터에서의 복구 및 동시 읽기를 검증했다. 요구사항별 원문 책임자와 정확한 환경·커밋의 승인 기록은 [근거 조회](requirements/README.md)를 따른다.
+
 ## 2026-12-02 — 2차 릴리즈 15 요구사항 근거
 
 GOV-008~010, CORE-006, EDT-001. release-status와 요구사항 근거·현황 문서를 갱신했다. 합성 승인·미승인·변경된 기준·다른 환경/커밋·중복/불완전 기록 회귀와 Node 24 기본 검사가 통과했다. 지정 환경과 정확한 커밋의 검토된 인수 기록만 집계한다. 251개 중 등록된 부분 근거는 6개, 현재 운영 승인 기록은 0개다. 제품·운영 담당자의 독립 확인과 실제 사내 인수가 필요하다.
@@ -14,6 +18,18 @@ GOV-008~010, CORE-006, EDT-001. release-status와 요구사항 근거·현황 �
 
 OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
 
+### 2026-12-02 · CORE-009 · 결과 보고 전용 권한
+
+- 개인 및 서비스 토큰 발급 폼과 access 엔진에 `outcome.report`를 추가했다. 독립적인 보고 전용 토큰이 REST와 MCP를 통해 같은 결과를 제출할 수 있다. 기존 제안 토큰은 같은 보고 계약을 사용한다. 디렉터리 증명·현재 역할·고정 버전·인용 원본 접근을 다시 검사한다.
+- agents/service에서 관련 지식 없음과 사용 버전 0개를 검증하고, 명시적으로 확인한 팀과 문구가 있을 때만 같은 트랜잭션에서 questions/document-requests를 호출한다. 표준 응답과 업무 결과 열거형, 기존 기록과 스키마를 유지한다. 사용 버전이 있는 보고만 재검토 신호를 만든다.
+- 범위 검증은 합성 계정·디렉터리, 운영 PostgreSQL·HTTP·MCP SDK로 수행했다. 일반 읽기 거절, 권한 강등·삭제 요청 후 재시도 거절, 읽기 권한 없는 인용 검증 거절, 동시 재전송과 기존 자격증명 호환을 시험했다. Chrome 158에서 1440×900·390×844 발급 폼 및 생성된 단일 권한을 확인했다. 회사 디렉터리와 외부 에이전트 호스트는 별도 인수 대상이다.
+
+### 2026-12-02 · SRH-001 · KNO-011 검색 0건에서 팀에 문서 요청
+
+- 검색이 성공해 0건일 때 요청자가 소속 팀의 허용된 공간과 새 문구를 선택·확인한다. 검색어·출발 공간·검색 결과를 팀 요청에 저장하지 않는다. 담당자는 내 작업에서 기존 발행 버전을 연결하거나 새 문서 작성·검토·발행 후 그 버전으로 답할 수 있다.
+- server/questions/document-requests.ts, 질문 HTTP, 개인 알림과 운영 SearchPage·DocumentRequests·내 작업에서 연결한다. 기존 PostgreSQL workflow_events와 개인 알림을 사용하며 스키마 변경은 없다. 대상 팀 멤버십, 원본과 정확한 버전 권한을 응답·열람 시 검사한다.
+- 운영 HTTP·PostgreSQL·합성 OIDC와 Chrome 157로 요청→신규 발행→답변→요청자의 v1 열기를 확인했다. 이관된 팀 공간이 대상이다. 실조직 자료와 의미 검색 품질은 별도 검증 대상이다.
+
 ### 2026-12-02 · QNA-008 답변 신고 처리
 
 - 운영 질문 재검토함에서 권한 있는 사람이 건을 맡고 기각 사유나 기존 수정 제안을 연결한다. 미이관 공간은 검토자, 이관 공간은 분류 관리 권한과 현재 원본 접근을 확인한다. 신고에 연결한 제안이 충돌·기각되면 다른 제안을 연결할 수 있다.
@@ -23,6 +39,17 @@ OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Jo
 ## 2026-12-02 릴리즈 검토 07 · 고정 인용과 위키 점검
 
 CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료된 Lint 0건·복수 건을 표시한다. `src/operational/App.tsx`의 쓰기 후 갱신과 결과 읽기를 분리하고 React StrictMode에서도 작업 대기가 동작하게 했다. `read-results.test.tsx`가 인증된 두 경로와 지속 작업 응답을 검증한다. Node 24에서 npm test(575+48), 요구사항 251개 검사, build를 통과했다. [1440px·390px Chromium 합성 자료](ui-validation/2026-12-02-release-read-results). 모델 품질과 운영 인수는 별도다.
+
+## 2026-12-02 전체 Bun 전환 · PR #92
+
+- 제품 요구사항 ID와 DB 스키마는 기존 계약을 유지한다. 239개 기준과 CORE-001~012의 매핑 251개를 검사했다. Ingest·Query·Lint, 권한과 발행 규칙은 기존 도메인·서버 회귀로 확인한다. 지식 품질과 성능 효과는 측정하지 않았다.
+- 설치와 실행은 Bun 1.4.5, 의존성은 `bun.lock`에 고정한다. 주요 변경은 `package.json`, `scripts/{build-web,serve-web,test-server}.mjs`, `tests/support/`, `src/`·`server/`의 시험, `server/imports/isolated-parser.ts`, 세 Dockerfile, `compose.test.yaml`, K8s 작업과 CI다. 실행 명령은 [개발 안내](DEVELOPMENT.md)와 [서버 안내](SERVER_FOUNDATION.md)에 있다.
+- macOS에서 Bun만 PATH에 둔 전체 기본 검사가 통과했다. 웹 75파일 572개, HTTP·도구 48개, 평가 41개, 요구사항 251개, 두 타입 검사·정적 빌드·HTTP smoke를 실행했다. 최신 main의 PR #95에서 추가한 피드백 업그레이드 시험도 Bun으로 이관했다. PR #80의 인용·Lint 회귀 3개를 Bun으로 이관한 뒤 웹 76파일 575개와 전체 기본 검사를 다시 통과했다. 실제 Chromium으로 초기 화면, 운영 미리보기, 지연 로딩 리소스를 확인했다. Linux arm64 정적 이미지는 UID 1000에서 health와 HTTP 검사를 통과했다.
+- `server/usage.ts`의 조회·CSV 내보내기는 PostgreSQL 이벤트 상한의 마이크로초를 보존한다. 날짜 경계와 상한 직전·직후를 고정한 회귀에서 기존 집계의 즉시 기록 누락을 재현하고 수정했다.
+- 파일별 PostgreSQL 임시 DB와 별도 Bun 테스트 프로세스를 유지한다. Compose 시험 이미지에는 PostgreSQL 17 클라이언트를 넣어 백업·복구 시험을 실행한다. 서버 이미지의 동일 빌드로 신규·기존 PostgreSQL 17 마이그레이션, readiness, 익명 거부와 인증 조회를 [Ubuntu에서 실행했다](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46863426508/job/143399487868).
+- `server/imports/`의 파서 자식은 세 OS에서 호스트 직접 편입을 지원한다. Linux 커널은 데이터 영역, Windows Job Object는 private commit, macOS는 게스트 WebAssembly 선형 메모리와 QuickJS 할당을 256 MiB로 제한한다. 부모는 30초가 지나면 자식을 종료한다. macOS의 Bun·IPC 메모리는 게스트 한도에 포함되지 않는다. CI에서 macOS와 Windows는 각 호스트의 PostgreSQL과 Bun으로 편입 서비스를 실행한다.
+- 로컬 macOS 호스트의 Bun 1.4.5와 폐기 가능한 PostgreSQL 16으로 편입 서비스 13건(62개 assertion)을 통과했다. 실제 파서 자식으로 ZIP·CSV·JSON·텍스트, EUC-KR·UTF-16LE, 시간 제한·할당 거부·재시도를 확인했다. 같은 호스트에서 일반화 JSON 23,624,921바이트의 19,000레코드가 30초 안에 편입 파서를 통과했다. 호스팅된 두 OS에서는 PostgreSQL 17을 사용한다.
+- 로컬 Docker 저장장치 I/O 오류로 중단된 전수 실행은 성공 집계에서 제외한다. 최종 커밋별 3개 OS 기본 검사, Linux PostgreSQL 전체 회귀, 정적·운영 이미지와 K8s 검사 결과는 [PR 필수 검사](https://github.com/wontaeJeong/agent-knowledge-hub/pull/92/checks)를 따른다. 실제 모델 또는 운영 클러스터 배포는 수행하지 않았다.
 
 ## 2026-11-18 C12 연결 인수
 

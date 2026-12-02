@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal } from "../../tests/support/stubs";
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { test, expect, vi } from 'vitest';
+import { test, expect, vi, mock } from 'bun:test';
 import { DocumentBody } from './document-navigation';
-const deferred=vi.hoisted(()=>({resolve: undefined as undefined|((x:{svg:string})=>void)}));
-vi.mock('mermaid',()=>({default:{initialize:vi.fn(),render:vi.fn(()=>new Promise(resolve=>{deferred.resolve=resolve;}))}}));
-vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+const deferred: {resolve?: (x: {svg: string}) => void} = {};
+mock.module('mermaid',()=>({default:{initialize:vi.fn(),render:vi.fn(()=>new Promise(resolve=>{deferred.resolve=resolve;}))}}));
+stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
 test('find has no stale matches after async diagram rendering',async()=>{
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host);
  await act(async()=>{root.render(<DocumentBody content={'# Heading\n```mermaid\nflowchart TD\n A[needle] --> B[end]\n```'} />);await new Promise(r=>setTimeout(r,30));});

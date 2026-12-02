@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { ToolCollectorPanel } from "./ToolCollectorPanel";
 import type { OperationalApi } from "./api";
 test("shows only approved sessions and submits a selected artifact without caller provenance or credentials", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const post = vi.fn(async (_path: string, _body: unknown) => ({
     id: "synthetic-source",
     duplicate: false,
@@ -63,10 +64,10 @@ test("shows only approved sessions and submits a selected artifact without calle
   expect(el.textContent).toContain("개인 원본으로 저장했습니다");
   await act(async () => root.unmount());
   el.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 test("unconfigured collector is explicit and does not offer a fabricated successful connection", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div"),
     root = createRoot(el);
   await act(async () =>
@@ -79,11 +80,11 @@ test("unconfigured collector is explicit and does not offer a fabricated success
   expect(el.textContent).toContain("승인된 연결이 없습니다");
   expect(el.querySelector("form")).toBeNull();
   await act(async () => root.unmount());
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 test("refresh and collection preserve an active connection/session; changed context clears artifact fields", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const items = [
     {
       id: "a",
@@ -147,5 +148,5 @@ test("refresh and collection preserve an active connection/session; changed cont
   expect(selects()[0].value).toBe("a");
   expect(input.value).toBe("");
   await act(async () => root.unmount());
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });

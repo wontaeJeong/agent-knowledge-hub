@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import * as route from "./route";
 const parse = (search: string, hash = "") =>
   route.parseConvenienceLocation(search, hash);
@@ -40,7 +40,7 @@ test.each([
       anchor: "paragraph-2",
     },
   ],
-])(
+] as const)(
   "preserves the exact legacy or version destination %s%s",
   (search, hash, expected) => {
     expect(parse(search, hash)).toEqual(expected);

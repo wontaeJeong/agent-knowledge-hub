@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { tsImport } from "tsx/esm/api";
-
-const { resolveJob } = await tsImport("../../src/operational/jobs-client.ts", import.meta.url);
+import { resolveJob } from "../../src/operational/jobs-client.ts";
 
 // Only synthetic accounts/data. Never point this test at a real company realm.
 const origin = "http://localhost:28080";

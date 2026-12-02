@@ -19,6 +19,13 @@
 | wiki_propose_change | base_versions, updates, source_refs, idempotency_key | 변경 집합; 승인·발행 권한을 포함하지 않음 |
 | wiki_report_outcome | used_versions, result, observations, evidence | 사용 결과와 재검증 필요 신호; 성공 주장만으로 공식화하지 않음 |
 
+### 결과 보고 자격증명
+
+공간의 제한 토큰 또는 서비스 계정 토큰 발급 화면에서 ‘업무 결과 보고’(`outcome.report`)만 선택할 수 있다. 기존 `changeset.propose` 토큰도 원래와 같이 보고할 수 있다. 읽기 토큰의 권한은 발급 때 선택한 작업으로 제한된다. 이 계약은 `POST /api/v1/agent/outcomes`와 `/api/v1/agent/mcp`의 `wiki_report_outcome`에 적용한다. 기존 `/mcp`용 read/write API 키와 기기 인증의 경로는 기존 계약을 따른다.
+
+관련 지식이 없으면 `knowledge_status: "not_found"`와 `used_versions: []`를 함께 전송한다. `result`는 업무 결과이며 이전과 같이 `success`, `failure`, `unknown` 중 하나다. 선택 사항인 `document_request`에는 이 자격증명의 팀 공간 `targetSpaceId`, `teamId`, 공유할 `message`, `confirmed: true`를 담는다. 팀에는 확인한 문구가 전달되고 보고 관측은 따로 보관된다. 같은 `idempotency_key`로 REST와 MCP에서 재시도하면 같은 보고와 요청 ID를 반환한다. 문서가 사용된 보고의 재검토 신호는 기존 검토자가 처리할 수 있다. 원문 인용을 대조하는 `evidence`를 제출하려면 읽기 권한도 필요하다.
+
+
 긴 편입 작업은 job_id를 반환하고 명시적인 상태 조회·취소를 제공한다. 입력·출력 JSON Schema, 페이지네이션·상한·추적 ID·오류 계약과 호환 정책을 버전으로 관리한다. STALE_VERSION, SOURCE_SCOPE_CONFLICT, EVIDENCE_MISSING, RATE_LIMITED, MODEL_UNAVAILABLE 등의 오류가 에이전트의 다음 행동을 결정할 수 있어야 한다.
 
 ## 로컬 위키 MCP와 운영 목표 계약의 관계
