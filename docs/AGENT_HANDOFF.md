@@ -38,6 +38,12 @@ CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료�
 
 SEC-012 관련 MCP SDK 전이 의존성 세 개를 업데이트했다. 2026-12-02 npm 운영 의존성 감사 결과는 Critical 1·Moderate 2에서 0건으로 바뀌었다. 공지된 Windows 배치 실행 조건의 제품 악용 여부는 미검증이다. 잠금 파일, package.json, doctor와 회귀, 개발 문서, CI의 두 Linux 최소 버전을 함께 변경했다. Node 22.22.2와 24.15.0 각각 깨끗한 npm ci 및 npm run check 성공. 기본 검사는 STDIO MCP 계약을 포함한다. 실제 사내 에이전트 호스트와 운영 인수는 별도다.
 
+## 2026-12-02 릴리즈 06 후속 · 같은 주체의 동시 세션 갱신
+
+IAM-011, ACL-007. 두 세션이 동시에 같은 디렉터리 주체를 조회하면 먼저 발급된 유효 증명이 나중 트랜잭션에서 거부될 수 있다. `server/identity/directory.ts`가 이 조건을 구별하고 `server/runtime/auth.ts`는 세션·실행 권한 검증 시 새 UserInfo와 디렉터리 증명을 한 번 더 가져온다. 재검증에서도 경합하면 요청은 503이 되고 세션을 보존한다. 실제 신원 거절·만료와 최종 권한 검사는 유지한다.
+
+합성 루프백 OIDC와 PostgreSQL 16의 독립 세션에서 순서를 고정해 수정 전 요청·실행 권한 두 사례의 실패를 확인했다. 수정 후에는 늦은 세션이 새 권한을 받고 연속 경합과 토큰 거절·세션 만료를 구분한다. 관련 PG 7파일 57건, Node 24 전체 검사 통과. [변경 전 격리 Kind 진단](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46875598297/job/143440825355)은 CAS 순서 역전과 잘못된 세션 폐기 3회를 확인했다. 실제 사내 IdP 및 운영 부하 인수는 별도다.
+
 ## 2026-12-02 릴리스 01 · 최종 서버 이미지 기동
 
 OPS-011. Dockerfile.server에 런타임 import를 포함하고 Verify의 필수 서버 이미지 검사를 추가했다. `bash scripts/server-image/smoke.sh`는 동일한 최종 이미지의 기동·이관 명령으로 PostgreSQL 17.6 신규 DB와 v147의 기존 세션을 각각 검증한다. 로컬 Docker에서 두 경우 모두 /readyz 200, /api/v1/me 익명 401과 합성 사용자 200을 확인했고 Node 24.22.2의 `npm run check`가 통과했다. 04 통합 후에는 같은 최종 이미지에서 이관 전용 계정으로 마이그레이션하고 웹 CRUD 계정으로 기동한다. registry digest는 별도 workflow_dispatch로 pull해 같은 검사를 실행할 수 있다. 사내 SSO 로그인, STG/PROD 승격, 실제 지식 품질은 별도 인수가 필요하다.

@@ -7,16 +7,18 @@ import { fixture, adoptFixture } from "../test-support";
 import { OidcAuth, sessionHash } from "./auth";
 import { transaction } from "../database";
 import { RuntimeIdentityAuthority } from "../jobs/identity";
-import { effectiveAccess } from "../access/index";
+import { createVerifiedOidcDirectoryAdapter } from "../identity/adapters";
+import { initializeSessionPolicy } from "../identity/sessions";
+import { effectiveAccess, syncIdentity } from "../access/index";
 async function host() {
   const f = await fixture();
   const raw = "auth-order-" + f.workspaceId;
   await adoptFixture(f.pool, f.workspaceId);
-  let providerStatus = 200, responseDelay = 0;
+  let providerStatus = 200, responseDelay = 0, groups = ["editor"];
   const provider = createServer((_req, res) => {
     res.statusCode = providerStatus;
     res.setHeader("content-type", "application/json");
-    setTimeout(() => res.end(JSON.stringify({ sub: "editor", groups: ["editor"] })), responseDelay);
+    setTimeout(() => res.end(JSON.stringify({ sub: "editor", groups })), responseDelay);
   }).listen(0, "127.0.0.1");
   await once(provider, "listening");
   const issuer = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
@@ -39,6 +41,9 @@ async function host() {
   } as IncomingMessage;
   return {
     f,
+    config,
+    issuer,
+    setGroups: (value: string[]) => { groups = value; },
     setProviderDelay: (ms: number) => { responseDelay = ms; config.timeout = 0.08; },
     setTransport: (transport: typeof fetch) => { config[oidc.customFetch] = transport as NonNullable<typeof config[typeof oidc.customFetch]>; },
     setProviderStatus: (value: number) => { providerStatus = value; },
@@ -203,3 +208,187 @@ test("temporary UserInfo unavailability preserves the session and its grant unti
     await h.close();
   }
 });
+
+/** Two independent browser sessions of the same human share one directory projection. */
+async function competingSessions() {
+  const h = await host();
+  const gates = new Map<
+    number,
+    {
+      minted: ReturnType<typeof deferred>;
+      resume: ReturnType<typeof deferred>;
+      at: number;
+    }
+  >();
+  let calls = 0;
+  const provider = createVerifiedOidcDirectoryAdapter({
+    issuer: h.issuer,
+    allowLoopbackHttp: true,
+  });
+  const auth = new OidcAuth(
+    h.f.pool,
+    h.config,
+    "http://localhost",
+    h.f.workspaceId,
+    { editor: "editor", reader: "reader" },
+    {
+      directoryProof: async (subject, info) => {
+        const proof = await provider(subject, info);
+        const gate = gates.get(++calls);
+        if (gate) {
+          gate.at = Date.parse(proof.verifiedAt);
+          gate.minted.resolve();
+          await gate.resume.promise;
+        }
+        return proof;
+      },
+    },
+  );
+  const principalId = await syncIdentity(h.f.pool, {
+    issuer: h.issuer,
+    subject: "editor",
+  });
+  const binding = {
+    principalId,
+    workspaceId: h.f.workspaceId,
+    sessionId: sessionHash(h.raw + "-first"),
+  };
+  const req = (suffix: string) =>
+    ({
+      headers: { cookie: "akh_session=" + h.raw + suffix },
+      url: "/api/v1/pages",
+    }) as IncomingMessage;
+  await h.f.pool.query(
+    "INSERT INTO access_team_members(team_id,principal_id,role) SELECT namespace_id,$2,'member' FROM access_spaces WHERE workspace_id=$1",
+    [h.f.workspaceId, principalId],
+  );
+  await h.f.pool.query(
+    "INSERT INTO access_grants(id,workspace_id,principal_id,role) VALUES($1,$2,$3,'write')",
+    [h.f.workspaceId + "-grant", h.f.workspaceId, principalId],
+  );
+  for (const suffix of ["-first", "-second"]) {
+    const sessionId = sessionHash(h.raw + suffix);
+    await h.f.pool.query(
+      "INSERT INTO runtime_sessions(id,workspace_id,principal_id,csrf,expires_at,subject,access_token) VALUES($1,$2,$3,'csrf',now()+interval '1 hour','editor','editor')",
+      [sessionId, h.f.workspaceId, principalId],
+    );
+    await initializeSessionPolicy(h.f.pool, { ...binding, sessionId });
+  }
+  return {
+    ...h,
+    auth,
+    binding,
+    principalId,
+    first: req("-first"),
+    second: req("-second"),
+    proofCount: () => calls,
+    sessionCount: async () =>
+      (
+        await h.f.pool.query(
+          "SELECT 1 FROM runtime_sessions WHERE principal_id=$1",
+          [principalId],
+        )
+      ).rowCount,
+    hold(call: number) {
+      const gate = { minted: deferred(), resume: deferred(), at: 0 };
+      gates.set(call, gate);
+      return {
+        async wait() {
+          await gate.minted.promise;
+          // Cross a real clock tick before another request mints its proof.
+          while (Date.now() <= gate.at)
+            await new Promise((r) => setTimeout(r, 1));
+        },
+        release: gate.resume.resolve,
+      };
+    },
+    releaseAll() {
+      for (const gate of gates.values()) gate.resume.resolve();
+    },
+  };
+}
+test.each(["request", "execution"] as const)(
+  "a concurrent proof refresh preserves the older %s session and uses the new live role",
+  async (kind) => {
+    const h = await competingSessions();
+    const older = h.hold(1);
+    const delayed =
+      kind === "request"
+        ? h.auth.authenticate(h.first, false)
+        : h.auth.revalidateInteractiveGrant(h.binding);
+    try {
+      await older.wait();
+      h.setGroups(["reader"]);
+      expect(await h.auth.authenticate(h.second, false)).toMatchObject({
+        principalId: h.principalId,
+        identityRole: "reader",
+        role: "editor",
+      });
+      older.release();
+      await expect(delayed).resolves.toMatchObject({ identityRole: "reader" });
+      expect(h.proofCount()).toBe(3);
+      expect(await h.sessionCount()).toBe(2);
+      expect(
+        (
+          await h.f.pool.query(
+            "SELECT legacy_role_ceiling FROM runtime_sessions WHERE id=$1",
+            [h.binding.sessionId],
+          )
+        ).rows[0].legacy_role_ceiling,
+      ).toBe("reader");
+    } finally {
+      h.releaseAll();
+      await delayed.catch(() => {});
+      await h.close();
+    }
+  },
+);
+test("repeated concurrent supersession denies the request temporarily, bounds live checks and preserves both sessions", async () => {
+  const h = await competingSessions();
+  const older = h.hold(1),
+    retry = h.hold(3);
+  const delayed = h.auth.authenticate(h.first, false);
+  try {
+    await older.wait();
+    await h.auth.authenticate(h.second, false);
+    older.release();
+    await retry.wait();
+    await h.auth.authenticate(h.second, false);
+    retry.release();
+    await expect(delayed).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
+    expect(h.proofCount()).toBe(4);
+    expect(await h.sessionCount()).toBe(2);
+    expect(await h.auth.authenticate(h.first, false)).toMatchObject({
+      principalId: h.principalId,
+    });
+  } finally {
+    h.releaseAll();
+    await delayed.catch(() => {});
+    await h.close();
+  }
+});
+test.each(["denied-token", "expired-session"] as const)(
+  "a concurrent refresh cannot restore a %s",
+  async (reason) => {
+    const h = await competingSessions();
+    const older = h.hold(1);
+    const delayed = h.auth.authenticate(h.first, false);
+    try {
+      await older.wait();
+      await h.auth.authenticate(h.second, false);
+      if (reason === "denied-token") h.setProviderStatus(401);
+      else
+        await h.f.pool.query(
+          "UPDATE runtime_sessions SET expires_at=clock_timestamp() WHERE id=$1",
+          [h.binding.sessionId],
+        );
+      older.release();
+      await expect(delayed).resolves.toBeNull();
+      expect(await h.sessionCount()).toBe(1);
+    } finally {
+      h.releaseAll();
+      await delayed.catch(() => {});
+      await h.close();
+    }
+  },
+);

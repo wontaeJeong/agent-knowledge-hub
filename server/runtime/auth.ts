@@ -29,6 +29,7 @@ import {
 } from "../identity/sessions";
 import {
   syncDirectoryMemberships,
+  SupersededDirectoryProof,
   type GroupProof,
 } from "../identity/directory";
 import { createVerifiedOidcDirectoryAdapter } from "../identity/adapters";
@@ -87,6 +88,32 @@ export class OidcAuth {
     if (this.identityOptions.directoryProof)
       return this.identityOptions.directoryProof(subject, info, issuer);
     return this.defaultDirectoryProof?.(subject, info);
+  }
+  private async withSessionIdentity<T>(
+    row: { access_token: string; subject: string },
+    binding: InteractiveSessionBinding,
+    apply: (db: PoolClient, info: oidc.UserInfoResponse, role: Role) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const info = await oidc.fetchUserInfo(this.config, row.access_token, row.subject);
+      const role = this.role(info);
+      const proof = await this.directoryProof(row.subject, info);
+      try {
+        return await identityTransaction(this.pool, async (db) => {
+          await this.acceptVerifiedIdentity(db, binding, row.subject, proof);
+          await db.query(
+            "UPDATE runtime_sessions SET legacy_role_ceiling=$2,legacy_verified_at=clock_timestamp() WHERE id=$1",
+            [binding.sessionId, role],
+          );
+          return apply(db, info, role);
+        });
+      } catch (error) {
+        if (!(error instanceof SupersededDirectoryProof)) throw error;
+        // A concurrent session committed a newer proof. Fetch live claims again
+        // outside the rolled-back transaction; never apply the older role or groups.
+        if (attempt > 0) throw Error("AUTH_BACKEND_UNAVAILABLE", { cause: error });
+      }
+    }
   }
   private async acceptVerifiedIdentity(
     db: PoolClient,
@@ -278,27 +305,15 @@ export class OidcAuth {
         )
       ).rows[0];
       if (!row) throw Error("UNAUTHENTICATED");
-      const info = await oidc.fetchUserInfo(
-          this.config,
-          row.access_token,
-          row.subject,
-        ),
-        identityRole = this.role(info);
-      const proof = await this.directoryProof(row.subject, info);
-      const current = await identityTransaction(this.pool, async (db) => {
-        await this.acceptVerifiedIdentity(db, binding, row.subject, proof);
-        await db.query(
-          "UPDATE runtime_sessions SET legacy_role_ceiling=$2,legacy_verified_at=clock_timestamp() WHERE id=$1",
-          [binding.sessionId, identityRole],
-        );
-        return this.executionSession(db, binding, true);
+      const snapshot = await this.withSessionIdentity(row, binding, async (db, _info, identityRole) => {
+        const current = await this.executionSession(db, binding, true);
+        return {
+          role: current.role,
+          identityRole,
+          csrfHash: sessionHash(current.row.csrf),
+          subjectHash: sessionHash(current.row.subject),
+        };
       });
-      const snapshot = {
-        role: current.role,
-        identityRole,
-        csrfHash: sessionHash(current.row.csrf),
-        subjectHash: sessionHash(current.row.subject),
-      };
       if (
         binding.snapshot &&
         Object.keys(snapshot).some(
@@ -650,14 +665,6 @@ export class OidcAuth {
     if (!row.rowCount) return null;
     const s = row.rows[0];
     try {
-      // Live UserInfo makes IdP outages, disabled accounts and group removal fail closed.
-      const info = await oidc.fetchUserInfo(
-        this.config,
-        s.access_token,
-        s.subject,
-      );
-      const identityRole = this.role(info);
-      const proof = await this.directoryProof(s.subject, info);
       const selected = req.headers["x-space-id"];
       if (
         selected !== undefined &&
@@ -671,12 +678,7 @@ export class OidcAuth {
         workspaceId,
         principalId: s.principal_id,
       };
-      return await identityTransaction(this.pool, async (db) => {
-        await this.acceptVerifiedIdentity(db, binding, s.subject, proof);
-        await db.query(
-          "UPDATE runtime_sessions SET legacy_role_ceiling=$2,legacy_verified_at=clock_timestamp() WHERE id=$1",
-          [binding.sessionId, identityRole],
-        );
+      return await this.withSessionIdentity(s, binding, async (db, info, identityRole) => {
         let role: Role = "reader";
         let spaceRole: SpaceRole | null = null,
           personal = false,
