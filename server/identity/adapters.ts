@@ -104,6 +104,8 @@ export function signedDirectoryAuthority(config: {
         redirect: "error",
         signal: AbortSignal.timeout(5000),
       });
+      if (response.status === 408 || response.status === 429 || response.status >= 500)
+        throw Error("AUTH_BACKEND_UNAVAILABLE");
       if (
         !response.ok ||
         (response.url && response.url !== endpoint.href) ||

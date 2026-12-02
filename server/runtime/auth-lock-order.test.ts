@@ -6,14 +6,17 @@ import { Client } from "pg";
 import { fixture, adoptFixture } from "../test-support";
 import { OidcAuth, sessionHash } from "./auth";
 import { transaction } from "../database";
+import { RuntimeIdentityAuthority } from "../jobs/identity";
 import { effectiveAccess } from "../access/index";
 async function host() {
   const f = await fixture();
   const raw = "auth-order-" + f.workspaceId;
   await adoptFixture(f.pool, f.workspaceId);
+  let providerStatus = 200, responseDelay = 0;
   const provider = createServer((_req, res) => {
+    res.statusCode = providerStatus;
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ sub: "editor", groups: ["editor"] }));
+    setTimeout(() => res.end(JSON.stringify({ sub: "editor", groups: ["editor"] })), responseDelay);
   }).listen(0, "127.0.0.1");
   await once(provider, "listening");
   const issuer = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
@@ -36,6 +39,9 @@ async function host() {
   } as IncomingMessage;
   return {
     f,
+    setProviderDelay: (ms: number) => { responseDelay = ms; config.timeout = 0.08; },
+    setTransport: (transport: typeof fetch) => { config[oidc.customFetch] = transport as NonNullable<typeof config[typeof oidc.customFetch]>; },
+    setProviderStatus: (value: number) => { providerStatus = value; },
     auth,
     req,
     raw,
@@ -154,6 +160,46 @@ test("transient database deadlock fails closed without discarding a valid sessio
     ).toBe(1);
   } finally {
     Client.prototype.query = original;
+    await h.close();
+  }
+});
+
+test("temporary UserInfo unavailability preserves the session and its grant until definitive denial", async () => {
+  const h = await host();
+  const id = sessionHash(h.raw);
+  const credential = "query-" + h.f.workspaceId;
+  const identity = new RuntimeIdentityAuthority(h.f.pool, {
+    revalidateInteractiveGrant: (binding) => h.auth.revalidateInteractiveGrant(binding),
+    assertInteractiveGrant: (db, binding) => h.auth.assertInteractiveGrant(db, binding),
+  });
+  try {
+    const session = await h.auth.authenticate(h.req);
+    const authorization = h.auth.requestGuard(h.req, session!);
+    const ctx = { ...h.f.editor, authorization };
+    const binding = await identity.prepareSession(ctx);
+    await h.f.pool.query("INSERT INTO access_credentials(id,hash,principal_id,workspace_id,actions,expires_at) VALUES($1,$1,'editor',$2,ARRAY['knowledge.read'],now()+interval '20 minutes')", [credential, ctx.workspaceId]);
+    await h.f.pool.query(`INSERT INTO runtime_execution_grants(credential_id,workspace_id,principal_id,operation,payload_hash,page_ids,source_ids,parent_session_id,parent_session_snapshot,request_key,timeout_ms,created_at,expires_at)
+      VALUES($1,$2,'editor','query','hash','{}','{}',$3,$4,'query-onboarding',3600000,now(),now()+interval '20 minutes')`, [credential, ctx.workspaceId, id, binding.snapshot]);
+    h.setProviderStatus(503);
+    const child = { principalId: "editor", workspaceId: ctx.workspaceId, credentialId: credential };
+    await expect(identity.refresh(child)).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
+    await expect(h.auth.authenticate(h.req)).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
+    h.setProviderStatus(200);
+    await expect(identity.refresh(child)).resolves.toBeUndefined();
+    expect(await h.auth.authenticate(h.req)).toMatchObject({ principalId: "editor" });
+    h.setTransport(async () => { throw new TypeError("fetch failed", { cause: Object.assign(Error(), { code: "ENOTFOUND" }) }); });
+    await expect(h.auth.authenticate(h.req)).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
+    h.setTransport(fetch);
+    h.setProviderDelay(160);
+    await expect(h.auth.authenticate(h.req)).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
+    h.setProviderDelay(0);
+    expect(await h.auth.authenticate(h.req)).toMatchObject({ principalId: "editor" });
+    h.setProviderStatus(401);
+    expect(await h.auth.authenticate(h.req)).toBeNull();
+    expect((await h.f.pool.query("SELECT g.revoked AS grant_revoked,c.revoked FROM runtime_execution_grants g JOIN access_credentials c ON c.id=g.credential_id WHERE c.id=$1", [credential])).rows[0])
+      .toEqual({ grant_revoked: true, revoked: true });
+    expect((await h.f.pool.query("SELECT 1 FROM identity_events WHERE operation='session.invalidate' AND target_id=$1", [id])).rowCount).toBe(1);
+  } finally {
     await h.close();
   }
 });

@@ -1,3 +1,4 @@
+import { identityUnavailable } from "../identity/availability";
 import { acquireSharedMutationGate } from "../operations/gate";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -17,6 +18,7 @@ import type {
 import {
   assertSessionPolicy,
   defaultSessionPolicy,
+  identityEvent,
   identityTransaction,
   initializeSessionPolicy,
   invalidateSessionBindings,
@@ -139,7 +141,10 @@ export class OidcAuth {
           [id, principalId ?? null],
         )
       ).rows[0];
-      if (row) await invalidateSessionBindings(db, row.principal_id, [id]);
+      if (row) {
+        await invalidateSessionBindings(db, row.principal_id, [id]);
+        await identityEvent(db, row.principal_id, "session.invalidate", id);
+      }
     });
   }
   requestGuard(req: IncomingMessage, expected: Session) {
@@ -305,7 +310,7 @@ export class OidcAuth {
         throw Error("UNAUTHENTICATED");
       return snapshot;
     } catch (error) {
-      if (transientDatabaseFailure(error))
+      if (transientDatabaseFailure(error) || identityUnavailable(error))
         throw Error("AUTH_BACKEND_UNAVAILABLE", { cause: error });
       await this.discardSession(binding.sessionId, binding.principalId);
       throw Error("UNAUTHENTICATED");
@@ -379,7 +384,8 @@ export class OidcAuth {
         if (snapshot.role !== input.grant_role || snapshot.role === "reader")
           throw Error("AUTHORIZATION_REQUIRED");
         binding.snapshot = snapshot;
-      } catch {
+      } catch (error) {
+        if (identityUnavailable(error)) throw error;
         throw Error("AUTHORIZATION_REQUIRED");
       }
     };
@@ -637,7 +643,7 @@ export class OidcAuth {
         [sessionHash(raw)],
       )
       .catch((error) => {
-        if (transientDatabaseFailure(error))
+        if (transientDatabaseFailure(error) || identityUnavailable(error))
           throw Error("AUTH_BACKEND_UNAVAILABLE", { cause: error });
         throw error;
       });
@@ -738,7 +744,7 @@ export class OidcAuth {
         };
       });
     } catch (error) {
-      if (transientDatabaseFailure(error))
+      if (transientDatabaseFailure(error) || identityUnavailable(error))
         throw Error("AUTH_BACKEND_UNAVAILABLE", { cause: error });
       await this.discardSession(sessionHash(raw), s.principal_id);
       return null;
