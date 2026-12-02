@@ -1,5 +1,6 @@
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { ReviewComparison } from "./ReviewComparison";
+import { AuthorityDetails, type AuthorityComparison } from "./AuthorityPolicy";
 import { Home } from "./convenience/Home";
 import { MyTasks } from "./convenience/MyTasks";
 import { DocumentComposer } from "./convenience/DocumentComposer";
@@ -85,6 +86,7 @@ interface PublishedPage {
   replacementId?: string | null;
 }
 interface ChangeSet {
+  authorityComparisons?: AuthorityComparison[];
   reviewFeedback?: { reason: string; recordedBy: string; recordedAt: string };
   evolutionReason?: string;
   candidates?: {
@@ -1882,6 +1884,9 @@ function OperationalWorkspace({
                                 ))}
                               </ul>
                             )}
+                            {c.authorityComparisons && (
+                              <AuthorityDetails items={c.authorityComparisons} />
+                            )}
                             {!!c.candidates?.length && (
                               <details>
                                 <summary>
@@ -1953,7 +1958,8 @@ function OperationalWorkspace({
                                 c.proposedBy !== identity.principalId) && (
                                 <div className="op-actions">
                                   <Button
-                                    disabled={busy || c.status !== "pending"}
+                                    disabled={busy || c.status !== "pending" ||
+                                      c.authorityComparisons?.some((item) => item.needsHumanProposal && !item.humanExceptionReason)}
                                     onClick={() =>
                                       perform(async () => {
                                         await api.post(

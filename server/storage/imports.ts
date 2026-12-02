@@ -602,6 +602,7 @@ export class ImportWorkflow {
         {
           expectedStateHash: digest(prepared.state),
           versionMetadataPlans: prepared.metadataPlans,
+          producer: { kind: "import", principalId: ctx.principalId },
           inputEnvelope: prepared.envelope,
           dependencyIds: prepared.dependencies,
           onCreated: async (db, result) => {

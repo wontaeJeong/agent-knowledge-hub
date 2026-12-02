@@ -4,6 +4,14 @@
 
 릴리스 04. 분리된 합성 자격으로 기존 배포 가드의 거부와 Job의 웹 Secret 참조를 재현했다. 임시 DB를 별도 생성하여 기존 앱 소유권과 확장 소유권을 구분해 이관했고, 전용 migration·백업·복구와 웹 CRUD 역할을 시험했다. 웹에서 백업 PVC도 마운트하고 있어 해당 mount를 제외하는 회귀의 실패를 먼저 확인했다. 전체 운영 경로에서의 자격 회전은 미실행이다. [역할별 검증](../scripts/k8s/database-roles-smoke.sh)
 
+### 2026-12-02 — 답변 신고 처리 권한과 과거 신고의 재검토
+- 맥락·영향: QNA-008 독립 리뷰에서 미이관 독자의 조회용 분류 권한으로 처리 경로가 열리고, 검토자 자격 철회가 기존 배정에 반영되지 않는 문제를 발견했다. 전체 답변 지문을 재사용해 다른 발행 후 처리가 막혔고 충돌 제안은 교체할 수 없었다.
+- 조치: 이관 여부에 맞는 처리 권한과 현재 담당·검토 자격을 확인한다. 기존 신고의 원래 독자 및 고정 버전·원본의 현재 권한을 검사하고 충돌·기각된 제안의 대체를 허용한다.
+- 검증: 수정 전 PostgreSQL/HTTP 인수 시험으로 각 실패를 재현했다. 수정 후 legacy-compatibility, feedback-routing, questions/service 3파일 30건이 통과했다.
+
+- 통합 확인: 열려 있는 #86의 마이그레이션 149와 초기 번호가 겹쳐 본 PR을 150으로 이동했다. 체크섬 충돌을 피하도록 열린 PR의 SQL 변경까지 대조했다.
+- 환경 검증: 로컬 디스크가 소진되어 테스트 PostgreSQL이 중단됐다. 해당 클러스터의 WAL 복구 후 영향받은 2파일 28건이 통과했고 GitHub의 전체 PostgreSQL 회귀도 통과했다.
+
 ### 2026-12-02 — 인용과 Lint 완료 후 결과 소실
 
 - 릴리즈 검토 07의 기존 경로에서 공통 갱신이 인용 본문과 Lint 결과를 지웠다. 새 회귀 3개가 모두 실패했다. 실제 앱과 동일한 StrictMode로 지속 작업을 시험하자 효과 재실행 때 이미 중단된 AbortController를 재사용하는 오류도 재현됐다.
@@ -33,6 +41,10 @@
 - 실행 계획 첫머리와 C8·C7 종료 기록이 이미 병합된 PR을 대기로 표시했다. first-parent 병합 커밋을 대조해 종료 기록을 바로잡고 C12의 최종 리뷰·CI 확인을 열린 상태로 남겼다. [연결 인수 결과](ui-validation/2026-11-18-convenience-acceptance/README.md)
 
 
+### 2026-12-02 — 일시적 IdP 실패로 부모 세션이 폐기됨
+
+릴리즈 06 합성 UserInfo가 503을 반환하자 실행 grant 재검사가 영구 미인증으로 끝났다. OIDC와 백그라운드 래퍼가 공급자 거절과 네트워크 장애를 같은 폐기 경로로 보냈다. 일시 장애의 요청을 거부하고 세션 수명을 보존하도록 두 경계를 수정했다. 503·시간 초과 뒤 복구된 동일 부모와 grant, 뒤이은 401과 자격 폐기·감사 기록, 미발행 상태의 예약 재시도와 편입 preflight 재시도를 격리 환경에서 확인했다. 디렉터리 연속 응답 시험에서 이전 요청 JSON이 뒤 요청에 누적된 fixture 오류도 요청별 초기화 후 재검증했다. 독립 검토에서 같은 장애 25건의 반복 조회로 다음 예약이 밀릴 수 있음을 발견해 별도 재시도 시각을 저장하고, DNS ENOTFOUND와 적체 회복을 회귀로 추가했다. 시험용 transport 타입 검사 오류도 수정해 전체 검사를 다시 통과했다. 사내 장애 사례는 별도 인수 대상이다.
+
 ### 2026-11-18 — C12 모델 장애 시점과 댓글 위치 단언
 
 - 첫 브라우저 실행은 수신함에서 댓글 본문을 확인했지만 ID를 query에서 읽어 null을 남겼다. 기존 댓글 URL은 `#comment-ID`를 사용한다. 하네스가 실제 hash와 해당 요소의 정확한 본문을 함께 검증하도록 고쳤다.
@@ -42,6 +54,10 @@
 ### 2026-12-02 — 팀 원본 공개 요청의 최종 독자 확인 (릴리즈 03)
 
 기존 비관리자 작성자 화면은 본인만 독자로 표시했고 이전 검토자를 요청에 남겼다. 입력을 읽을 수 없는 팀원과 철회 후 승인을 포함한 DB 시험, 검토자를 바꾸는 화면 시험을 고정했다. 회귀는 수정 뒤 통과했다. 공간·원본 범위가 같아야 하는 제약과 발행 전 별도 승인을 유지한다.
+
+### 2026-12-02 — 서버 런타임 파일 누락과 이미지 회귀 검사
+
+릴리스 01. 분리된 PostgreSQL에서 수정 전 최종 이미지의 마이그레이션이 DB 접근 전에 `ERR_MODULE_NOT_FOUND`로 종료됐다. 최종 stage가 서버에서 쓰는 운영 그래프·평가 모듈과 진입 경로 상수를 누락했고 기존 CI는 정적 이미지 HTTP만 검사했다. 이미지와 실제 시작 명령을 CI에 연결했다. 최초 로컬 시험은 Colima에 공유되지 않은 임시 경로의 TLS fixture 때문에 실패해 이미 공유된 작업공간의 이웃 경로에서 생성·정리하도록 바꿨다. Docker에서 빈 DB와 v147 이관·인증 읽기를 통과했다. 운영 registry digest 인수는 남아 있다.
 
 ### 2026-11-18 — 같은 저장 보기 예시를 다시 선택하면 폐기한 입력이 남음
 
@@ -86,6 +102,10 @@
 - 법정 보류 중에 소유자 삭제가 성공했다. 일반 변경 경로가 법정 보류를 확인하지 않아 기존 자유 입력을 잃을 수 있었다. 소유자와 기준 revision을 검사한 뒤 같은 트랜잭션에서 보류를 확인한다. 실제 PostgreSQL에서 일반 삭제와 전체 공간 법정 삭제가 모두 거부되고, 보류 해제 후 정의와 영수증이 제거됐다.
 - 개인 목록에 저장 보기 링크를 중복해서 추가하면서 기존 문서 링크 순서와 초점 회복 테스트 12개가 실패했다. 개인 목록의 기존 마크업을 복원하고 PersonalLibrary의 섹션 분기로 연결했다. 전체 프런트엔드 회귀 554개가 통과했다.
 - 상위 문서 권한 테스트가 정본 열 대신 메타데이터 JSON에 부모를 넣어 계층을 만들지 못했다. 실제 `workflow_document_state.parent_id`로 부모·자식을 연결한 뒤 권한 회수 전 1건, 회수 후 0건을 확인했다. 초기 DTO 유니언과 테스트 Promise 타입 오류도 명시적 명령 구분과 fixture 응답 타입으로 고쳤다.
+
+### 2026-12-02 — STG 희망 이미지와 복원 디렉터리 잔존
+
+릴리스 05. 기존 승격 조건은 STG 희망 이미지만 읽어 실패 세대를 구분하지 못했고 verify-restore는 정상 검증 후 DB만 정리하고 복원 파일을 남겼다. 세대·업무 읽기·독립 복원 근거를 연결하고 평문 전체를 기본 정리한다. 첫 훈련 시 합성 독자의 membership 누락이 FK에 거절됐고, 기본 16GiB 평문 예산은 로컬 여유 용량 가드에 거절됐다. 실제 membership을 먼저 생성하고 작은 fixture에 32MiB 한도를 명시한 후 두 DB 클러스터에서 성공했다. 초기 승격 가드에서 RPO 15분을 복원 훈련에도 적용한 오류는 2시간 복원·별도 새 사본 회귀로 수정했다. 사이트별 담당자 훈련과 독립 보관 경로 검증은 남는다.
 
 ### 2026-11-18 — PR 76 PostgreSQL 전체 CI의 20분 한도
 
@@ -146,6 +166,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 
 - Final self-review reproduced async identity-refresh revocation returning stale induced-ID metadata in restore preview and exact review detail, each RED2. Only idempotent preview and read-only exact-detail projections now repeat under current canonical authorization after refresh; business mutations are never replayed. Six affected native files49 and final fullcheck494/48/16/41/251/types/build/smoke pass. The preceding eight files134 are carried separately, not claimed as one current183 run. Fresh final four-config capture supersedes earlier round1 screenshots/source hashes; original intermediate evidence remains preserved.
 
+### 2026-12-02 업무 효과를 판단하는 입력과 독립 근거
+
+기존 회귀는 정답 문자열과 인용 일치를 검사했으며 의미 지지와 후속 업무 성공률은 미측정이었다. 해당 실행이 조직 효과로 집계되지 않도록 사전에 과제와 판정자를 고정하고 사후 판정표의 인용·해시·배정 수를 대조한다. 미실행·누락·비용 미측정·안전 실패 회귀를 확인했다. 실제 사내 판정은 보류한다.
+
 ### 2026-12-02 — 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
 
 첫 합성 PNG가 실제 업로드의 이미지 검사에서 415로 거절되어 왕복이 시작되지 않았다. sharp로 유효한 정적 PNG를 생성하고 두 차례 왕복했다. 구문 검사의 heading 타입을 좁힌 뒤 TypeScript 검사와 전체 대상 통합 시험을 재실행했다.
@@ -158,6 +182,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - Final c8-r1-final-check and c8-r1-final-native exit0:494/48/16/41/251/types/build/smoke and14files183. Four fresh browser configurations pass20PNG with actual canonical HTTP/PG restore preview/reviewer approval/publication and existing C8 flows. Earlier logs remain historical and are not counted as current. Production/OS IME/quality acceptance and existing chunk warning remain; controller rereview pending.
 
 
+
+### 2026-12-02 — 공통 대화상자 키보드 초점과 복귀 (릴리즈 17)
+
+릴리즈 검토 17의 공통 Modal에는 포커스 관리가 없었지만 데모 App 자체에 전역 키 처리기가 있었다. Chromium에서 기존 모달이 브라우저의 모달 레이어에 진입하지 않는 것을 확인했다. 공통 컴포넌트에서 처리한 뒤 실제 두 화면 폭에서 초점 순환과 복귀를 검증했다. 브라우저 접근성 트리 검사로 물리 보조기기 인수를 대체하지 않았다. 운영 미리보기의 효과를 옮기는 중 이전 정리 코드 일부가 남아 최초 전체 검사에서 파싱 오류가 발생했다. 잔여 코드를 제거한 뒤 전체 검사를 다시 실행했다.
 
 ### 2026-11-18: C8 references, final authorization and answer clock
 
@@ -188,6 +216,15 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - native RED5(목록2/fence3)를 확인하고 기존 GET의 bounded continuation/exact lookup 및 기존 fence 적용으로 수정했다. 초기 경계 시험은 Vitest에서 제거된 test(name,fn,options) signature, LegacyAccessService import, 수십 실제 요청의 기본5초 budget으로 실패했다. options 위치·canonical index import·해당 다량 요청 시험만30/60초로 정정했다. 실패 로그 c6-finalwave-*를 보존하며 no-tests/type failure를 GREEN으로 세지 않는다.
 - 첫 실제 capture는 Next의 native disabled blur가 body로 이동한 뒤 focus 복구를 놓쳤다. JSDOM은 disabled button.blur도 무시하여 첫 재현 fixture가 실패했고, 실제 Chromium blur를 enabled→blur→disabled로 명시 모사해 의도한 null-focus RED를 확인했다. pending 중 새로운 outside focus/pointer/window blur/pagehide만 취소하고 current DOM queue로 복구하도록 수정했다. empty는 통과했지만 stale-error focus는 추가 RED였고 같은 경계로 보완했다. focus 없는 programmatic click/disabled 외부 input을 의도로 취급한 fixture도 실제 focusable 외부 버튼과 선행 focus로 바로잡았다.
 - 중간 fullcheck424/native249는 첫 capture 이전 bytes다. 실제 focus 제품 변경 후 client26/fullcheck429를 다시 검증했으며 backend 동일249는 반복하지 않았다. 실제 final capture/runtime/manifest/cleanup과 현재 최종 숫자는 evidence/report에 별도 확정한다. 합성 실행은 운영/품질 인수를 뜻하지 않는다.
+
+### 2026-12-02 — 릴리즈 18 제안 입력 고정과 정련 조회·보존 호환
+
+- 최초 재판정이 모든 스냅숏을 사용해 기존 문서의 근거가 선택된 반증에 섞였다. 변경집합에 실제 선택 집합을 고정했다. 여러 등급이 함께 인용되면 약한 반증도 별도 검토한다.
+- 초기 UI의 정련 문서 형식이 고정 버전 DTO와 달라 타입 검사가 실패했다. 기존 요약·전체 형식을 모두 수용했다. 최초 수동 예외 시험은 승인 대기안과 충돌했다. 기존 반려 절차를 거쳐 실제 편집 제안 경로를 사용한다.
+- 독립 검토에서 같은 원본 ID의 v2 분류가 이전 v1 분류 조회를 가리는 경우가 확인됐다. 고정된 해시별 최신 판정과 발행 당시 원본 스냅숏을 사용한다. 합성 원본 두 버전/재분류와 약한 새 판본의 제안 거절을 실제 DB에서 검사한다.
+- 이력이 없는 초기 문서에서는 현재 원본의 새 등급이 과거 등급처럼 표시되고 동급 제안이 승격될 수 있었다. 서로 다른 두 판본을 실제 DB에서 대조하고, 발행 스냅숏이 없는 기준에는 현재 참조 표시와 최상위 이외 근거의 별도 사람 검토를 적용했다.
+- 정련의 기존 authority 문자열과 같은 이름을 써서 시점별 조회에서 새 근거 등급이 가려졌다. evidenceAuthority로 분리하고 기존 검토 후보 값과 새 이력의 동시 보존을 검사한다.
+- 새 테이블이 보존 인벤토리의 분류에 빠져 예약 발행·삭제 통합 시험이 실패했다. 두 테이블과 비공개 문구의 해시 투영, 법정 삭제 처리를 추가했다. [검사 범위와 한계](ui-validation/2026-12-02-domain-authority/README.md)
 
 ### 2026-12-02 — 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
 
@@ -299,6 +336,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 조치: LIF-004/005·VER-012 기준으로 휴지통·유예·현재 권한 복구·경로 충돌·주기 보존 실행을 설계에 포함했다. 삭제/복구 fence는 관련 신규 호스트 경로보다 먼저 연결한다.
 - 환경: 네이티브 worktree 목록/생성 도구가 연결 오류를 반환해 기존 main을 fetch/fast-forward한 뒤 `/private/tmp`의 격리 Git worktree를 생성했다. 기존 작업은 변경하지 않았다.
 - 검증/상태: 문서 링크와 diff 형식 확인. 설계 검토 대기이며 제품 구현·동작 검증 완료가 아니다.
+
+### 2026-12-02 — 검색·문서 경로의 부가 조회 장애
+
+릴리즈 13 인증 경로 회귀에서 검색·고정/현재 문서와 발행 목록이 작업 조회 503에 막혔다. 선택기만 실패한 상태에서 본문, 검색 및 공간 목록 재시도를 별도로 검증했다. 기존 발행 목록 회귀 중 모델 장애가 목록을 막는다는 이전 기대와 라우트 전환 뒤 갱신이 없다는 가정을 새 계약에 맞춰 고쳤다. 지연된 이전 응답·권한 거절·세션 종료·공간 전환 회귀를 포함한 전체 검사가 통과했다.
 
 ### 2026-11-14 — 과거 구현 설명과 현재 코드의 불일치
 - 맥락: 요구사항 251개와 현재 서버/화면 경로의 정적 대조.
@@ -786,6 +827,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 실제 제약과 열을 확인한 뒤 권한·설치·manifest·수집기 설정 제어 메타데이터로 한정하고 정확한 열/타입/nullability와 제품 자원 FK를 검사한다. 미래 본문 열이나 자원 FK 추가는 다시 차단한다. 합성 DB RED→GREEN 및 기존 삭제·보존 회귀를 실행했으며 운영 자료는 사용하지 않았다.
 
 
+
+### 2026-12-02 — 요약 목록의 대체 문서와 삭제 원장
+
+릴리즈 10과 19를 합친 뒤 과거 버전의 원본이 삭제 원장에 올라 있어도 기존 ACL이 남는 동안 요약에 대체 문서 ID가 표시됐다. 같은 시나리오에서 수정 전 회귀가 실패했다. 본문 없는 권한 계보를 공통 삭제 원장 판정에 전달하고, 미리보기·검색과 검토의 버전별 본문 요청을 구분한다.
 
 ### 2026-11-14 — 삭제 복구 후 기존 역할 권한 재노출
 - P5/P7 통합에서 전체 공간 삭제·서명 원장 재생이 기존 역할 증거와 수집기 연결을 철회하지 않았다. 행 상태만으로 결함을 단정하지 않고, 오래된 미이관 공간의 실제 검증 세션·canonical 권한과 원본 생성 경로로 복구 재생 뒤 새 원본이 작성됨을 합성 DB에서 재현했다. 초기 검사에서 임시 경로 realpath 누락으로 저장소 오류가 발생해 정정했다.
@@ -1357,18 +1402,6 @@ Ruling: update only those four expected names, retaining strict full-list equali
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
 
-### 2026-12-02 지속 부하의 배정 수와 결과 해석
-
-기존 하네스를 피크 모드로 실행하더라도 일정한 20회만 실행돼 동시성 비교를 할 수 없었다. 시작 시 허용 프로필과 시간을 확인하고 실제 쓰기 누계와 요청 수를 대조한다. 기본 20건·피크 80건·120초 지속 시험 6,584건의 쓰기가 각각 배정과 일치했다. 환경 전체 처리량과 장시간 안정성은 추가 측정이 필요하다.
-
-### 2026-12-02 — 검색·문서 경로의 부가 조회 장애
-
-릴리즈 13 인증 경로 회귀에서 검색·고정/현재 문서와 발행 목록이 작업 조회 503에 막혔다. 선택기만 실패한 상태에서 본문, 검색 및 공간 목록 재시도를 별도로 검증했다. 기존 발행 목록 회귀 중 모델 장애가 목록을 막는다는 이전 기대와 라우트 전환 뒤 갱신이 없다는 가정을 새 계약에 맞춰 고쳤다. 지연된 이전 응답·권한 거절·세션 종료·공간 전환 회귀를 포함한 전체 검사가 통과했다.
-
-### 2026-12-02 — 요약 목록의 대체 문서와 삭제 원장
-
-릴리즈 10과 19를 합친 뒤 과거 버전의 원본이 삭제 원장에 올라 있어도 기존 ACL이 남는 동안 요약에 대체 문서 ID가 표시됐다. 같은 시나리오에서 수정 전 회귀가 실패했다. 본문 없는 권한 계보를 공통 삭제 원장 판정에 전달하고, 미리보기·검색과 검토의 버전별 본문 요청을 구분한다.
-
 ### 2026-12-02 검색 응답의 전체 공간 이중 산출
 
 CI의 검색·HTTP 통합 시험 세 건이 기본 5초 안에 끝나지 않았다. 새 회귀에서 인증이 있는 검색은 결과를 버릴 때도 전체 공간을 한 번 더 조회하는 것을 확인했다. 첫 조회에서는 권한만 확인하고 마지막 실시간 세션 검사 뒤에 목록·계보·페이지 경계를 한 번 구성한다. 서버 결과의 철회·커서·순서와 조회 호출 수를 함께 검증한다.
@@ -1376,3 +1409,7 @@ CI의 검색·HTTP 통합 시험 세 건이 기본 5초 안에 끝나지 않았�
 ### 2026-12-02 PostgreSQL HTTP 회귀의 실행 시간
 
 서로 다른 PR의 GitHub 회귀에서 영속 작업을 제출하고 실행한 뒤 재조회하는 한 시험이 Vitest 기본 5초 제한을 넘었다. 같은 코드의 로컬 DB 시험은 11건이 통과했다. 시험이 임시 HTTP 서버의 잔여 연결을 명시적으로 해제하고 거절 응답을 끝까지 읽도록 수정했다. 여러 실제 HTTP 요청과 DB 발행을 포함하는 이 시험의 제한은 15초로 설정한다. 2026-12-02의 실패 로그는 Actions 실행 46857842698 및 46859336066에 남아 있다.
+
+### 2026-12-02 지속 부하의 배정 수와 결과 해석
+
+기존 하네스를 피크 모드로 실행하더라도 일정한 20회만 실행돼 동시성 비교를 할 수 없었다. 시작 시 허용 프로필과 시간을 확인하고 실제 쓰기 누계와 요청 수를 대조한다. 기본 20건·피크 80건·120초 지속 시험 6,584건의 쓰기가 각각 배정과 일치했다. 환경 전체 처리량과 장시간 안정성은 추가 측정이 필요하다.
