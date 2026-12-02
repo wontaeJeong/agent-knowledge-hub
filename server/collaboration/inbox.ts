@@ -15,9 +15,11 @@ export const inboxTypes = [
   "job-succeeded",
   "job-failed",
   "access-decided",
+  "feedback-result",
 ] as const;
 export type InboxTarget =
-  | { kind: "document"; pageId: string }
+  | { kind: "document"; pageId: string; version?: number }
+  | { kind: "feedback" }
   | { kind: "comment"; pageId: string; commentId: string }
   | { kind: "review" | "job" | "access-request"; id: string };
 export interface InboxItem {

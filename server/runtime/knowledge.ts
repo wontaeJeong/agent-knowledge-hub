@@ -243,42 +243,41 @@ export class RuntimeService {
     return (await this.snapshot(ctx)).state.sources;
   }
   async pages(ctx: Context) {
-    await transaction(this.pool, ctx.workspaceId, (db) =>
-      authorizeManaged(db, ctx, "knowledge.read"),
-    );
-    const flags = (
-      await this.pool.query(
+    await ctx.authorization?.revalidate();
+    return transaction(this.pool, ctx.workspaceId, async (db) => {
+      await ctx.authorization?.assertSession(db);
+      await authorizeManaged(db, ctx, "knowledge.read");
+      const { state } = await this.view(db, ctx);
+      const visibleIds = new Set(state.pages.map((p) => p.id));
+      const flags = new Map((await db.query(
         "SELECT page_id,state,data FROM workflow_document_state WHERE workspace_id=$1",
         [ctx.workspaceId],
-      )
-    ).rows;
-    return (await this.snapshot(ctx)).state.pages.map((p) => ({
-      id: p.id,
-      title: p.title,
-      category: p.category,
-      summary: p.summary,
-      scope: p.scope,
-      version: current(p).number,
-      content: current(p).content,
-      ...(() => {
-        const f = flags.find((f) => f.page_id === p.id),
-          d = f?.data ?? {},
-          at = Date.now();
+      )).rows.map((row) => [row.page_id, row]));
+      const at = Date.now();
+      return state.pages.map((p) => {
+        const flag = flags.get(p.id);
+        const data = flag?.data ?? {};
         return {
-          lifecycle: f?.state ?? "active",
-          effectiveFrom: d.effectiveFrom ?? null,
-          replacementId: d.replacementId ?? null,
-          reviewDue: d.reviewDue ?? null,
-          reviewOverdue: !!d.reviewDue && Date.parse(d.reviewDue) < at,
+          id: p.id,
+          title: p.title,
+          category: p.category,
+          summary: p.summary,
+          scope: p.scope,
+          version: current(p).number,
+          content: current(p).content,
+          lifecycle: flag?.state ?? "active",
+          effectiveFrom: data.effectiveFrom ?? null,
+          replacementId: visibleIds.has(data.replacementId) ? data.replacementId : null,
+          reviewDue: data.reviewDue ?? null,
+          reviewOverdue: !!data.reviewDue && Date.parse(data.reviewDue) < at,
           currentRecommendation:
-            (!f || f.state === "active") &&
-            !d.replacementId &&
-            (!d.effectiveFrom ||
-              (Number.isFinite(Date.parse(d.effectiveFrom)) &&
-                Date.parse(d.effectiveFrom) <= at)),
+            (!flag || flag.state === "active") &&
+            !data.replacementId &&
+            (!data.effectiveFrom ||
+              (Number.isFinite(Date.parse(data.effectiveFrom)) && Date.parse(data.effectiveFrom) <= at)),
         };
-      })(),
-    }));
+      });
+    });
   }
   async changeset(ctx: Context, id: string) {
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw Error("NOT_FOUND");
@@ -311,6 +310,10 @@ export class RuntimeService {
         (r) =>
           !r.data.requestAuthorizationPending &&
           (r.data as Batch).snapshots.every((s) => ids.has(s.id)) &&
+          (r.data.authorityComparisons ?? []).every(
+            (c: { baseline: { id: string }[]; proposed: { id: string }[] }) =>
+              [...c.baseline, ...c.proposed].every((s) => ids.has(s.id)),
+          ) &&
           (
             (r.data as Batch & { contextDependencyIds?: string[] })
               .contextDependencyIds ?? []
@@ -331,15 +334,31 @@ export class RuntimeService {
         hash: r.hash,
         status: r.data.status,
         updates: r.data.updates,
-        ...(Array.isArray(r.data.versionMetadataChanges) ? {
-          restoreRelationChanges: r.data.versionMetadataChanges
-            .filter((p:{relationChanges?:{induced:string[]}}) => p.relationChanges?.induced.length)
-            .map((p:{pageId:string;relationChanges:{induced:string[]}}) => ({pageId:p.pageId,relationChanges:{induced:p.relationChanges.induced}})),
-        } : {}),
+        ...(Array.isArray(r.data.versionMetadataChanges)
+          ? {
+              restoreRelationChanges: r.data.versionMetadataChanges
+                .filter(
+                  (p: { relationChanges?: { induced: string[] } }) =>
+                    p.relationChanges?.induced.length,
+                )
+                .map(
+                  (p: {
+                    pageId: string;
+                    relationChanges: { induced: string[] };
+                  }) => ({
+                    pageId: p.pageId,
+                    relationChanges: { induced: p.relationChanges.induced },
+                  }),
+                ),
+            }
+          : {}),
         triage: r.triage ?? "untriaged",
         proposedBy: r.data.importAuthorId ?? r.data.proposedBy,
         ...(r.data.reviewFeedback
           ? { reviewFeedback: r.data.reviewFeedback }
+          : {}),
+        ...(r.data.authorityComparisons
+          ? { authorityComparisons: r.data.authorityComparisons }
           : {}),
         ...(r.data.candidates ? { candidates: r.data.candidates } : {}),
         ...(r.data.evolutionReason

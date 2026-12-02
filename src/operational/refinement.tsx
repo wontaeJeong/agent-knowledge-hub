@@ -1,3 +1,8 @@
+import {
+  AuthorityPolicyEditor,
+  AuthorityClaimSummary,
+  type ClaimAuthority,
+} from "./AuthorityPolicy";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, OperationalApi, pageItems, snapshotPath } from "./api";
 import { resolveJob, isJobReceipt } from "./jobs-client";
@@ -34,6 +39,7 @@ export interface EvidenceView {
   };
 }
 export interface ClaimView {
+  evidenceAuthority?: ClaimAuthority;
   id: string;
   pageId?: string;
   pageVersion?: number;
@@ -966,6 +972,7 @@ export function RefinementPanel({
                 {c.key ?? c.id} · {c.validation ?? "미검증"}
               </h4>
               <p>{c.value}</p>
+              {c.evidenceAuthority && <AuthorityClaimSummary authority={c.evidenceAuthority} />}
               <p>
                 문서 {c.pageId} v{c.pageVersion} ·{" "}
                 {c.validAtRequestedTime
@@ -1150,6 +1157,13 @@ export function RefinementPanel({
           })}
         </details>
       </section>
+      {canReview && !accessBlocked && (
+        <AuthorityPolicyEditor
+          api={api}
+          pages={availablePages}
+          sources={sources}
+        />
+      )}
       <section id="refinement-source-details" aria-label="정확한 원본">
         <h3>정확한 원본 · 현재 접근 재검사</h3>
         {canWrite && (

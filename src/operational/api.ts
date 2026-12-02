@@ -235,6 +235,8 @@ export class OperationalApi {
         MODEL_UNAVAILABLE:
           "모델을 사용할 수 없습니다. 설정과 작업 상태를 확인하세요.",
         MODEL_INVALID: "모델 출력 검증에 실패해 반영하지 않았습니다.",
+        AUTHORITY_REVIEW_REQUIRED:
+          "더 높은 권위의 기준이 있습니다. 반증을 별도 사람 수정 제안으로 검토하세요.",
         APPROVAL_STALE: "승인 기준이 변경되었습니다. 다시 검토하세요.",
         STALE_VERSION:
           "다른 변경이 반영되었습니다. 최신 버전에서 다시 제안하세요.",

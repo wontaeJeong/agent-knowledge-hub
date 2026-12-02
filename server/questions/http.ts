@@ -51,6 +51,7 @@ export async function handleQuestionRoute(
     if (route === "/search") return reply(await service.search(ctx, body));
     if (route === "/feedback")
       return reply(await service.reportFeedback(ctx, body), 201);
+    if (route === "/feedback/decision") return reply(await service.reports.act(ctx, body));
     const turn = route.match(/^\/threads\/([a-zA-Z0-9_-]{1,100})\/turns$/);
     if (turn) return reply(await service.submitTurn(ctx, turn[1], body), 202);
     const resume = route.match(
