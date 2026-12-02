@@ -12,7 +12,7 @@ export function identityUnavailable(error: unknown): boolean {
       || error.name === "TimeoutError") return true;
   const code = "code" in error ? error.code : undefined;
   if (typeof code === "string" && [
-    "OAUTH_TIMEOUT", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN",
+    "OAUTH_TIMEOUT", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND",
     "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT",
     "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
   ].includes(code)) return true;

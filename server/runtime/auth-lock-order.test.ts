@@ -40,6 +40,7 @@ async function host() {
   return {
     f,
     setProviderDelay: (ms: number) => { responseDelay = ms; config.timeout = 0.08; },
+    setTransport: (transport: typeof fetch) => { config[oidc.customFetch] = transport as NonNullable<typeof config[typeof oidc.customFetch]>; },
     setProviderStatus: (value: number) => { providerStatus = value; },
     auth,
     req,
@@ -186,6 +187,9 @@ test("temporary UserInfo unavailability preserves the session and its grant unti
     h.setProviderStatus(200);
     await expect(identity.refresh(child)).resolves.toBeUndefined();
     expect(await h.auth.authenticate(h.req)).toMatchObject({ principalId: "editor" });
+    h.setTransport(async () => { throw new TypeError("fetch failed", { cause: Object.assign(Error(), { code: "ENOTFOUND" }) }); });
+    await expect(h.auth.authenticate(h.req)).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
+    h.setTransport(fetch);
     h.setProviderDelay(160);
     await expect(h.auth.authenticate(h.req)).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
     h.setProviderDelay(0);

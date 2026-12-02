@@ -272,7 +272,7 @@ export class ScheduledPublicationService {
   async runDue() {
     const rows = (
       await this.pool.query(
-        "SELECT * FROM scheduled_publications WHERE status='scheduled' AND due_at<=clock_timestamp() ORDER BY (error_code IS NOT DISTINCT FROM 'AUTH_BACKEND_UNAVAILABLE'),due_at LIMIT 25",
+        "SELECT * FROM scheduled_publications WHERE status='scheduled' AND COALESCE(retry_at,due_at)<=clock_timestamp() ORDER BY COALESCE(retry_at,due_at),id LIMIT 25",
       )
     ).rows as ScheduledPublicationRow[];
     for (const candidate of rows) {
@@ -291,7 +291,7 @@ export class ScheduledPublicationService {
             new Date(candidate.grant_expires_at).getTime() > Date.now()) {
           await transaction(this.pool, candidate.workspace_id, (db) =>
             db.query(
-              "UPDATE scheduled_publications SET error_code='AUTH_BACKEND_UNAVAILABLE' WHERE id=$1 AND status='scheduled' AND error_code IS DISTINCT FROM 'AUTH_BACKEND_UNAVAILABLE'",
+              "UPDATE scheduled_publications SET error_code='AUTH_BACKEND_UNAVAILABLE',retry_at=LEAST(grant_expires_at,clock_timestamp()+interval '15 seconds') WHERE id=$1 AND status='scheduled'",
               [candidate.id],
             ),
           );
