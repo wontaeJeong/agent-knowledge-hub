@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { PreviewApi } from "./preview";
 import type { Source } from "../domain/types";
 

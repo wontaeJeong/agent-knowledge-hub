@@ -1,19 +1,21 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { useFakeTimers, useRealTimers, advanceTimersByTime } from "../../../tests/support/clock";
+import { stubGlobal } from "../../../tests/support/stubs";
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { DocumentSnapshot } from "./DocumentSnapshot";
 import { DocumentReader } from "./DocumentReader";
 import { segmentAnchors } from "../../../server/workflows/versions/diff";
 import { parseConvenienceLocation } from "./route";
 import { ApiError } from "../api";
-vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 let root: ReturnType<typeof createRoot>;
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   document.body.innerHTML = "";
   vi.restoreAllMocks();
-  vi.useRealTimers();
+  useRealTimers();
 });
 async function mount(el: React.ReactNode) {
   const host = document.createElement("div");
@@ -50,7 +52,7 @@ const snapshot = {
 };
 for (const version of [undefined, 2])
   test(`${version ?? "latest"} periodic read hides protected DOM then restores same-version query, match, selection and focus without replaying anchor`, async () => {
-    vi.useFakeTimers();
+    useFakeTimers();
     let finish!: (value: unknown) => void;
     const api = {
       get: vi.fn().mockImplementation((path: string) =>
@@ -79,7 +81,7 @@ for (const version of [undefined, 2])
     expect(host.textContent).toContain("2 / 2");
     input.focus();
     input.setSelectionRange(1, 4);
-    await act(async () => vi.advanceTimersByTime(60000));
+    await act(async () => advanceTimersByTime(60000));
     expect(host.querySelector("input")).toBeNull();
     expect(host.textContent).not.toContain("First Korean");
     await act(async () => finish(structuredClone(snapshot)));
@@ -93,7 +95,7 @@ for (const version of [undefined, 2])
     expect(document.activeElement?.parentElement?.textContent).toContain(
       "Last Korean",
     );
-    await act(async () => vi.advanceTimersByTime(60000));
+    await act(async () => advanceTimersByTime(60000));
     await act(async () => finish(structuredClone(snapshot)));
     expect(document.activeElement?.getAttribute("data-match")).toBe("1");
   });
@@ -172,7 +174,7 @@ for (const fixed of [false, true])
     const text = "before\n\n$$x$$\n\nafter",
       refs = segmentAnchors("doc", 2, text, [], true).anchors;
     let copied = "";
-    vi.stubGlobal("navigator", {
+    stubGlobal("navigator", {
       clipboard: {
         writeText: async (v: string) => {
           copied = v;
@@ -235,7 +237,7 @@ test("same-version read retains selected block, drops protected copy fallback an
           }),
       ),
   } as any;
-  vi.stubGlobal("navigator", {
+  stubGlobal("navigator", {
     clipboard: {
       writeText: async () => {
         throw Error("denied");

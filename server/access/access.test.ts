@@ -1,4 +1,5 @@
-import { expect, test } from "vitest";
+import assert from "node:assert/strict";
+import { expect, test } from "bun:test";
 import { fixture } from "../test-support";
 import {
   AccessService,
@@ -436,7 +437,7 @@ test("publication waits for the workspace policy lock then rejects revoked revie
         [f.workspaceId],
       );
       pending = runtime.core.publish(f.reader, b.id, b.hash, "race");
-      const checked = expect(pending).rejects.toThrow("APPROVAL_STALE");
+      const checked = assert.rejects(pending, /APPROVAL_STALE/);
       await db.query("COMMIT");
       await checked;
     } catch (e) {

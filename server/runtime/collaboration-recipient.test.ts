@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:https";
 import { once } from "node:events";

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -125,17 +125,12 @@ test("filters reject traversal, flags, URLs, non-tests, outside paths and symlin
     ])
       await assert.rejects(discoverTests(root, [filter]));
   }));
-test("child arguments contain only Node/Vitest and the selected file, never the database URL or password", () => {
+test("child arguments contain only Bun and the selected file, never the database URL or password", () => {
   const call = childInvocation("/repo", "server/access/a.test.ts", {
     TEST_DATABASE_URL: base,
   });
   assert.equal(call.command, process.execPath);
-  assert.deepEqual(call.args, [
-    "/repo/node_modules/vitest/vitest.mjs",
-    "run",
-    "server/access/a.test.ts",
-    "--maxWorkers=1",
-  ]);
+  assert.deepEqual(call.args, ["test", "./server/access/a.test.ts"]);
   assert.equal(call.options.env.TEST_DATABASE_URL, base);
   assert.ok(!JSON.stringify(call.args).includes("fixture-password"));
 });
@@ -300,13 +295,21 @@ test("active connections prevent cleanup: preserve the owned DB, report it expli
     );
     assert.ok(!errors.includes("fixture-password"));
   }));
-test("real Node/Vitest subprocess closes before cleanup and split output is redacted without DB access", () =>
+test("real Bun subprocess closes before cleanup and split output is redacted without DB access", () =>
   tree(async (root) => {
-    await mkdir(join(root, "node_modules", "vitest"), { recursive: true });
-    await writeFile(
-      join(root, "node_modules", "vitest", "vitest.mjs"),
-      `process.stdout.write(process.env.TEST_DATABASE_URL.slice(0,18));process.stdout.write(process.env.TEST_DATABASE_URL.slice(18));process.stderr.write('fixture-password');`,
-    );
+    for (const file of ["server/z.test.ts", "server/access/a.test.ts"]) {
+      await writeFile(
+        join(root, file),
+        `
+        import { test } from "bun:test";
+        test("logs split credentials", () => {
+          process.stdout.write(process.env.TEST_DATABASE_URL.slice(0, 18));
+          process.stdout.write(process.env.TEST_DATABASE_URL.slice(18));
+          process.stderr.write("fixture-password");
+        });
+      `,
+      );
+    }
     const events = [],
       output = [];
     let index = 0;

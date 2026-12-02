@@ -1,4 +1,4 @@
-import {expect,test} from "vitest";
+import {expect,test} from "bun:test";
 import {fixture,adoptLegacyFixture,page} from "../../test-support";
 import {transaction} from "../../database";
 import {authorizeInTransaction} from "../../access/index";

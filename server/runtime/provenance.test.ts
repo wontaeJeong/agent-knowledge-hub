@@ -1,7 +1,8 @@
-import { expect, test, afterEach, vi } from "vitest";
+import { unstubAllEnvs } from "../../tests/support/stubs";
+import { expect, test, afterEach } from "bun:test";
 import { approveInProcessModelFixture } from "../policy/test-fixture";
 import { adoptFixture } from "../test-support";
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => unstubAllEnvs());
 import { createServer, type Server } from "node:http";
 import * as oidc from "openid-client";
 import { randomUUID } from "node:crypto";

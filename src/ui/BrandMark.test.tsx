@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { BrandMark } from "./BrandMark";
 import { brandFaviconSvg } from "./brand-favicon";
 import paths from "./brand-mark.json";

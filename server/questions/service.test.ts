@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DocumentPropertiesService } from "../convenience/properties";
 import { WorkflowService } from "../workflows/service";
 import { KnowledgeService } from "../service";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { fixture, adoptFixture, page as seedPage } from "../test-support";
 import { authorizeActionDb, authorizeInTransaction } from "../access/index";
 import { RuntimeService } from "../runtime/knowledge";

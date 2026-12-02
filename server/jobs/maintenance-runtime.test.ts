@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, it } from "bun:test";
 import type { Pool } from "pg";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
@@ -20,7 +21,7 @@ afterEach(async () => {
     s.closeAllConnections();
     await new Promise<void>((r) => s.close(() => r()));
   }
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
   await Promise.all(pools.splice(0).map((p) => p.end()));
 });
 async function setup(clock?: () => Date) {
@@ -257,11 +258,11 @@ async function model(
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "requested-weekly-model");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "openai");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "maintenance-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "requested-weekly-model");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "openai");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "maintenance-fixture");
   await approveLocalTransmissionFixture(
     f.pool,
     f.workspaceId,

@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { jest, afterEach, expect, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 import { fixture, adoptFixture } from "../test-support";
@@ -8,7 +9,7 @@ import { browserIdentity } from "../jobs/fixtures/session";
 import { approveLocalTransmissionFixture } from "../policy/test-fixture";
 import { ScopedSearch } from "./search";
 import { authorizeInTransaction } from "../access/index";
-vi.setConfig({ testTimeout: 30000 });
+jest.setTimeout(30000);
 const fixtures: Awaited<ReturnType<typeof fixture>>[] = [],
   servers: Server[] = [];
 afterEach(async () => {
@@ -17,7 +18,7 @@ afterEach(async () => {
     await new Promise<void>((r) => s.close(() => r()));
   }
   for (const f of fixtures.splice(0)) await f.pool.end();
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 async function setup(reply?: (body: any) => Promise<unknown>) {
   const f = await fixture();
@@ -54,11 +55,11 @@ async function setup(reply?: (body: any) => Promise<unknown>) {
     servers.push(provider);
     await once(provider, "listening");
     const base = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
-    vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
-    vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "search-fixture");
-    vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "openai");
-    vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-    vi.stubEnv(
+    stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
+    stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "search-fixture");
+    stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "openai");
+    stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+    stubEnv(
       "AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID",
       "semantic-search-fixture",
     );
@@ -70,7 +71,7 @@ async function setup(reply?: (body: any) => Promise<unknown>) {
       "semantic-search-fixture",
     );
   } else {
-    vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "false");
+    stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "false");
   }
   const browser = await browserIdentity(f.pool, f.editor, servers),
     runtime = new RuntimeService(f.pool),

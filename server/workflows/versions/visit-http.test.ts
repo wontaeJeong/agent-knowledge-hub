@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { handleVersionRoute } from "./http";
 import type { VersionService } from "./service";
 test("exact fixed-version visits require one explicit value and preserve nonvisit readers", async () => {

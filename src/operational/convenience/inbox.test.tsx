@@ -1,16 +1,19 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { useFakeTimers, useRealTimers, advanceTimersByTimeAsync } from "../../../tests/support/clock";
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import type { OperationalApi } from "../api";
 let roots: ReturnType<typeof createRoot>[] = [];
 afterEach(async () => {
   for (const root of roots) await act(async () => root.unmount());
   roots = [];
+  Reflect.deleteProperty(document, "visibilityState");
   document.body.innerHTML = "";
-  vi.useRealTimers();
+  useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 const item = (n: number) => ({
   id: `n${n}`,
@@ -25,9 +28,9 @@ const item = (n: number) => ({
   actionState: "published",
 });
 async function mountBell(api: OperationalApi) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const module = await import(
-    /* @vite-ignore */ String("./NotificationBell")
+    String("./NotificationBell")
   ).catch(() => ({ NotificationBell: undefined }));
   expect(
     module.NotificationBell,
@@ -84,7 +87,7 @@ test("bell requests five safe preview targets and Escape returns focus to its tr
   expect(element.querySelector('[role="dialog"]')).toBeNull();
 });
 test("thirty second refresh preserves the focused preview link and stops while hidden", async () => {
-  vi.useFakeTimers();
+  useFakeTimers();
   let calls = 0;
   const api = {
     get: async () => {
@@ -102,21 +105,21 @@ test("thirty second refresh preserves the focused preview link and stops while h
   const link = element.querySelector("a")!;
   link.focus();
   const before = calls;
-  await act(async () => vi.advanceTimersByTimeAsync(30000));
+  await act(async () => advanceTimersByTimeAsync(30000));
   expect(calls).toBeGreaterThan(before);
   expect(document.activeElement).toBe(link);
-  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
   const hidden = calls;
   await act(async () => {
     document.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(60000);
+    await advanceTimersByTimeAsync(60000);
   });
   expect(calls).toBe(hidden);
 });
 test("full inbox sends server filters and does not treat read state as business completion", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const module = await import(
-    /* @vite-ignore */ String("./NotificationInbox")
+    String("./NotificationInbox")
   ).catch(() => ({ NotificationInbox: undefined }));
   expect(module.NotificationInbox, "full filtered inbox").toBeDefined();
   const Inbox = module.NotificationInbox!;
@@ -163,7 +166,7 @@ test("full inbox sends server filters and does not treat read state as business 
   expect(element.textContent).not.toContain("검토 완료");
 });
 test("exact rejected review renders outcome without approval actions", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const { ReviewSelection } = await import("./ReviewSelection");
   const api = {
     get: async (path: string) =>
@@ -191,7 +194,7 @@ test("exact rejected review renders outcome without approval actions", async () 
   expect(element.textContent).not.toContain("승인");
 });
 test.each([{capabilities:["knowledge.read"]},{capabilities:["knowledge.read","space.admin"]}])("exact own access decision opens without requesting administrative lists $capabilities", async ({capabilities}) => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const { GovernanceWorkbench } = await import("../governance");
   const paths: string[] = [];
   const api = async (path: string) => {
@@ -246,14 +249,14 @@ test("late refresh cannot restore titles after a newer tab invalidation loses ac
   expect(element.textContent).toContain("접근할 수 없습니다.");
 });
 test("the integrated preferences panel can retain settings without a duplicate inbox",async()=>{
- vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);const {NotificationPanel}=await import("../notifications");const Panel=NotificationPanel as any;
+ stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);const {NotificationPanel}=await import("../notifications");const Panel=NotificationPanel as any;
  const api={get:async(path:string)=>path==="/collaboration/preferences"?{revision:1,mentions:true,subscriptions:true,dailyDigest:false,weeklyDigest:false,timezone:"UTC",dailyAt:"09:00",weeklyAt:"09:00",weeklyDay:1,quietHours:{enabled:false,start:"22:00",end:"07:00"}}:path.startsWith("/collaboration/notifications")?{items:[{pageId:"topic",title:"중복 목록 제목",events:[{id:"n",read:false}]}]}:{items:[],topics:[]}} as unknown as OperationalApi;
  const element=document.createElement("div");document.body.append(element);const root=createRoot(element);roots.push(root);await act(async()=>root.render(<Panel api={api} capabilities={["knowledge.read"]} spaceId="space" showInbox={false}/>));expect(element.textContent).toContain("알림 설정");expect(element.textContent).not.toContain("중복 목록 제목");
 });
 
 const inboxPage = (items: ReturnType<typeof item>[]) => ({ items, unreadCount: items.length, nextCursor: null, readBoundary: "signed" });
 async function mountInbox(api: OperationalApi) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const { NotificationInbox } = await import("./NotificationInbox");
   const element = document.createElement("div"); document.body.append(element);
   const root = createRoot(element); roots.push(root);
@@ -310,7 +313,7 @@ test.each(["arrival", "revoked-empty", "revoked-error"])("preview keeps safe key
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
   expect(document.activeElement).toBe(controls[0]);
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })));
-  expect(document.activeElement).toBe(controls.at(-1));
+  expect(document.activeElement).toBe(controls.at(-1)!);
   await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   expect(document.activeElement).toBe(trigger);
 });
@@ -375,7 +378,7 @@ test.each([
   button.focus();
   await act(async () => button.click());
   expect(element.textContent).not.toContain("문서 1");
-  expect(document.activeElement).toBe([...element.querySelectorAll(".inbox-list button")].find(b => b.textContent === label));
+  expect(document.activeElement).toBe([...element.querySelectorAll(".inbox-list button")].find(b => b.textContent === label)!);
 });
 test.each(["outside-control", "filter", "outside-pointer"])("full inbox refresh does not steal focus after user leaves via %s", async (destination) => {
   let changed = false;

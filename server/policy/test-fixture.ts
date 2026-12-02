@@ -1,5 +1,5 @@
+import { stubEnv } from "../../tests/support/stubs";
 import type { Pool } from "pg";
-import { vi } from "vitest";
 import { transaction } from "../database";
 import {
   registerTrustedDestinations,
@@ -82,10 +82,10 @@ export async function approveInProcessModelFixture(
   sourceIds = ["source-a"],
 ) {
   const base = "https://in-process-fixture.invalid/v1";
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "in-process-fixture");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv(
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "in-process-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv(
     "AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID",
     "explicit-in-process-fixture",
   );

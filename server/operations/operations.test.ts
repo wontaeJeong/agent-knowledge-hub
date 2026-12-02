@@ -1,4 +1,4 @@
-import { describe, test, expect, afterAll } from "vitest";
+import { describe, test, expect, afterAll } from "bun:test";
 import { Pool } from "pg";
 import { randomUUID, createHash } from "node:crypto";
 import { fixture, adoptFixture } from "../test-support";

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { adoptFixture, fixture } from "../test-support";
 import { RuntimeService } from "../runtime/knowledge";
 import { createRuntimeHandler } from "../runtime/http";

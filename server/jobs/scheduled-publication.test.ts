@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import { fixture, adoptFixture, page } from "../test-support";
 import { draftOf } from "../../src/domain/wiki";
 import { propose, approve } from "../publication";

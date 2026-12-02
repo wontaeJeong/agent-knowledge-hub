@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { Pool } from "pg";
 import { randomUUID, createHash, generateKeyPairSync, sign } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
@@ -415,7 +415,6 @@ test("pre-010 migration captures only proven session membership and leaves unver
           () => "SUCCESS",
           (e) => (e as Error).message,
         );
-      expect.soft(approvalError).toBe("NOT_FOUND");
       if (approvalError !== "SUCCESS") {
         await pool.query(
           "INSERT INTO resource_readers VALUES('legacy','source',$1,$2)",
@@ -442,7 +441,10 @@ test("pre-010 migration captures only proven session membership and leaves unver
           () => "SUCCESS",
           (e) => (e as Error).message,
         );
-      expect.soft(publicationError).toBe("NOT_FOUND");
+      expect({ approvalError, publicationError }).toEqual({
+        approvalError: "NOT_FOUND",
+        publicationError: "NOT_FOUND",
+      });
       await pool.query(
         "INSERT INTO resource_readers VALUES('legacy','source',$1,$2)",
         [source.id, pid("edit")],
