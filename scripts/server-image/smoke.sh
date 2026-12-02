@@ -20,6 +20,18 @@ if [[ $# == 0 ]]; then
 else
   image=$(docker image inspect --format '{{.Id}}' "$1")
 fi
+# Exercise the packaged parser with the same restrictions as the deployment and
+# without the official Bun image's optional Node-command compatibility shim.
+docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e PATH=/usr/local/bin:/usr/bin:/bin "$image" bun - <<'JS'
+import assert from "node:assert/strict";
+import { defaultSelection } from "./src/domain/imports.ts";
+import { hash } from "./server/imports/parser.ts";
+import { isolatedParse } from "./server/imports/isolated-parser.ts";
+const bytes = Buffer.from("image parser smoke");
+const source = { id: "one", name: "note.txt", bytes, sha256: hash(bytes) };
+assert.equal((await isolatedParse([source], defaultSelection)).records[0].text, "image parser smoke");
+JS
 docker network create --internal "$project" >/dev/null
 docker run -d --name "$db" --network "$project" --network-alias db \
   -e POSTGRES_PASSWORD=smoke-only postgres:17.6-alpine >/dev/null
