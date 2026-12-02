@@ -328,11 +328,8 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
       },
     );
     assert.match(v3Restore, /삭제\/권한 제한 재적용 검증/);
-    const restoredContent = v3Restore.match(/폐기용 파일: (.+)/)[1].trim();
-    await assert.rejects(
-      readFile(join(restoredContent, "database.dump")),
-      "verified content root must not retain the original plaintext database dump",
-    );
+    const cleaned = v3Restore.match(/정리한 복원 디렉터리: (.+)/)[1].trim();
+    await assert.rejects(readFile(cleaned), {code:"ENOENT"});
     // Explicitly create distinct policies; do not depend on prior suites' persistent workspaces.
     await pool.query('INSERT INTO workspaces VALUES($1)',[randomUUID()]);
     await pool.query('INSERT INTO operations_policy(workspace_id,backup_days) VALUES($1,60)',[ws]);

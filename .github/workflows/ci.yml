@@ -124,6 +124,10 @@ jobs:
         run: |
           kubectl version --client
           node scripts/k8s/test.mjs
+      - name: Rehearse encrypted restore on two isolated PostgreSQL clusters
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          bash scripts/k8s/rehearse-release-restore.sh
       - name: Build reviewed synthetic STG/PROD overlays (never apply to cluster)
         run: |
           node scripts/k8s/prepare-site.mjs deploy/fixtures/site-ci-stg.json
