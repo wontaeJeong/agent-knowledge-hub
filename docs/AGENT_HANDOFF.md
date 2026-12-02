@@ -1,5 +1,15 @@
 # 에이전트 인계
 
+### 2026-12-02 · QNA-008 답변 신고 처리
+
+- 운영 질문 재검토함에서 권한 있는 사람이 건을 맡고 기각 사유나 기존 수정 제안을 연결한다. 미이관 공간은 검토자, 이관 공간은 분류 관리 권한과 현재 원본 접근을 확인한다. 신고에 연결한 제안이 충돌·기각되면 다른 제안을 연결할 수 있다.
+- 변경 경로는 questions/feedback·http, 마이그레이션 150, collaboration/inbox·service, 버전 조회 서비스와 운영 질문·알림 화면이다. 발행 영수증의 정확한 수정 버전과 개인 알림을 같은 트랜잭션에서 연결한다. 권한이 철회되면 상태 알림에서 문서 링크를 제거한다.
+- PostgreSQL 인수 시험으로 동시 인수, 미이관 독자·철회된 검토자의 처리 거부, 발행 재전달, 충돌 제안 교체, 발행 후 다른 신고 처리와 원본 철회를 확인했다. 합성 OIDC·실제 운영 HTTP·PostgreSQL·Chromium에서 1440×900과 390×844 화면을 캡처하고 신고자가 수정 v2를 열 수 있는지 확인했다. 사내 IdP와 배포 환경은 별도 인수 대상이다.
+
+## 2026-12-02 릴리즈 검토 07 · 고정 인용과 위키 점검
+
+CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료된 Lint 0건·복수 건을 표시한다. `src/operational/App.tsx`의 쓰기 후 갱신과 결과 읽기를 분리하고 React StrictMode에서도 작업 대기가 동작하게 했다. `read-results.test.tsx`가 인증된 두 경로와 지속 작업 응답을 검증한다. Node 24에서 npm test(575+48), 요구사항 251개 검사, build를 통과했다. [1440px·390px Chromium 합성 자료](ui-validation/2026-12-02-release-read-results). 모델 품질과 운영 인수는 별도다.
+
 ## 2026-11-18 C12 연결 인수
 
 관련 범위는 UXC-01~10과 공통 탐색, [설계의 기존 요구사항 매핑](superpowers/specs/2026-11-16-essential-convenience-design.md)이다. C12는 사용자에게 노출되는 경로를 수정하지 않았다. 변경 파일은 현재 현황, 이 인계, 실수 기록, 요구사항 README, 편의 기능 계획·설계와 `ui-validation/2026-11-18-convenience-acceptance`의 하네스·결과·화면이다.
@@ -1180,9 +1190,3 @@ Final combined F1/F2 fix/evidence commit: `4a9e24c286fea3d1654bf904a7ebe4cbb03ca
 - Final browser complete: Chromium158,1440×1000/390×844 light/dark,각412 API/errors[],40freshPNG. Fingerprint `c3887659bfeaeb3327ed73990be8fac28998c0ab1e372050619914c1b342f15f`; actual60s timer callback clock가속, 읽기 상태 복원/수식 copy-revisit/실제PG source철회+양방향 응답 순서 통과. OwnDB/profile0·ports닫힘·parentPG alive1 확인. 마지막 제품 바이트 fullcheck는 `c9-final-check-verified.log`, focused는 `c9-final-green-verified.log`; browser는 `c9-final-browser-complete.log`다.
 
 - Combined final-wave fix/evidence commit `08fcea78ceb6dbc61b9bce3bfb6ee182148b3e89` (FIX_BASE4615153), same draft PR75. Manifest336production/3harness/6regressions/42artifacts/72logs verified. Documentation-only follow-up leaves tested/captured bytes unchanged; independent re-review/exact-head CI pending, no merge.
-
-### 2026-12-02 · QNA-008 답변 신고 처리
-
-- 운영 질문 재검토함에서 권한 있는 사람이 건을 맡고 기각 사유나 기존 수정 제안을 연결한다. 미이관 공간은 검토자, 이관 공간은 분류 관리 권한과 현재 원본 접근을 확인한다. 신고에 연결한 제안이 충돌·기각되면 다른 제안을 연결할 수 있다.
-- 변경 경로는 questions/feedback·http, 마이그레이션 150, collaboration/inbox·service, 버전 조회 서비스와 운영 질문·알림 화면이다. 발행 영수증의 정확한 수정 버전과 개인 알림을 같은 트랜잭션에서 연결한다. 권한이 철회되면 상태 알림에서 문서 링크를 제거한다.
-- PostgreSQL 인수 시험으로 동시 인수, 미이관 독자·철회된 검토자의 처리 거부, 발행 재전달, 충돌 제안 교체, 발행 후 다른 신고 처리와 원본 철회를 확인했다. 합성 OIDC·실제 운영 HTTP·PostgreSQL·Chromium에서 1440×900과 390×844 화면을 캡처하고 신고자가 수정 v2를 열 수 있는지 확인했다. 사내 IdP와 배포 환경은 별도 인수 대상이다.
