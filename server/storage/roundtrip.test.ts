@@ -1,3 +1,4 @@
+import { marked } from "marked";
 import { test, expect } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -580,7 +581,7 @@ test("v2 import freezes unchanged metadata too, so edits between proposal and re
   }
 });
 
-test("native authenticated HTTP/PG export → stage → independent review → atomic publish restores tree/properties with historical attachment bytes", async () => {
+async function roundtripHost() {
   const f = await setup();
   const provider = createServer((req, res) => {
     const sub = req.headers.authorization?.replace("Bearer ", "") ?? "";
@@ -639,6 +640,21 @@ test("native authenticated HTTP/PG export → stage → independent review → a
     });
     return { status: response.status, body: await response.json() };
   };
+  return {
+    f,
+    headers,
+    request,
+    base,
+    close: async () => {
+      for (const host of [server, provider])
+        await new Promise<void>((resolve) => host.close(() => resolve()));
+      await f.close();
+    },
+  };
+}
+
+test("native authenticated HTTP/PG export → stage → independent review → atomic publish restores tree/properties with historical attachment bytes", async () => {
+  const { f, headers, request, base, close } = await roundtripHost();
   try {
     await tree(f);
     expect(
@@ -770,9 +786,7 @@ test("native authenticated HTTP/PG export → stage → independent review → a
         .status,
     ).toBe(404);
   } finally {
-    for (const s of [server, provider])
-      await new Promise<void>((resolve) => s.close(() => resolve()));
-    await f.close();
+    await close();
   }
 }, 20000);
 
@@ -836,3 +850,163 @@ test.each(["scan", "head"] as const)(
     }
   },
 );
+
+test("two reviewed edit/export/import cycles preserve technical Markdown, references, attachments and version attribution", async () => {
+  const { f, headers, request, base, close } = await roundtripHost();
+  try {
+    await tree(f);
+    const sharp = (await import("sharp")).default;
+    const png = await sharp({
+      create: { width: 2, height: 2, channels: 3, background: "#78469e" },
+    })
+      .png()
+      .toBuffer();
+    const uploaded = await fetch(base + "/api/v1/storage/blobs", {
+      method: "PUT",
+      headers: {
+        ...headers("editor"),
+        "Content-Type": "image/png",
+        "x-parent-kind": "page",
+        "x-parent-id": "child",
+        "x-filename": "layout.png",
+      },
+      body: png,
+    });
+    expect(uploaded.status).toBe(201);
+    const blob = await uploaded.json();
+    const reference = `/?app=1&space=${f.workspaceId}&document=topic`;
+    const attachment = `/api/v1/storage/blobs/${blob.id}`;
+    const expected = [
+      "## 설정",
+      "| 환경 | 제한 |",
+      "| --- | --- |",
+      "| test | 30초 |",
+      "",
+      "## 설정",
+      "```ts",
+      "const limit = 30;",
+      "```",
+      "",
+      `[기준 문서](${reference})`,
+      `![구성도](${attachment})`,
+    ].join("\n");
+    const publish = async (proposal: { id: string; hash: string }) => {
+      expect(
+        (
+          await request(`changesets/${proposal.id}/approve`, "reviewer", {
+            hash: proposal.hash,
+          })
+        ).status,
+      ).toBe(200);
+      const result = await request(
+        `changesets/${proposal.id}/publish`,
+        "reviewer",
+        { hash: proposal.hash },
+        { "Idempotency-Key": randomUUID() },
+      );
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      return result.body.versions as Record<string, number>;
+    };
+    let version = 2;
+    const recorded = new Map<number, string>();
+    for (const cycle of [1, 2]) {
+      const content = expected + "\n\n검토 회차 " + cycle;
+      const draft = await request("workflows/drafts", "editor", {
+        id: "draft-" + cycle,
+        pageId: "child",
+        title: "Child",
+        baseVersion: version,
+        expectedRevision: 0,
+        content,
+      });
+      expect(draft.status, JSON.stringify(draft.body)).toBe(201);
+      const submission = await request(
+        `workflows/drafts/${draft.body.id}/submit`,
+        "editor",
+        { expectedRevision: draft.body.revision, reason: "편집 검토 " + cycle },
+      );
+      expect(submission.status, JSON.stringify(submission.body)).toBe(201);
+      version = (await publish(submission.body)).child;
+      const edited = await request("versions/pages/child/" + version, "reader");
+      expect(edited.status).toBe(200);
+      expect(edited.body).toMatchObject({
+        content,
+        attribution: { proposedBy: "editor", publishedBy: "reviewer" },
+      });
+      recorded.set(version, content);
+
+      const exported = await request("storage/export", "editor", {
+        pageIds: ["child"],
+      });
+      expect(exported.status, JSON.stringify(exported.body)).toBe(200);
+      const archive: StorageManifest = exported.body;
+      const exportedChild = archive.pages.find((p) => p.id === "child")!;
+      expect(exportedChild.versions.at(-1)?.content).toBe(content);
+      expect(exportedChild.data.links).toContain("topic");
+      expect(archive.blobs.some((b) => b.sha256 === sha256(png))).toBe(true);
+      const staged = await request("storage/import", "editor", archive);
+      expect(staged.status, JSON.stringify(staged.body)).toBe(201);
+      const baseVersions = Object.fromEntries(
+        archive.pages.map((p) => [p.id, p.versions.at(-1)!.number]),
+      );
+      const imported = await request(
+        `storage/imports/${staged.body.id}/propose`,
+        "editor",
+        { baseVersions, reason: "자료 왕복 " + cycle },
+      );
+      expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+      version = (await publish(imported.body)).child;
+      const after = await request("versions/pages/child/" + version, "reader");
+      expect(after.status).toBe(200);
+      expect(after.body.content).toBe(content);
+      const blocks = marked.lexer(after.body.content);
+      expect(
+        blocks.flatMap((t) => t.type === "heading" && "text" in t ? [t.text] : []),
+      ).toEqual(["설정", "설정"]);
+      expect(blocks.find((t) => t.type === "table")).toMatchObject({
+        rows: [[{ text: "test" }, { text: "30초" }]],
+      });
+      expect(blocks.find((t) => t.type === "code")).toMatchObject({
+        lang: "ts",
+        text: "const limit = 30;",
+      });
+      const inline = blocks.flatMap((t) =>
+        t.type === "paragraph" ? t.tokens : [],
+      );
+      expect(inline).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "link",
+            href: reference,
+            text: "기준 문서",
+          }),
+          expect.objectContaining({
+            type: "image",
+            href: attachment,
+            text: "구성도",
+          }),
+        ]),
+      );
+      for (const [number, original] of recorded) {
+        const historical = await request(
+          "versions/pages/child/" + number,
+          "reader",
+        );
+        expect(historical.body).toMatchObject({
+          number,
+          content: original,
+          attribution: { proposedBy: "editor", publishedBy: "reviewer" },
+        });
+      }
+      const target = await request("workflows/pages/topic", "reader");
+      expect(target.body.page.id).toBe("topic");
+      const bytes = await fetch(base + attachment, {
+        headers: headers("reader"),
+      });
+      expect(bytes.status).toBe(200);
+      expect(Buffer.from(await bytes.arrayBuffer())).toEqual(png);
+    }
+  } finally {
+    await close();
+  }
+}, 30000);
