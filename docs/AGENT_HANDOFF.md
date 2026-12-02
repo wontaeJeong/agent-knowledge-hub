@@ -10,6 +10,10 @@
 - #79 독립 리뷰 이후 확정 검색 POST의 200·응답 ID와 열린 문서, 같은 독자의 백링크 철회 전후, 작성 댓글 UUID와 수신 hash를 한 번의 새 Chromium 실행에서 대조했다. DDL·제품 코드는 기준 커밋과 동일하며 인프라 재실행의 validator·Compose 출력은 [실행 발췌](ui-validation/2026-11-18-convenience-acceptance/infrastructure.txt)에 보존했다.
 - 실제 사내 인증·물리 IME·스크린리더, 대규모 부하, 운영 복구, 모델 품질·후속 에이전트 효과는 별도 검증이 필요하다. EDT-001·KNO-007·KNO-010은 연결된 개별 기능의 성공 후에도 수용이 열려 있다.
 
+## 2026-12-02 — 2차 릴리즈 09·14 의존성과 지원 런타임
+
+SEC-012 관련 MCP SDK 전이 의존성 세 개를 업데이트했다. 2026-12-02 npm 운영 의존성 감사 결과는 Critical 1·Moderate 2에서 0건으로 바뀌었다. 공지된 Windows 배치 실행 조건의 제품 악용 여부는 미검증이다. 잠금 파일, package.json, doctor와 회귀, 개발 문서, CI의 두 Linux 최소 버전을 함께 변경했다. Node 22.22.2와 24.15.0 각각 깨끗한 npm ci 및 npm run check 성공. 기본 검사는 STDIO MCP 계약을 포함한다. 실제 사내 에이전트 호스트와 운영 인수는 별도다.
+
 ## 2026-11-18 C11 저장 보기 예시 재선택
 
 UXC-10 / SRH-002·009, UX-001·004. `SavedViews.tsx`가 예시를 열 때마다 새 편집 세션을 만든다. 변경 폐기를 취소하면 현재 이름과 검색어가 남고, 수락하면 같은 예시의 기본 조건으로 다시 시작한다. 적용 범위는 개인 검색 조건을 고르는 Query 화면이다.
@@ -23,6 +27,10 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. `OperationalApi`의 개인 응답�
 
 - 독립 DOM 시험에서 제출 후 두 번째 편집이 유실되고 변경 뒤 이탈이 허용된 현상을 재현했다. 수정 후 요청 중 필드가 제출값으로 잠기고 변경 뒤 취소 시 원 화면을 유지했다. 최종 집중 6파일 103개, 프런트엔드 571개, PostgreSQL 15파일 150개를 통과했다.
 - Chromium 네 조건에서 DB 권한을 회수하기 전에 정상 응답을 받은 뒤 전달을 지연했다. 같은 principal·space·CSRF의 후속 200에서 읽기 권한만 없어졌을 때 입력·결과가 사라졌다. 저장 중 잠금과 정상 이동, 목록·공간·뒤로가기의 취소를 확인했다. [실행 기록](ui-validation/2026-11-18-saved-views/README.md)
+
+## 2026-12-02 팀 원본 공개 요청의 최종 독자 확인 (릴리즈 03)
+
+릴리즈 03, ACL-006·008. 고정된 원본·페이지를 읽을 수 있는 현재 팀 독자 ID만 작성자 자신의 정리 결과에 제공한다. 작성자가 별도로 선택한 독자와 현재 공개 검토자를 구별하고, 요청 본문과 같은 최종 독자를 제출 전에 표시한다. 서버의 승인 시 재검사를 유지한다. ImportService, disclosure-policy, ImportView, ImportWorkbench와 공개 독자 폼을 변경했다. PostgreSQL 16과 jsdom의 대상 회귀 16건(원본 ACL 철회 후 승인 차단 포함), npm test 574+48, 요구사항 검사, 서버 타입 검사와 build 통과. 사내 IdP와 대규모 팀의 조회 성능은 미측정이다.
 
 ## 2026-11-18 C11 독립 리뷰 3차 수정
 
@@ -176,6 +184,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 변경: server/workflows/{manual-disclosure,http,service}.ts, Composer와 manual-disclosure/new-document/composer 회귀, capture.mjs 및 API/기록. I1–I4 수정과 M3 ImportWorkbench 예외는 유지, M1 broad session refactor/M2 chunk 경고는 deferred다.
 - 실제 Chromium은 disabled Next→body blur로 포커스 복구 실패를 드러냈다. DOM 회귀로 재현하고 새 outside focus/pointer/window blur/pagehide 의도만 취소하는 경계로 수정했다. 임의 readiness sleep을 넣지 않았다. 최종 검증/소스/runtime/cleanup은 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 명시한다.
 - North Star의 독립 검토→발행 순환 도달성과 삭제 후 재유입 금지를 개선한다. 승인/사실/독립 증거/성능 효과는 구분하며 251/North Star는 그대로다. 운영 IdP/OS IME/대규모 DB hash 비용/전체 접근성/품질 인수는 미검증, scoped re-review·최종 CI/병합은 controller 소유다.
+
+## 2026-12-02 검토 제안과 고정 기준 버전 본문 비교 (릴리즈 19)
+
+릴리즈 19, REV-006. 검토 화면은 변경을 펼칠 때 제안이 참조한 문서 버전을 현재 권한으로 읽고, 그 판본만 제안과 비교한다. 이후 발행본 번호는 별도로 표시한다. 기준 0, 빈 본문, 조회 거절을 구분한다. 포커스 복귀·주기적 재검사에서 읽지 못하면 비교 본문을 숨긴다. App·ReviewComparison과 PreviewApi 경로를 연결했다. 인증 경로의 v1/v3·빈 본문·신규·철회 회귀 4개, npm test 576+48, 요구사항 검사와 build를 통과했다. Chromium은 합성 API를 사용했고 실제 조직 데이터와 OIDC 인수는 남아 있다.
 
 ## 2026-11-17 #49 C6 — 리뷰 수정 2차 (I2 등록된 사본 삭제)
 

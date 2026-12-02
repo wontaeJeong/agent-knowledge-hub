@@ -1,3 +1,4 @@
+import { DisclosureAudience } from "./DisclosureAudience";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, OperationalApi, type Identity } from "./api";
 import {
@@ -64,13 +65,11 @@ interface Disclosure {
 export default function ImportWorkbench({
   api,
   identity,
-  members,
   onExpired,
   onReview,
 }: {
   api: OperationalApi;
   identity: Identity;
-  members: { principalId: string; role: string }[];
   onExpired: () => void;
   onReview: () => void;
 }) {
@@ -93,8 +92,6 @@ export default function ImportWorkbench({
     reviewers: string[];
     canReviewDisclosure: boolean;
   } | null>(null);
-  const [reviewer, setReviewer] = useState(""),
-    [audience, setAudience] = useState<string[]>([identity.principalId]);
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
   const [transmissionPolicy, setTransmissionPolicy] =
       useState<PrivateImportPolicySnapshot | null>(null),
@@ -901,84 +898,19 @@ export default function ImportWorkbench({
                 </div>
               )}
               {latest.status === "review_ready" && !config?.personal && (
-                <fieldset>
-                  <legend>선택 원본의 팀 공개 검토 요청</legend>
-                  <p>
-                    업로드한 대화는 현재 원본 ACL을 증명하지 않습니다. 별도
-                    지정된 공개 검토자가 원본·새 독자를 검토해야 공유 변경안을
-                    만들 수 있습니다. 지식 승인/발행은 그 다음 단계입니다.
-                  </p>
-                  <label>
-                    공개 검토자
-                    <select
-                      aria-label="공개 검토자"
-                      value={reviewer}
-                      onChange={(e) => {
-                        setReviewer(e.target.value);
-                        setAudience((a) => [
-                          ...new Set([...a, e.target.value]),
-                        ]);
-                      }}
-                    >
-                      <option value="">검토자 선택</option>
-                      {config?.reviewers
-                        .filter((id) => id !== identity.principalId)
-                        .map((id) => (
-                          <option value={id} key={id}>
-                            {id}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  {!config?.reviewers.length && (
-                    <p>
-                      서버에 공개 결정 담당자가 설정되지 않았습니다. 개인 정리는
-                      사용할 수 있고, 조직이 지정한 담당자 설정 후 팀 공유를
-                      요청할 수 있습니다.
-                    </p>
-                  )}
-                  <fieldset>
-                    <legend>승인 후 공유할 독자</legend>
-                    {members.map((m) => (
-                      <label className="import-reader" key={m.principalId}>
-                        <input
-                          type="checkbox"
-                          checked={audience.includes(m.principalId)}
-                          disabled={
-                            m.principalId === identity.principalId ||
-                            m.principalId === reviewer
-                          }
-                          onChange={(e) =>
-                            setAudience((a) =>
-                              e.target.checked
-                                ? [...a, m.principalId]
-                                : a.filter((id) => id !== m.principalId),
-                            )
-                          }
-                        />
-                        {m.principalId} · {m.role}
-                      </label>
-                    ))}
-                  </fieldset>
-                  <Button
-                    disabled={busy || !reviewer || identity.role === "reader"}
-                    onClick={() =>
-                      perform(async () => {
-                        await api.post(`/import-runs/${latest.id}/disclosure`, {
-                          reviewerId: reviewer,
-                          readers: audience,
-                          sourceAuthorization:
-                            "request_authorized_source_review",
-                        });
-                        setMessage(
-                          "선택한 원본/정리 결과만 공개 검토자에게 제출했습니다. 나머지 개인 수집함은 공유하지 않았습니다.",
-                        );
-                      })
-                    }
-                  >
-                    선택 원본과 새 독자 검토 요청
-                  </Button>
-                </fieldset>
+                <DisclosureAudience
+                  key={JSON.stringify([latest.id, view.disclosureReaders, config?.reviewers])}
+                  author={identity.principalId}
+                  choices={view.disclosureReaders ?? []}
+                  reviewers={config?.reviewers ?? []}
+                  busy={busy || identity.role === "reader"}
+                  onSubmit={(reviewerId, readers) => perform(async () => {
+                    await api.post(`/import-runs/${latest.id}/disclosure`, {
+                      reviewerId, readers, sourceAuthorization: "request_authorized_source_review",
+                    });
+                    setMessage("선택한 원본과 공개 대상을 검토자에게 제출했습니다.");
+                  })}
+                />
               )}
             </section>
           )}

@@ -11,9 +11,12 @@ test("diagnostics reject unsupported runtimes at the supported boundaries", () =
   for (const [version, supported] of [
     ["20.20.0", false],
     ["22.11.0", false],
-    ["22.12.0", true],
-    ["22.22.0", true],
-    ["24.0.0", true],
+    ["22.12.0", false],
+    ["22.22.1", false],
+    ["22.22.2", true],
+    ["22.23.0", true],
+    ["24.14.0", false],
+    ["24.15.0", true],
     ["25.7.0", false],
     ["26.0.0", false],
   ]) {
@@ -23,13 +26,13 @@ test("diagnostics reject unsupported runtimes at the supported boundaries", () =
     });
     assert.equal(result.ok, supported, version);
     if (!supported)
-      assert.match(result.messages.join("\n"), /Node.*22\.12.*24/);
+      assert.match(result.messages.join("\n"), /Node.*22\.22\.2.*24/);
   }
 });
 
 test("missing dependencies provide an actionable reproducible install command", () => {
   const result = diagnose({
-    nodeVersion: "24.0.0",
+    nodeVersion: "24.15.0",
     dependenciesInstalled: false,
   });
   assert.equal(result.ok, false);
