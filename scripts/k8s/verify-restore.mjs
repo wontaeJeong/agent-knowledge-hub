@@ -99,6 +99,7 @@ try {
     "knowledge",
     "--exit-on-error",
     "--no-owner",
+    "--no-acl",
     "-d",
     database,
   ];

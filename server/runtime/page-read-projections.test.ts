@@ -44,6 +44,23 @@ test("current summaries and pinned reads honor historical input lineage and pres
         },
       ]);
     }
+    await f.pool.query(
+      "INSERT INTO workflow_document_state(workspace_id,page_id,data) VALUES($1,'a',$2)",
+      [f.workspaceId, { replacementId: "b" }],
+    );
+    expect(
+      (await runtime.pageSummaries(f.reader)).items.find((p) => p.id === "a")
+        ?.replacementId,
+    ).toBe("b");
+    // The target still has ACLs; an erased source from its earlier version is already fenced.
+    await f.pool.query(
+      "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,delete_content,approved_by) VALUES($1,'projection-fence','source','source-a',true,'reviewer')",
+      [f.workspaceId],
+    );
+    expect(
+      (await runtime.pageSummaries(f.reader)).items.find((p) => p.id === "a")
+        ?.replacementId,
+    ).toBeNull();
     const pre = await runtime.pageSummaries(f.reader, "", 1, "현행");
     expect(pre.items).toHaveLength(1);
     expect(pre.items[0]).not.toHaveProperty("content");

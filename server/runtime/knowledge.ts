@@ -1,4 +1,5 @@
 import { pageVisibility } from "../page-reads";
+import { visibleReplacementTarget } from "../workflows/replacement";
 import { changesetDetailDb } from "../publication";
 import {
   bindCandidates,
@@ -298,6 +299,9 @@ export class RuntimeService {
         for (const row of rows) {
           if (!visible.has(row.id)) continue;
           const flag = row.data ?? {};
+          const replacement = await visibleReplacementTarget(
+            db, ctx.workspaceId, row.id, flag.replacementId, async (id) => visible.get(id),
+          );
           items.push({
             id: row.id,
             title: row.title,
@@ -309,9 +313,7 @@ export class RuntimeService {
             effectiveFrom: flag.effectiveFrom ?? null,
             reviewDue: flag.reviewDue ?? null,
             reviewOverdue: !!flag.reviewDue && Date.parse(flag.reviewDue) < at,
-            replacementId: visible.has(flag.replacementId)
-              ? flag.replacementId
-              : null,
+            replacementId: replacement?.id ?? null,
             currentRecommendation:
               (!row.state || row.state === "active") &&
               !flag.replacementId &&
@@ -329,42 +331,44 @@ export class RuntimeService {
     }, undefined, "shared");
   }
   async pages(ctx: Context) {
-    await transaction(this.pool, ctx.workspaceId, (db) =>
-      authorizeManaged(db, ctx, "knowledge.read"),
-    );
-    const flags = (
-      await this.pool.query(
+    await ctx.authorization?.revalidate();
+    return transaction(this.pool, ctx.workspaceId, async (db) => {
+      await ctx.authorization?.assertSession(db);
+      await authorizeManaged(db, ctx, "knowledge.read");
+      const { state } = await this.view(db, ctx);
+      const byId = new Map(state.pages.map(p => [p.id, p]));
+      const flags = new Map((await db.query(
         "SELECT page_id,state,data FROM workflow_document_state WHERE workspace_id=$1",
         [ctx.workspaceId],
-      )
-    ).rows;
-    return (await this.snapshot(ctx)).state.pages.map((p) => ({
-      id: p.id,
-      title: p.title,
-      category: p.category,
-      summary: p.summary,
-      scope: p.scope,
-      version: current(p).number,
-      content: current(p).content,
-      ...(() => {
-        const f = flags.find((f) => f.page_id === p.id),
-          d = f?.data ?? {},
-          at = Date.now();
-        return {
-          lifecycle: f?.state ?? "active",
-          effectiveFrom: d.effectiveFrom ?? null,
-          replacementId: d.replacementId ?? null,
-          reviewDue: d.reviewDue ?? null,
-          reviewOverdue: !!d.reviewDue && Date.parse(d.reviewDue) < at,
+      )).rows.map((row) => [row.page_id, row]));
+      const at = Date.now();
+      const items = [];
+      for (const p of state.pages) {
+        const flag = flags.get(p.id);
+        const data = flag?.data ?? {};
+        const target = await visibleReplacementTarget(db, ctx.workspaceId, p.id, data.replacementId, async id => byId.get(id));
+        items.push({
+          id: p.id,
+          title: p.title,
+          category: p.category,
+          summary: p.summary,
+          scope: p.scope,
+          version: current(p).number,
+          content: current(p).content,
+          lifecycle: flag?.state ?? "active",
+          effectiveFrom: data.effectiveFrom ?? null,
+          replacementId: target?.id ?? null,
+          reviewDue: data.reviewDue ?? null,
+          reviewOverdue: !!data.reviewDue && Date.parse(data.reviewDue) < at,
           currentRecommendation:
-            (!f || f.state === "active") &&
-            !d.replacementId &&
-            (!d.effectiveFrom ||
-              (Number.isFinite(Date.parse(d.effectiveFrom)) &&
-                Date.parse(d.effectiveFrom) <= at)),
-        };
-      })(),
-    }));
+            (!flag || flag.state === "active") &&
+            !data.replacementId &&
+            (!data.effectiveFrom ||
+              (Number.isFinite(Date.parse(data.effectiveFrom)) && Date.parse(data.effectiveFrom) <= at)),
+        });
+      }
+      return items;
+    });
   }
   async changeset(ctx: Context, id: string) {
     if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id)) throw Error("NOT_FOUND");
@@ -542,7 +546,7 @@ export class RuntimeService {
       async () => {
         const done = await execution?.completed("ingest");
         if (done !== undefined) return done as IngestResult;
-        const { state, fingerprint } = await transaction(
+        const { state } = await transaction(
           this.pool,
           ctx.workspaceId,
           async (db) => {
@@ -653,15 +657,17 @@ export class RuntimeService {
               evaluationGuard.rules,
             );
           recheckFeedback = async (db) => {
+            const currentState = (await this.view(db, ctx, execution)).state;
             const fresh = await rejectedFeedback(
               db,
               ctx,
-              state,
+              currentState,
               recommendationIds,
               sourceIds,
             );
             if (
               digest(fresh) !== digest(feedback) ||
+              digest(await sourceCorrections(db, ctx, currentState, sourceIds)) !== digest(corrections) ||
               digest(await humanDecisions(db, ctx, dependencyIds)) !==
                 digest(decisions)
             )
@@ -776,6 +782,15 @@ export class RuntimeService {
             sourceIds,
           );
         }
+        // The structural compiler reads these existing targets and linked summaries;
+        // new target IDs are fenced by createBatch's base-version check.
+        if (mode === "offline") {
+          const consulted = new Set(updates.flatMap((d) => [d.id, ...d.links]));
+          const pageIds = state.pages.filter((p) => consulted.has(p.id)).map((p) => p.id);
+          inputEnvelope = await transaction(this.pool, ctx.workspaceId, (db) =>
+            captureEnvelope(db, ctx, state, pageIds, sourceIds),
+          );
+        }
         updates = updates.filter((d) => {
           const p = state.pages.find((p) => p.id === d.id);
           if (!p) return true;
@@ -785,18 +800,17 @@ export class RuntimeService {
         if (mode === "model" || execution)
           await ctx.authorization?.revalidate();
         if (!updates.length) {
+          const validateNoChanges = async (db: PoolClient) => {
+            await policyCheck?.(db);
+            await ctx.authorization?.assertSession(db);
+            if (inputEnvelope)
+              await assertEnvelope(db, ctx, await loadState(db, ctx.workspaceId), inputEnvelope);
+            await recheckFeedback?.(db);
+            for (const id of recommendationIds)
+              if (!(await currentRecommendation(db, ctx, id))) throw Error("STALE_VERSION");
+          };
           if (!execution) {
-            await transaction(this.pool, ctx.workspaceId, async (db) => {
-              await policyCheck?.(db);
-              await ctx.authorization?.assertSession(db);
-              const fresh = await loadState(db, ctx.workspaceId);
-              if (inputEnvelope)
-                await assertEnvelope(db, ctx, fresh, inputEnvelope);
-              if (digest(fresh) !== fingerprint) throw Error("STALE_VERSION");
-              for (const id of recommendationIds)
-                if (!(await currentRecommendation(db, ctx, id)))
-                  throw Error("STALE_VERSION");
-            });
+            await transaction(this.pool, ctx.workspaceId, validateNoChanges);
             throw Error("NO_CHANGES");
           }
           const noChanges: NoChanges = {
@@ -807,7 +821,7 @@ export class RuntimeService {
             processedSourceIds: [],
           };
           return transaction(this.pool, ctx.workspaceId, async (db) => {
-            await policyCheck?.(db);
+            await validateNoChanges(db);
             await execution.beforeWrite(db);
             return execution.persist(db, "ingest", async () => noChanges);
           });
@@ -832,7 +846,6 @@ export class RuntimeService {
             drafts.parse(updates),
             sourceIds,
             {
-              expectedStateHash: fingerprint,
               mode,
               candidates,
               evolutionReason,

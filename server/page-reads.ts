@@ -39,5 +39,7 @@ export async function pageVisibility(
       ),
     ].filter((id) => !seen.has(id));
   }
-  return visiblePageIds(db, ctx, { pages: [...pages.values()] });
+  const visible = await visiblePageIds(db, ctx, { pages: [...pages.values()] });
+  for (const id of pages.keys()) if (!visible.has(id)) pages.delete(id);
+  return pages;
 }
