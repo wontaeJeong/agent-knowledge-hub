@@ -664,9 +664,9 @@
     "record": "docs/AGENT_HANDOFF.md",
     "pullRequest": "https://github.com/wontaeJeong/agent-knowledge-hub/pull/101",
     "verificationEnvironment": "합성 PostgreSQL 16, macOS Chromium의 기존·고정 문서 주소",
-    "verifiedScope": "기존 주소와 이력을 보존하고 현재 대상 권한이 있으면 당시 통합 사유를 보여 준다. 대상 원본 철회·삭제나 사유 이력 부재도 검사했다.",
+    "verifiedScope": "기존 주소와 이력을 보존하고 현재 대상 권한이 있으면 당시 통합 사유를 보여 준다. 대상 원본 권한 철회와 삭제 뒤 안내의 노출 범위를 확인했다.",
     "limitations": [
-      "실제 조직 정보의 중복 후보 판단과 통합·복원 이력에 대한 담당자 검수가 필요하다."
+      "사유 이력이 없는 이전 문서의 미기록 표시가 구현돼 있다. 이 경우의 별도 실행 확인과 실제 조직 자료에 대한 통합·복원 이력 검수가 필요하다."
     ]
   },
   "UX-006": {
