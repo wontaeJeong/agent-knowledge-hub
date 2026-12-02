@@ -1180,3 +1180,7 @@ Final combined F1/F2 fix/evidence commit: `4a9e24c286fea3d1654bf904a7ebe4cbb03ca
 - Final browser complete: Chromium158,1440×1000/390×844 light/dark,각412 API/errors[],40freshPNG. Fingerprint `c3887659bfeaeb3327ed73990be8fac28998c0ab1e372050619914c1b342f15f`; actual60s timer callback clock가속, 읽기 상태 복원/수식 copy-revisit/실제PG source철회+양방향 응답 순서 통과. OwnDB/profile0·ports닫힘·parentPG alive1 확인. 마지막 제품 바이트 fullcheck는 `c9-final-check-verified.log`, focused는 `c9-final-green-verified.log`; browser는 `c9-final-browser-complete.log`다.
 
 - Combined final-wave fix/evidence commit `08fcea78ceb6dbc61b9bce3bfb6ee182148b3e89` (FIX_BASE4615153), same draft PR75. Manifest336production/3harness/6regressions/42artifacts/72logs verified. Documentation-only follow-up leaves tested/captured bytes unchanged; independent re-review/exact-head CI pending, no merge.
+
+## 2026-12-02 릴리즈 13 · 검색과 문서 조회
+
+SRH-001·002와 고정 버전 조회에서 검색·문서·개인 목록 진입에 필요한 데이터만 요청한다. 발행 목록은 페이지 조회, 고정 문서는 개별 버전 조회, 현재 문서는 본문과 선택 목록을 분리했다. 공간 목록 실패는 해당 선택기에서 재시도한다. App, SpaceSwitcher, Navigation 및 published-list 회귀를 갱신했다. Node 24 npm test(576+48), 요구사항 251개, build 통과. [합성 장애 상태의 Chromium 화면](ui-validation/2026-12-02-release-read-loading). 운영 지연·실제 사내 계정과 나머지 콘솔의 공통 로더는 후속 범위다.

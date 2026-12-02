@@ -1307,3 +1307,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 — 검색·문서 경로의 부가 조회 장애
+
+릴리즈 13 인증 경로 회귀에서 검색·고정/현재 문서와 발행 목록이 작업 조회 503에 막혔다. 선택기만 실패한 상태에서 본문, 검색 및 공간 목록 재시도를 별도로 검증했다. 기존 발행 목록 회귀 중 모델 장애가 목록을 막는다는 이전 기대와 라우트 전환 뒤 갱신이 없다는 가정을 새 계약에 맞춰 고쳤다. 지연된 이전 응답·권한 거절·세션 종료·공간 전환 회귀를 포함한 전체 검사가 통과했다.
