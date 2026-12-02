@@ -1,4 +1,4 @@
-import { readableReplacement, hiddenReplacement, withoutReplacement } from "../replacement";
+import { readableReplacement, hiddenResource, withoutReplacement } from "../replacement";
 import {effectiveReferenceIds,referenceOrigin} from "../references";
 import {recordDocumentVisit} from "../activity";
 import {randomUUID} from "node:crypto";
@@ -119,7 +119,7 @@ export class VersionService {
          }
          visible.push({id:String(row.id), actorId:row.actor_id, reason:row.reason, before:row.before_snapshot, after:row.after_snapshot, at:row.at});
        } catch (error) {
-         if (!hiddenReplacement(error)) throw error;
+         if (!hiddenResource(error)) throw error;
        }
      }
      const start = z.number().int().min(0).max(100000).parse(offset);
