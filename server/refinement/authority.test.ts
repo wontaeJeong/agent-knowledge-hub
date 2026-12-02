@@ -9,7 +9,7 @@ import { inventory } from "../retention/inventory";
 import { selectErasureRows } from "../operations/erasure";
 import { WorkflowService } from "../workflows/service";
 import { claim } from "./fixtures";
-import { authorityClasses } from "./authority";
+import { authorityClasses, classifyAuthority } from "./authority";
 
 test("domain policy pins roots and versions; repeated informal summaries leave a stronger baseline and counterevidence available for review", async () => {
   const f = await fixture();
@@ -261,6 +261,124 @@ test("claim context and idempotent replay preserve the domain rule and original 
     } finally {
       client.release();
     }
+  } finally {
+    await f.pool.end();
+  }
+});
+
+test("classifies each source hash at the requested policy revision and compares the published baseline with new material", async () => {
+  const f = await fixture();
+  try {
+    await adoptFixture(f.pool, f.workspaceId);
+    const service = new RefinementService(f.pool, authorizeInTransaction);
+    const runtime = new RuntimeService(f.pool);
+    const policy = {
+      pageId: page.id,
+      version: 1,
+      classes: [...authorityClasses],
+      exceptionRule: "이전 판본과 바뀐 조건을 대조한다.",
+    };
+    const v1 = { id: source.id, version: digest(source) };
+    const next = { ...source, content: source.content + " 변경된 원본" };
+    const v2 = { id: source.id, version: digest(next) };
+    await service.authorityPolicy(
+      f.ctx,
+      {
+        ...policy,
+        expectedRevision: 0,
+        source: { ...v1, evidenceClass: "experiment" },
+      },
+      true,
+    );
+    await service.authorityPolicy(
+      f.ctx,
+      {
+        ...policy,
+        expectedRevision: 1,
+        source: { ...v1, evidenceClass: "official-policy" },
+      },
+      true,
+    );
+    const published = await propose(
+      f.pool,
+      f.editor,
+      [{ ...draftOf(page), content: "기존 원본에 고정한 기준" }],
+      [source.id],
+      { mode: "model" },
+    );
+    await runtime.core.approve(f.ctx, published.id, published.hash);
+    await runtime.core.publish(
+      f.ctx,
+      published.id,
+      published.hash,
+      "pinned-baseline",
+    );
+    await f.pool.query(
+      "UPDATE sources SET data=$3 WHERE workspace_id=$1 AND id=$2",
+      [f.workspaceId, source.id, next],
+    );
+    await service.authorityPolicy(
+      f.ctx,
+      {
+        ...policy,
+        version: 2,
+        expectedRevision: 2,
+        source: { ...v2, evidenceClass: "opinion" },
+      },
+      true,
+    );
+    const client = await f.pool.connect();
+    try {
+      const rule = {
+        domain: page.category,
+        revision: 3,
+        classes: policy.classes,
+        exceptionRule: policy.exceptionRule,
+      };
+      expect(
+        await classifyAuthority(client, f.workspaceId, rule, [v1, v2]),
+      ).toEqual(
+        expect.arrayContaining([
+          { ...v1, evidenceClass: "official-policy" },
+          { ...v2, evidenceClass: "opinion" },
+        ]),
+      );
+      expect(
+        await classifyAuthority(
+          client,
+          f.workspaceId,
+          { ...rule, revision: 1 },
+          [v1],
+        ),
+      ).toEqual([{ ...v1, evidenceClass: "experiment" }]);
+    } finally {
+      client.release();
+    }
+    const proposal = await propose(
+      f.pool,
+      f.editor,
+      [
+        {
+          ...draftOf(page),
+          baseVersion: 2,
+          content: "바뀐 원본으로 기준 대체",
+        },
+      ],
+      [source.id],
+      { mode: "model" },
+    );
+    expect(
+      (await runtime.changeset(f.ctx, proposal.id)).authorityComparisons,
+    ).toMatchObject([
+      {
+        baseline: [{ ...v1, evidenceClass: "official-policy" }],
+        proposed: [{ ...v2, evidenceClass: "opinion" }],
+        needsHumanProposal: true,
+      },
+    ]);
+    await expect(
+      runtime.core.approve(f.ctx, proposal.id, proposal.hash),
+    ).rejects.toThrow("AUTHORITY_REVIEW_REQUIRED");
   } finally {
     await f.pool.end();
   }

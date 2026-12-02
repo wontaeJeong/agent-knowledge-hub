@@ -52,29 +52,24 @@ export async function classifyAuthority(
   policy: AuthorityPolicy,
   inputs: { id: string; version: string }[],
 ) {
-  const ids = inputs.map((s) => s.id);
-  const rows = (
-    await db.query(
-      `SELECT DISTINCT ON(source_id) source_id,source_hash,evidence_class
-     FROM refinement_authority_sources WHERE workspace_id=$1 AND domain=$2 AND revision<=$3 AND source_id=ANY($4::text[])
-     ORDER BY source_id,revision DESC`,
-      [workspace, policy.domain, policy.revision, ids],
-    )
-  ).rows;
-  return inputs
-    .map((source) => {
-      const version = source.version;
-      const row = rows.find(
-        (r) => r.source_id === source.id && r.source_hash === version,
-      );
-      return {
-        id: source.id,
-        version,
-        evidenceClass: (row?.evidence_class ??
-          "unclassified") as SourceRank["evidenceClass"],
-      };
-    })
-    .sort((a, b) => a.id.localeCompare(b.id));
+  const { rows } = await db.query<SourceRank>(
+    `SELECT input.id,input.version,coalesce(latest.evidence_class,'unclassified') AS "evidenceClass"
+     FROM unnest($4::text[], $5::text[]) AS input(id,version)
+     LEFT JOIN LATERAL (
+       SELECT evidence_class FROM refinement_authority_sources
+       WHERE workspace_id=$1 AND domain=$2 AND revision<=$3
+         AND source_id=input.id AND source_hash=input.version
+       ORDER BY revision DESC LIMIT 1
+     ) latest ON true ORDER BY input.id COLLATE "C",input.version`,
+    [
+      workspace,
+      policy.domain,
+      policy.revision,
+      inputs.map((s) => s.id),
+      inputs.map((s) => s.version),
+    ],
+  );
+  return rows;
 }
 export async function authorityComparisons(
   db: PoolClient,
@@ -100,16 +95,33 @@ export async function authorityComparisons(
       ?.filter((c) => c.pageId === p.id)
       .map((c) => c.sourceId);
     const proposedIds = new Set(cited?.length ? cited : selected);
-    const sources = await classifyAuthority(
+    // Resolve the published version's roots from its own batch. Older bootstrap
+    // documents can predate batch attribution and have only source references.
+    const publication = state.knowledge?.batches.find(
+      (b) => b.id === version.batchId,
+    );
+    const baselineSources = new Map(state.sources.map((s) => [s.id, s]));
+    for (const snapshot of publication?.snapshots ?? [])
+      baselineSources.set(snapshot.id, snapshot);
+    const roots = (
+      sources: Iterable<(typeof state.sources)[number]>,
+      ids: Set<string>,
+    ) =>
+      [...sources]
+        .filter((s) => ids.has(s.id))
+        .map((s) => ({ id: s.id, version: fingerprint(s) }));
+    const baseline = await classifyAuthority(
       db,
       workspace,
       rule,
-      state.sources
-        .filter((s) => baselineIds.has(s.id) || proposedIds.has(s.id))
-        .map((s) => ({ id: s.id, version: fingerprint(s) })),
+      roots(baselineSources.values(), baselineIds),
     );
-    const baseline = sources.filter((s) => baselineIds.has(s.id));
-    const proposed = sources.filter((s) => proposedIds.has(s.id));
+    const proposed = await classifyAuthority(
+      db,
+      workspace,
+      rule,
+      roots(state.sources, proposedIds),
+    );
     const rank = (e: SourceRank) =>
       e.evidenceClass === "unclassified"
         ? rule.classes.length
