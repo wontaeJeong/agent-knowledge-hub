@@ -1,3 +1,4 @@
+import { compareImport } from "./comparison";
 import { personalOwner, qualifiedReviewers, readDisclosureInputs, assertDisclosureAudience } from "./disclosure-policy";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -695,10 +696,7 @@ export class ImportService {
         }
       // Imported records are private to their creator, even for workspace reviewers.
       const parsed: ParsedImport | null = row.parsed
-        ? {
-            ...row.parsed,
-            records: row.parsed.records.slice(offset, offset + 50),
-          }
+        ? await compareImport(db,ctx,id,row.selection.namespace ?? "",row.parsed,offset)
         : null;
       return {
         id: row.id,
