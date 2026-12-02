@@ -1307,3 +1307,8 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 — 답변 신고 처리 권한과 과거 신고의 재검토
+- 맥락·영향: QNA-008 독립 리뷰에서 미이관 독자의 조회용 분류 권한으로 처리 경로가 열리고, 검토자 자격 철회가 기존 배정에 반영되지 않는 문제를 발견했다. 전체 답변 지문을 재사용해 다른 발행 후 처리가 막혔고 충돌 제안은 교체할 수 없었다.
+- 조치: 이관 여부에 맞는 처리 권한과 현재 담당·검토 자격을 확인한다. 기존 신고의 원래 독자 및 고정 버전·원본의 현재 권한을 검사하고 충돌·기각된 제안의 대체를 허용한다.
+- 검증: 수정 전 PostgreSQL/HTTP 인수 시험으로 각 실패를 재현했다. 수정 후 legacy-compatibility, feedback-routing, questions/service 3파일 30건이 통과했다.

@@ -8,9 +8,9 @@ import { VersionService } from "../workflows/versions/service";
 import { recordInboxEvent } from "../collaboration/inbox";
 import { current } from "../../src/domain/wiki";
 import type { Answer } from "../../src/domain/wiki";
-import type { State } from "../../src/domain/types";
+import type { State, Page, Version } from "../../src/domain/types";
 import type { RuntimeService } from "../runtime/knowledge";
-import { authorizeActionDb } from "../access/index";
+import { authorizeActionDb, effectiveAccess } from "../access/index";
 import { audit } from "../repository";
 import type { QuestionAuthorizer } from "./service";
 import { assertQuestionWritesNotErased } from "./erasure-fence";
@@ -138,6 +138,164 @@ export class QuestionFeedback {
     await this.check(db, ctx, state, answer.inputEnvelope);
     return answer;
   }
+  private async routing(
+    db: PoolClient,
+    ctx: Context,
+    page: Page,
+    version: Version,
+    checkRecipient: (recipient: Context) => Promise<void>,
+  ) {
+    const pageId = page.id;
+    const owner = (
+      await db.query(
+        "SELECT * FROM governance_business_owners WHERE workspace_id=$1 AND page_id=$2 FOR SHARE",
+        [ctx.workspaceId, pageId],
+      )
+    ).rows[0];
+    const candidates: string[] = [];
+    const activeOwner =
+      owner &&
+      (
+        await db.query(
+          "SELECT 1 FROM access_principals WHERE id=$1 AND active AND kind='human'",
+          [owner.owner_id],
+        )
+      ).rowCount;
+    if (activeOwner) {
+      candidates.push(owner.owner_id);
+      if (version.batchId) {
+        const assignment = (
+          await db.query(
+            "SELECT a.* FROM governance_review_assignments a JOIN batches b ON b.workspace_id=a.workspace_id AND b.id=a.batch_id AND b.hash=a.batch_hash WHERE a.workspace_id=$1 AND a.batch_id=$2 FOR SHARE OF a,b",
+            [ctx.workspaceId, version.batchId],
+          )
+        ).rows[0];
+        if (assignment)
+          candidates.push(
+            ...assignment.assignee_ids.filter(
+              (p: string) => !assignment.absent_ids.includes(p),
+            ),
+          );
+      }
+    }
+    const recipientIds: string[] = [];
+    for (const principalId of new Set(candidates)) {
+      const recipient = { workspaceId: ctx.workspaceId, principalId };
+      try {
+        if (
+          !(
+            await db.query(
+              "SELECT 1 FROM access_principals WHERE id=$1 AND active AND kind='human'",
+              [principalId],
+            )
+          ).rowCount
+        )
+          continue;
+        if (principalId !== owner.owner_id) {
+          await authorizeActionDb(db, recipient, "changeset.approve");
+          await this.options.authorize(db, recipient, "changeset.approve");
+          if (
+            !(
+              await db.query(
+                "SELECT 1 FROM access_reviewers WHERE workspace_id=$1 AND principal_id=$2",
+                [ctx.workspaceId, principalId],
+              )
+            ).rowCount
+          )
+            continue;
+          const batch = (
+            await db.query(
+              "SELECT b.data,a.principal_id AS author FROM batches b LEFT JOIN access_batch_authors a ON a.workspace_id=b.workspace_id AND a.batch_id=b.id WHERE b.workspace_id=$1 AND b.id=$2",
+              [ctx.workspaceId, version.batchId],
+            )
+          ).rows[0];
+          if (
+            !batch ||
+            !batch.author ||
+            [
+              batch.author,
+              batch.data.proposedBy,
+              batch.data.importAuthorId,
+            ].includes(principalId)
+          )
+            continue;
+          const rules = (
+            await db.query(
+              "SELECT reviewer_ids FROM access_review_rules WHERE workspace_id=$1 AND (document_type=$2 OR (document_type='official-standard' AND $3='공식 기준'))",
+              [ctx.workspaceId, page.category, page.status],
+            )
+          ).rows;
+          if (rules.some((r) => !r.reviewer_ids.includes(principalId)))
+            continue;
+        }
+        await authorizeActionDb(db, recipient, "knowledge.read", {
+          kind: "page",
+          id: pageId,
+        });
+        await this.options.authorize(db, recipient, "knowledge.read", {
+          kind: "page",
+          id: pageId,
+        });
+        await checkRecipient(recipient);
+        recipientIds.push(principalId);
+      } catch (e) {
+        if (!(
+          e instanceof Error &&
+          ["NOT_FOUND", "FORBIDDEN", "STALE_VERSION"].includes(e.message)
+        ))
+          throw e;
+      }
+    }
+    return { recipientIds, ownerRevision: owner?.revision ?? null };
+  }
+  private async routed(
+    db: PoolClient,
+    ctx: Context,
+    state: State,
+    work: { pageId: string; version: number; recipientIds: string[] },
+  ) {
+    if (!work.recipientIds.length) return true;
+    if (!work.recipientIds.includes(ctx.principalId)) return false;
+    const page = state.pages.find((p) => p.id === work.pageId);
+    const version = page?.versions.find((v) => v.number === work.version);
+    if (!page || !version) return false;
+    const { recipientIds } = await this.routing(
+      db,
+      ctx,
+      page,
+      version,
+      async () => {},
+    );
+    return recipientIds.includes(ctx.principalId);
+  }
+  private async checkReport(
+    db: PoolClient,
+    ctx: Context,
+    envelope: InputEnvelope,
+    work: { pageId: string; version: number }[],
+  ) {
+    // A report concerns pinned versions. Keep the original audience ceiling
+    // and recheck those versions and source permissions under today's policy.
+    const versions = new VersionService(this.pool, this.options.authorize);
+    for (const pageId of envelope.pageIds) {
+      const item = work.find((w) => w.pageId === pageId);
+      if (!item || !envelope.acl["page:" + pageId]?.includes(ctx.principalId))
+        throw Error("NOT_FOUND");
+      await versions.versionDb(db, ctx, pageId, item.version);
+    }
+    for (const sourceId of envelope.sourceIds) {
+      if (!envelope.acl["source:" + sourceId]?.includes(ctx.principalId))
+        throw Error("NOT_FOUND");
+      await authorizeActionDb(db, ctx, "knowledge.read", {
+        kind: "source",
+        id: sourceId,
+      });
+      await this.options.authorize(db, ctx, "knowledge.read", {
+        kind: "source",
+        id: sourceId,
+      });
+    }
+  }
   async report(ctx: Context, raw: unknown) {
     const input = reportInput.parse(raw);
     return this.run(ctx, async (db) => {
@@ -161,106 +319,13 @@ export class QuestionFeedback {
         const page = state.pages.find((p) => p.id === pageId);
         if (!page) throw Error("STALE_VERSION");
         const version = current(page);
-        const owner = (
-          await db.query(
-            "SELECT * FROM governance_business_owners WHERE workspace_id=$1 AND page_id=$2 FOR SHARE",
-            [ctx.workspaceId, pageId],
-          )
-        ).rows[0];
-        const candidates: string[] = [];
-        const activeOwner =
-          owner &&
-          (
-            await db.query(
-              "SELECT 1 FROM access_principals WHERE id=$1 AND active AND kind='human'",
-              [owner.owner_id],
-            )
-          ).rowCount;
-        if (activeOwner) {
-          candidates.push(owner.owner_id);
-          if (version.batchId) {
-            const assignment = (
-              await db.query(
-                "SELECT a.* FROM governance_review_assignments a JOIN batches b ON b.workspace_id=a.workspace_id AND b.id=a.batch_id AND b.hash=a.batch_hash WHERE a.workspace_id=$1 AND a.batch_id=$2 FOR SHARE OF a,b",
-                [ctx.workspaceId, version.batchId],
-              )
-            ).rows[0];
-            if (assignment)
-              candidates.push(
-                ...assignment.assignee_ids.filter(
-                  (p: string) => !assignment.absent_ids.includes(p),
-                ),
-              );
-          }
-        }
-        const recipientIds: string[] = [];
-        for (const principalId of new Set(candidates)) {
-          const recipient = { workspaceId: ctx.workspaceId, principalId };
-          try {
-            if (
-              !(
-                await db.query(
-                  "SELECT 1 FROM access_principals WHERE id=$1 AND active AND kind='human'",
-                  [principalId],
-                )
-              ).rowCount
-            )
-              continue;
-            if (principalId !== owner.owner_id) {
-              await authorizeActionDb(db, recipient, "changeset.approve");
-              await this.options.authorize(db, recipient, "changeset.approve");
-              if (
-                !(
-                  await db.query(
-                    "SELECT 1 FROM access_reviewers WHERE workspace_id=$1 AND principal_id=$2",
-                    [ctx.workspaceId, principalId],
-                  )
-                ).rowCount
-              )
-                continue;
-              const batch = (
-                await db.query(
-                  "SELECT b.data,a.principal_id AS author FROM batches b LEFT JOIN access_batch_authors a ON a.workspace_id=b.workspace_id AND a.batch_id=b.id WHERE b.workspace_id=$1 AND b.id=$2",
-                  [ctx.workspaceId, version.batchId],
-                )
-              ).rows[0];
-              if (
-                !batch ||
-                !batch.author ||
-                [
-                  batch.author,
-                  batch.data.proposedBy,
-                  batch.data.importAuthorId,
-                ].includes(principalId)
-              )
-                continue;
-              const rules = (
-                await db.query(
-                  "SELECT reviewer_ids FROM access_review_rules WHERE workspace_id=$1 AND (document_type=$2 OR (document_type='official-standard' AND $3='공식 기준'))",
-                  [ctx.workspaceId, page.category, page.status],
-                )
-              ).rows;
-              if (rules.some((r) => !r.reviewer_ids.includes(principalId)))
-                continue;
-            }
-            await authorizeActionDb(db, recipient, "knowledge.read", {
-              kind: "page",
-              id: pageId,
-            });
-            await this.options.authorize(db, recipient, "knowledge.read", {
-              kind: "page",
-              id: pageId,
-            });
-            await this.check(db, recipient, state, answer.inputEnvelope);
-            recipientIds.push(principalId);
-          } catch (e) {
-            if (!(
-              e instanceof Error &&
-              ["NOT_FOUND", "FORBIDDEN", "STALE_VERSION"].includes(e.message)
-            ))
-              throw e;
-          }
-        }
+        const { recipientIds, ownerRevision } = await this.routing(
+          db,
+          ctx,
+          page,
+          version,
+          (recipient) => this.check(db, recipient, state, answer.inputEnvelope),
+        );
         const evidenceKeys = {
           pageId,
           version: version.number,
@@ -272,7 +337,7 @@ export class QuestionFeedback {
         work.push({
           pageId,
           version: version.number,
-          ownerRevision: owner?.revision ?? null,
+          ownerRevision,
           recipientIds: recipientIds.sort(),
           status: recipientIds.length ? "pending" : "pending-unassigned",
           evidenceKeys,
@@ -340,8 +405,11 @@ export class QuestionFeedback {
     )
       return false;
     try {
-      await authorizeActionDb(db, ctx, "queue.triage");
-      await this.options.authorize(db, ctx, "queue.triage");
+      const action = (await effectiveAccess(db, ctx)).legacyRole
+        ? "changeset.approve"
+        : "triage.manage";
+      await authorizeActionDb(db, ctx, action);
+      await this.options.authorize(db, ctx, action);
       return true;
     } catch (e) {
       if (hidden(e)) return false;
@@ -368,7 +436,16 @@ export class QuestionFeedback {
       )
         throw Error("NOT_FOUND");
       const state = (await this.options.runtime.view(db, ctx)).state;
-      await this.check(db, ctx, state, w.input_envelope);
+      const report = await this.result(db, ctx, d.feedbackId, "");
+      await this.checkReport(db, ctx, w.input_envelope, report.work);
+      if (
+        !(await this.routed(db, ctx, state, {
+          pageId: d.pageId,
+          version: d.version,
+          recipientIds: w.recipient_ids,
+        }))
+      )
+        throw Error("NOT_FOUND");
       if (d.action === "claim") {
         if (w.assignee_id === ctx.principalId) return { ok: true };
         if (w.assignee_id) throw Error("STALE_VERSION");
@@ -391,7 +468,8 @@ export class QuestionFeedback {
               [ctx.workspaceId, w.batch_id],
             )
           ).rows[0];
-          if (previous?.status !== "rejected") throw Error("STALE_VERSION");
+          if (!["rejected", "conflict"].includes(previous?.status))
+            throw Error("STALE_VERSION");
         }
         if (d.action === "link") {
           const versions = new VersionService(
@@ -463,11 +541,13 @@ export class QuestionFeedback {
         version: r.page_version,
         ownerRevision: r.owner_revision,
         recipientIds: r.recipient_ids as string[],
+        assigneeId: r.assignee_id as string | null,
         status: r.published_version
           ? "published"
           : r.reason
             ? "dismissed"
-            : r.batch_id && r.proposal_status !== "rejected"
+            : r.batch_id &&
+                !["rejected", "conflict"].includes(r.proposal_status)
               ? "proposed"
               : r.assignee_id
                 ? "claimed"
@@ -483,7 +563,7 @@ export class QuestionFeedback {
           triage &&
           r.assignee_id === ctx.principalId &&
           !r.reason &&
-          (!r.batch_id || r.proposal_status === "rejected"),
+          (!r.batch_id || ["rejected", "conflict"].includes(r.proposal_status)),
         evidenceKeys: r.evidence_keys,
       })),
     };
@@ -515,42 +595,35 @@ export class QuestionFeedback {
             row.answer_id,
             triage,
           );
-          try {
-            await this.check(db, ctx, state, row.input_envelope);
-          } catch (e) {
-            // Publication changes the input fingerprint. Only the reporter may
-            // recover their own report, after checking every original resource.
+          await this.checkReport(db, ctx, row.input_envelope, result.work);
+          const visibleWork = [];
+          for (const w of result.work) {
+            const routed = w.recipientIds.length
+              ? await this.routed(db, ctx, state, w)
+              : triage;
             if (
-              !hidden(e) ||
-              row.principal_id !== ctx.principalId ||
-              !result.work.some((w) => w.publishedVersion)
+              row.principal_id !== ctx.principalId &&
+              (!routed ||
+                (!w.recipientIds.length &&
+                  !w.canClaim &&
+                  !w.canDecide &&
+                  w.assigneeId !== ctx.principalId))
             )
-              throw e;
-            for (const pageId of row.input_envelope.pageIds)
-              await this.options.authorize(db, ctx, "knowledge.read", {
-                kind: "page",
-                id: pageId,
-              });
-            for (const sourceId of row.input_envelope.sourceIds)
-              await this.options.authorize(db, ctx, "knowledge.read", {
-                kind: "source",
-                id: sourceId,
-              });
-            const versions = new VersionService(
-              this.pool,
-              this.options.authorize,
-            );
-            for (const work of result.work) {
-              await versions.versionDb(db, ctx, work.pageId, work.version);
-              if (work.publishedVersion)
-                await versions.versionDb(
-                  db,
-                  ctx,
-                  work.pageId,
-                  work.publishedVersion,
-                );
-            }
+              continue;
+            if (w.publishedVersion)
+              await new VersionService(
+                this.pool,
+                this.options.authorize,
+              ).versionDb(db, ctx, w.pageId, w.publishedVersion);
+            visibleWork.push({
+              ...w,
+              canClaim: w.canClaim && routed,
+              canDecide: w.canDecide && routed,
+            });
           }
+          if (!visibleWork.length && row.principal_id !== ctx.principalId)
+            continue;
+          result.work = visibleWork;
           items.push({
             category: row.category,
             reason: row.reason,

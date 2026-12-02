@@ -1191,9 +1191,19 @@ test("a linked proposal resolves only on actual publication and replay gives one
   }], ["source-a"]);
   await f.service.reports.act(editor, { ...target, action: "link", batchId: batch.id });
   expect((await f.service.feedback(f.reader)).items[0].work[0]).toMatchObject({ status: "proposed", publishedVersion: null });
-  await f.runtime.core.approve(f.ctx, batch.id, batch.hash);
-  for (const key of ["publish", "redelivery"]) await f.runtime.core.publish(f.ctx, batch.id, batch.hash, key);
-  expect((await f.service.feedback(f.reader)).items[0].work[0]).toMatchObject({ status: "published", publishedVersion: 2 });
+  const other = await f.service.reportFeedback(f.reader, {
+    answerId:answer.id,version:1,nonce:"other-report",category:"incorrect",reason:"별도 조건 확인",
+  });
+  await f.pool.query("UPDATE batches SET data=jsonb_set(data,'{status}',to_jsonb('conflict'::text)) WHERE workspace_id=$1 AND id=$2",[f.workspaceId,batch.id]);
+  expect((await f.service.feedback(editor)).items.find(i=>i.id===report.id)?.work[0].canDecide).toBe(true);
+  const replacement = await f.runtime.core.propose(editor,[{id:"topic",title:"주제",summary:"수정",content:"확인한 수정",scope:"team",links:[],facts:[],sourceIds:["source-a"],baseVersion:1}],["source-a"]);
+  await f.service.reports.act(editor,{...target,action:"link",batchId:replacement.id});
+  await f.runtime.core.approve(f.ctx, replacement.id, replacement.hash);
+  for (const key of ["publish", "redelivery"]) await f.runtime.core.publish(f.ctx, replacement.id, replacement.hash, key);
+  expect((await f.service.feedback(f.reader)).items.find(i => i.id === report.id)?.work[0]).toMatchObject({ status: "published", publishedVersion: 2 });
+  expect((await f.service.feedback(editor)).items.map(i=>i.id)).toContain(other.id);
+  await f.service.reports.act(editor,{...target,feedbackId:other.id,action:"claim"});
+  await f.service.reports.act(editor,{...target,feedbackId:other.id,action:"dismiss",reason:"이미 수정됨"});
   expect((await f.pool.query("SELECT id FROM workflow_notifications WHERE workspace_id=$1 AND principal_id='reader' AND kind='feedback-published'", [f.workspaceId])).rows).toHaveLength(1);
   await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND principal_id='reader' AND kind='source'", [f.workspaceId]);
   expect((await f.service.feedback(f.reader)).items).toEqual([]);
