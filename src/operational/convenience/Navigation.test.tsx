@@ -70,6 +70,7 @@ async function mount(
   authenticated = true,
   currentIdentity: () => Identity = () => person,
   preview = false,
+  documentDetail?: unknown,
 ) {
   window.history.replaceState(null, "", href);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -89,7 +90,7 @@ async function mount(
         : path === "/model"
           ? { configured: false, model: null }
           : path?.startsWith("/workflows/pages/") && !path.endsWith("/comments")
-            ? new Response(JSON.stringify({ code: "NOT_FOUND" }), {
+            ? documentDetail ?? new Response(JSON.stringify({ code: "NOT_FOUND" }), {
                 status: 404,
               })
             : data(path, options);
@@ -788,4 +789,59 @@ test("clearing a denied quick-search handoff keeps the error and issues no empty
  expect(container.querySelector<HTMLInputElement>('[data-search-field=query]')?.value).toBe("");
  expect(container.querySelector<HTMLInputElement>('.saved-view-form input')?.value).toBe("");
  expect(container.querySelector(".saved-view-form [role=alert]")).toBeNull();
+});
+
+test.each(["document=guide&version=2", "section=search", "document=guide"])(
+  "isolates %s from unrelated console services and retries the space switcher",
+  async route => {
+    let spacesAvailable = false;
+    let denied = false;
+    const calls: string[] = [];
+    const host = await mount("/?app=1&space=team&" + route, path => {
+      calls.push(path);
+      if (path === "/spaces") return spacesAvailable
+        ? {items: [{id:"team", namespaceSlug:"test", slug:"guide", role:"Read"}]}
+        : Response.json({code:"UNAVAILABLE"}, {status:503});
+      if (path === "/jobs-v2") return Response.json({code:"UNAVAILABLE"}, {status:503});
+      if (path.startsWith("/versions/pages/guide/2")) return denied
+        ? Response.json({code:"NOT_FOUND"}, {status:404})
+        : {pageId:"guide", number:2, content:"고정된 합성 본문", at:"2026-12-01", metadata:{known:true,snapshot:{title:"고정 문서"}}};
+      if (path === "/questions/search") return {items:[{pageId:"guide", title:"검색된 문서 제목", version:2,
+        content:"찾은 내용", metadataStatus:"known", unknownMetadataKeys:[], metadata:{}, at:"2026-12-01", historical:false}], nextCursor:null, asof:"2026-12-02"};
+      return {items:[]};
+    }, true, () => person, false, {page:{id:"guide", title:"현재 문서 제목", versions:[{number:2, content:"현재 문서 본문", sourceIds:[]}]},
+      settings:{revision:1,state:"active",parent_id:null,data:{}}});
+    expect(calls).not.toContain("/jobs-v2");
+    expect(calls).not.toContain("/changesets");
+    if (route.includes("version")) {
+      expect(host.textContent).toContain("고정된 합성 본문");
+      await act(async () => { denied = true; window.dispatchEvent(new Event("focus")); });
+      expect(host.textContent).not.toContain("고정된 합성 본문");
+    } else if (route === "section=search") {
+      const form = host.querySelector<HTMLInputElement>('[data-search-field="query"]')!.form!;
+      await act(async () => form.dispatchEvent(new Event("submit", { bubbles:true, cancelable:true })));
+      expect(host.textContent).toContain("검색된 문서 제목");
+    } else {
+      expect(host.textContent).toContain("현재 문서 본문");
+    }
+    const retry = [...host.querySelectorAll("button")].find(b => b.textContent === "공간 목록 다시 시도");
+    expect(retry).toBeDefined();
+    spacesAvailable = true;
+    await act(async () => retry!.click());
+    expect(host.textContent).toContain("@test/guide");
+    expect(calls.filter(p => p === "/spaces")).toHaveLength(2);
+  },
+);
+
+
+test("published document list remains searchable when job services fail", async () => {
+  const calls: string[] = [];
+  const host = await mount("/?app=1&space=team#knowledge", path => {
+    calls.push(path);
+    if (path === "/jobs-v2") return Response.json({code:"UNAVAILABLE"}, {status:503});
+    if (path === "/pages") return {items:[{id:"guide", title:"발행 목록 문서", summary:"", version:1, content:"", category:"기술",scope:"team"}]};
+    return {items:[]};
+  });
+  expect(host.textContent).toContain("발행 목록 문서");
+  expect(calls).not.toContain("/jobs-v2");
 });
