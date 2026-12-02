@@ -1,3 +1,4 @@
+import {DocumentRequestComposer} from "./DocumentRequests";
 import { useCurrentListFocus } from "./list-focus";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { OperationalApi } from "../api";
@@ -337,6 +338,7 @@ function SearchSession({
               ? "입력 조합 중"
               : "입력 완료 후 검색합니다."}
       </p>
+      {!validation && !search.error && !search.busy && search.page?.items.length===0 && !search.page.nextCursor && <DocumentRequestComposer key={JSON.stringify(filters)} api={api}/>}
       <ul className="search-results">
         {search.page?.items.map((item) => (
           <li key={`${item.pageId}:${item.version}`}>

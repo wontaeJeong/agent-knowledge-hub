@@ -1,3 +1,4 @@
+import {DocumentRequestQueue} from "./convenience/DocumentRequests";
 import { Home } from "./convenience/Home";
 import { MyTasks } from "./convenience/MyTasks";
 import { DocumentComposer } from "./convenience/DocumentComposer";
@@ -1005,6 +1006,7 @@ function OperationalWorkspace({
                 onNavigate={() => window.dispatchEvent(new Event("akh:before-navigate", {cancelable: true}))}
               />
             )}
+            {personalLanding && tab==="tasks" && identity.space?.namespaceKind==="team" && <DocumentRequestQueue key={identity.workspaceId+":"+identity.principalId} api={api} spaceId={identity.workspaceId} canCreate={!!identity.capabilities?.includes("changeset.propose")}/>}
             {location.kind === "section" &&
               (location.section === "favorites" || location.section === "recent" || location.section === "subscriptions") &&
               !preview && dataReady && (

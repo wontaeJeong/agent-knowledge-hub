@@ -1102,3 +1102,23 @@ test("an in-memory handoff replaces an already-mounted detail session and reject
     "private code",
   );
 });
+
+test("only a completed zero-hit query offers a team document request without copying the private query",async()=>{
+  const {SearchPage}=await import("./SearchPage");
+  vi.useFakeTimers();
+  let fail=true;
+  const api={get:async()=>({items:[]}),post:async()=>{if(fail)throw Error("검색 실패");return {items:[],nextCursor:null,asof:"now"};}};
+  const {element}=await mount(SearchPage,{api,identityKey:"reader",onOpen:()=>true});
+  await input(element.querySelector("input")!,"개인 업무 메모");
+  await tick();
+  expect(element.textContent).toContain("검색 실패");
+  expect(element.textContent).not.toContain("이 주제 문서 요청");
+  fail=false;
+  await input(element.querySelector("input")!,"두 번째 개인 검색어");
+  await tick();
+  expect(element.textContent).toContain("0건 표시");
+  const request=[...element.querySelectorAll("button")].find(b=>b.textContent==="이 주제 문서 요청");
+  expect(request).toBeDefined();
+  await act(async()=>request!.click());
+  expect(element.querySelector("textarea")?.value).toBe("");
+});
