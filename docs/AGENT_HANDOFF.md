@@ -191,6 +191,10 @@ EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·Postgre
 - Ruling: C6 공개 요청을 기존 own-request 위젯에 metadata로 포함하고 독립 지식 검토와 구분했다. exact page-bound resume만 기존 editor에 추가했다. 예정 `Overview.tsx`는 무수정 예외다: 기존 컴포넌트/URL을 유지하고 실제 default/운영 chrome 경계는 App/console에 연결했으므로 cosmetic hunk를 만들지 않았다. Home-only native scroll은25개/진짜 cursor를 보존하는 비용으로 nested scroll을 갖는다.
 - North Star: 기존 지식의 수정·검토·실패 작업으로 정확히 복귀하여 사람의 검토→발행 순환을 돕는다. 본문·근거·발행 결정을 Home 읽기로 바꾸지 않고 source/current ACL 상한·독립 승인·현재 버전/CAS를 보존한다. 탐색 편의의 실제 업무/지식 품질 효과는 EVALUATION 대조 실험 전까지 목표이며 측정 결과가 아니다. DB digest scan 비용/10,000 personal cap/process-local cursor/기존 wrapping-label·큰 chunk/실제 IdP·OS 접근성·운영·의미 품질 인수는 후속 한계다. 독립 review/정확 head CI/PR·병합은 controller 소유이며 구현자는 push/PR/merge하지 않았다.
 
+## 2026-12-02 공통 대화상자 키보드 초점과 복귀 (릴리즈 17)
+
+UX-006. 데모 공통 Modal과 운영 PreviewDialog는 네이티브 dialog, 초점 진입과 복귀, 양방향 Tab 순환을 공유한다. 데모 App의 전역 키 처리기를 제거하고 기존 Modal props와 CSS 토큰을 유지했다. 같은 합성 데모 경로를 실제 Chromium 1440px와 390px에서 Enter로 열고 Tab·역Tab·Escape·배경 클릭의 초점 복귀와 접근성 트리 이름을 검사했다. 재현 스크립트와 캡처를 포함한다. npm test, 요구사항 검사, build 통과. 한국어 물리 IME·실제 스크린리더 음성 안내는 별도 인수로 남는다.
+
 ## 2026-11-17 C6 — 병합 완료 기록 정정
 
 - controller 전달 완료 근거: [PR71](https://github.com/wontaeJeong/agent-knowledge-hub/pull/71), main `0def475457b54d50b38c2b61655e1987234da8f3`, 최종 source `1bd418a580fa1edac1098291afd8b76490f033f0`, [CI44068230799](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/44068230799)8개 job 성공. C4는 이 merge를 기준으로 시작했다. 아래 C6의 당시 pending 문구는 과거 시점 기록이며 이 완료 상태를 뒤집지 않는다. 이 구현자가 원격 CI를 독립 재실행했다는 뜻은 아니다.
