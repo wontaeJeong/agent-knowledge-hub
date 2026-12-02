@@ -1,3 +1,5 @@
+// @ts-expect-error the offline evaluator is a JavaScript module
+import { adjudicatePilot, pilotDigest } from "../../scripts/evaluation/pilot.mjs";
 import { test, expect, vi } from "vitest";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -496,6 +498,19 @@ test("three actual HTTP model maintenance cycles create maintained snapshots and
     const report = experiment.evaluation;
     expect(experiment.pilot.protocol.hostVersion).toBe("1");
     expect(experiment.pilot.heldoutHash).toBe(report.heldoutHash);
+    const reviewed = adjudicatePilot(JSON.parse(JSON.stringify(experiment)), {
+      runHash: pilotDigest(experiment),
+      judge: "independent-fixture",
+      reviewedAt: new Date().toISOString(),
+      rows: [],
+    });
+    expect(reviewed.conditions.maintained).toMatchObject({
+      assigned: 3,
+      reviewed: 0,
+      unmeasured: 3,
+    });
+    expect(reviewed.thresholdsMet).toBe(false);
+
     expect(maintained.status).toBe("completed");
     const schemaText = await (
       await import("node:fs/promises")
