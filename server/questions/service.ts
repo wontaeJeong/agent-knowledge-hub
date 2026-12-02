@@ -1,3 +1,4 @@
+import { DocumentRequests } from "./document-requests";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -148,6 +149,7 @@ export class QuestionsService {
   ) => Promise<{ id: string; status: string }>;
   readonly searcher: ScopedSearch;
   readonly reports: QuestionFeedback;
+  readonly documentRequests: DocumentRequests;
   constructor(
     readonly pool: Pool,
     readonly options: {
@@ -159,6 +161,7 @@ export class QuestionsService {
   ) {
     if (!options.authorize || !options.runQuery)
       throw Error("QUESTIONS_NOT_CONFIGURED");
+    this.documentRequests=new DocumentRequests(pool);
     this.searcher = new ScopedSearch(pool, options);
     this.reports = new QuestionFeedback(pool, options, async (db, ctx) =>
       this.guard(db, ctx),

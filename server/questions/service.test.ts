@@ -1208,3 +1208,164 @@ test("a linked proposal resolves only on actual publication and replay gives one
   await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND principal_id='reader' AND kind='source'", [f.workspaceId]);
   expect((await f.service.feedback(f.reader)).items).toEqual([]);
 });
+
+test("team requests send only confirmed text and answer an authorized requester with the published version", async () => {
+  const f = await setup();
+  const { handleQuestionRoute } = await import("./http");
+  async function route(ctx: typeof f.reader, path: string, body?: unknown) {
+    let reply: any;
+    const handled = await handleQuestionRoute(
+      {
+        ctx,
+        path: "/api/v1/questions/" + path,
+        method: body === undefined ? "GET" : "POST",
+        body,
+        send: (_code, data) => {
+          reply = data;
+        },
+      },
+      f.service,
+    );
+    expect(handled).toBe(true);
+    return reply;
+  }
+  const { namespace_id: teamId } = (
+    await f.pool.query(
+      "SELECT namespace_id FROM access_spaces WHERE workspace_id=$1",
+      [f.workspaceId],
+    )
+  ).rows[0];
+  const input = {
+    targetSpaceId: f.workspaceId,
+    teamId,
+    message: "인수 인계 절차 문서를 요청합니다.",
+    confirmed: true,
+    nonce: "request-1",
+  };
+  const request = await route(f.reader, "document-requests", input);
+  expect((await route(f.reader, "document-requests", input)).id).toBe(
+    request.id,
+  );
+  await expect(
+    route(f.reader, "document-requests", { ...input, query: "개인 검색어" }),
+  ).rejects.toThrow();
+  await expect(
+    route(f.reader, "document-requests", { ...input, confirmed: false }),
+  ).rejects.toThrow();
+  await expect(
+    route(f.reader, "document-requests", { ...input, teamId: "another-team" }),
+  ).rejects.toThrow();
+  expect((await route(f.ctx, "document-requests")).items).toMatchObject([
+    { id: request.id, message: input.message, status: "pending" },
+  ]);
+  const answer = { id: request.id, pageId: "topic", version: 1 };
+  await expect(
+    route(f.reader, "document-requests/answer", answer),
+  ).rejects.toThrow();
+  await route(f.ctx, "document-requests/answer", answer);
+  await route(f.ctx, "document-requests/answer", answer);
+  expect((await route(f.reader, "document-requests")).items[0]).toMatchObject({
+    status: "answered",
+    answer: { pageId: "topic", version: 1 },
+  });
+  expect(
+    (
+      await f.pool.query(
+        "SELECT count(*) FROM workflow_notifications WHERE workspace_id=$1 AND principal_id='reader' AND kind='document-request-answered'",
+        [f.workspaceId],
+      )
+    ).rows[0].count,
+  ).toBe("1");
+  const notices = await f.pool.query(
+    "SELECT id FROM workflow_notifications WHERE workspace_id=$1 AND principal_id='reader' AND kind='document-request-answered'",
+    [f.workspaceId],
+  );
+  const { handleWorkflowRoute } = await import("../workflows/http");
+  const workflows = new WorkflowService(
+    f.pool,
+    f.runtime,
+    authorizeInTransaction,
+  );
+  let legacy: any;
+  const legacyRoute = (method: string, path: string) =>
+    handleWorkflowRoute(
+      {
+        ctx: f.reader,
+        method,
+        path: "/api/v1/workflows/notifications" + path,
+        body: {},
+        send: (_status, data) => {
+          legacy = data;
+        },
+      },
+      workflows,
+    );
+  await legacyRoute("GET", "");
+  expect(legacy.items.map((n: { id: string }) => n.id)).not.toContain(
+    notices.rows[0].id,
+  );
+  await expect(
+    legacyRoute("POST", "/" + notices.rows[0].id + "/read"),
+  ).rejects.toThrow("NOT_FOUND");
+  await f.pool.query(
+    "DELETE FROM resource_readers WHERE workspace_id=$1 AND principal_id='reader' AND kind='source'",
+    [f.workspaceId],
+  );
+  expect(
+    (await route(f.reader, "document-requests")).items[0].answer,
+  ).toBeNull();
+});
+
+test("a request from another space carries no origin metadata and a private document cannot answer it", async () => {
+  const f = await setup();
+  const target = await fixture();
+  pools.push(target.pool);
+  await adoptFixture(target.pool, target.workspaceId);
+  const teamId = (
+    await target.pool.query(
+      "SELECT namespace_id FROM access_spaces WHERE workspace_id=$1",
+      [target.workspaceId],
+    )
+  ).rows[0].namespace_id;
+  const request = await f.service.documentRequests.create(f.reader, {
+    targetSpaceId: target.workspaceId,
+    teamId,
+    nonce: "cross",
+    message: "공유할 주제",
+    confirmed: true,
+  });
+  const targetCtx = { ...f.ctx, workspaceId: target.workspaceId };
+  const team = await f.service.documentRequests.list(targetCtx);
+  expect(team.items).toMatchObject([
+    { id: request.id, message: "공유할 주제" },
+  ]);
+  expect(JSON.stringify(team)).not.toContain(f.workspaceId);
+  expect((await f.service.documentRequests.list(f.ctx)).items).toEqual([]);
+  await target.pool.query(
+    "DELETE FROM resource_readers WHERE workspace_id=$1 AND resource_id='source-a' AND principal_id='reader'",
+    [target.workspaceId],
+  );
+  await expect(
+    f.service.documentRequests.answer(targetCtx, {
+      id: request.id,
+      pageId: "topic",
+      version: 1,
+    }),
+  ).rejects.toThrow("NOT_FOUND");
+  expect(
+    (await f.service.documentRequests.list(targetCtx)).items[0],
+  ).toMatchObject({ status: "pending", answer: null });
+  await target.pool.query(
+    "UPDATE access_team_members SET active=false WHERE team_id=$1 AND principal_id='reader'",
+    [teamId],
+  );
+  await expect(
+    f.service.documentRequests.create(f.reader, {
+      targetSpaceId: target.workspaceId,
+      teamId,
+      nonce: "after-removal",
+      message: "공유할 주제",
+      confirmed: true,
+    }),
+  ).rejects.toThrow();
+});
