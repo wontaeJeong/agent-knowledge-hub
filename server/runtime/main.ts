@@ -51,6 +51,7 @@ const pool = new Pool({
   max: 12,
   connectionTimeoutMillis: 5000,
 });
+pool.on("error", () => console.error("IDLE_DATABASE_CONNECTION_LOST"));
 if (process.argv.includes("--migrate")) {
   await migrate(pool);
   if (process.env.ACCESS_BOOTSTRAP_JSON) {
@@ -204,7 +205,14 @@ if (process.argv.includes("--migrate")) {
       auth.assertInteractiveGrant(db, binding),
   });
   const shutdown = new ShutdownController();
+  const telemetryPool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 1, connectionTimeoutMillis: 2000, statement_timeout: 3000,
+  });
+  telemetryPool.on("error", () => console.error("IDLE_TELEMETRY_CONNECTION_LOST"));
   const probeConfig = {
+    telemetry: { value: null, capturedAt: 0 },
+    telemetryPool,
     pool,
     shutdown,
     metricsToken: process.env.AKH_METRICS_TOKEN,
@@ -328,6 +336,7 @@ if (process.argv.includes("--migrate")) {
       await handoffs.stop();
       await publicationLoop.stop();
       await shutdown.drain(8000);
+      await telemetryPool.end();
       await pool.end();
       process.exit(0);
     });
