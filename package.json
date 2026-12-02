@@ -27,7 +27,7 @@
     "db:migrate": "node --experimental-strip-types scripts/migrate.mts",
     "wiki": "node scripts/wiki-connector/cli.mjs",
     "wiki:mcp": "node scripts/wiki-connector/mcp.mjs",
-    "check:requirements": "node scripts/check-requirements.mjs",
+    "check:requirements": "node scripts/check-requirements.mjs && node --test scripts/release-status.test.mjs && node scripts/release-status.mjs",
     "demo": "node scripts/serve-demo.mjs",
     "brand": "node scripts/generate-brand.mjs",
     "format": "prettier --write src vite.config.ts scripts",

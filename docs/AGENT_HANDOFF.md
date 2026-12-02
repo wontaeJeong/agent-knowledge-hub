@@ -1,5 +1,9 @@
 # 에이전트 인계
 
+## 2026-12-02 — 2차 릴리즈 15 요구사항 근거
+
+GOV-008~010, CORE-006, EDT-001. release-status와 요구사항 근거·현황 문서를 갱신했다. 합성 승인·미승인·변경된 기준·다른 환경/커밋·중복/불완전 기록 회귀와 Node 24 기본 검사가 통과했다. 지정 환경과 정확한 커밋의 검토된 인수 기록만 집계한다. 251개 중 등록된 부분 근거는 6개, 현재 운영 승인 기록은 0개다. 제품·운영 담당자의 독립 확인과 실제 사내 인수가 필요하다.
+
 ## 2026-12-02 릴리스 04 · DB 역할 분리
 
 OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
@@ -22,16 +26,18 @@ CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료�
 
 SEC-012 관련 MCP SDK 전이 의존성 세 개를 업데이트했다. 2026-12-02 npm 운영 의존성 감사 결과는 Critical 1·Moderate 2에서 0건으로 바뀌었다. 공지된 Windows 배치 실행 조건의 제품 악용 여부는 미검증이다. 잠금 파일, package.json, doctor와 회귀, 개발 문서, CI의 두 Linux 최소 버전을 함께 변경했다. Node 22.22.2와 24.15.0 각각 깨끗한 npm ci 및 npm run check 성공. 기본 검사는 STDIO MCP 계약을 포함한다. 실제 사내 에이전트 호스트와 운영 인수는 별도다.
 
-## 2026-12-02 — 2차 릴리즈 18 도메인 근거 우선순위
-
-KNO-007. PostgreSQL 151과 정련·편입·승인·발행 경로가 도메인별 규칙, 원본 해시와 분류를 고정한다. 검토자는 정련 화면에서 규칙을 설정하고 변경집합에서 기준·반증·사람의 예외 사유를 검토한다. 반복 요약이 더 강한 기존 기준을 대체하는 경로와 재검토 중 철회를 회귀로 고정했다. 보존·삭제 인벤토리는 새 테이블과 원본 계보를 처리한다. 실제 조직의 정책 정의와 독립 모델 평가가 필요하다. [합성 시험과 화면](ui-validation/2026-12-02-domain-authority/README.md)
-
 ## 2026-11-18 C11 저장 보기 예시 재선택
 
 UXC-10 / SRH-002·009, UX-001·004. `SavedViews.tsx`가 예시를 열 때마다 새 편집 세션을 만든다. 변경 폐기를 취소하면 현재 이름과 검색어가 남고, 수락하면 같은 예시의 기본 조건으로 다시 시작한다. 적용 범위는 개인 검색 조건을 고르는 Query 화면이다.
 
 - `views.test.tsx`에서 두 값이 폐기 후에도 남는 실패를 재현한 뒤 수정했다. 전체 `npm run check`는 프런트엔드 572, Node 48, 수집 16, 평가 41개, 요구사항 251개와 타입 검사·빌드·HTTP smoke를 통과했다.
 - 기존 C11 Chromium 시나리오에 키보드 재선택을 추가해 1440/390px 밝음·어두움에서 실행했다. 이번 브라우저는 PostgreSQL 16.14의 실제 합성 런타임을 사용했다. 별도 서버 회귀 150개는 같은 서버 트리에서 실행한 C11 PostgreSQL 17.11 결과를 재사용했다. 물리 IME와 운영 배포는 미검증이다. [화면·실행 기록](ui-validation/2026-11-18-saved-views/README.md)
+
+## 2026-12-02 릴리즈 02 검색 권한
+
+SRH-002·009, ACL-008. `server/questions/search.ts`는 마지막 외부 세션 확인 뒤 공간 트랜잭션 안에서 다시 검색하고 현재 권한으로 정렬·연속 커서를 구성한다. 버전별 고정 근거의 열람 여부와 교체 문서의 현재 계보 접근을 각각 확인한다. `server/runtime/knowledge.ts`의 목록도 권한과 교체 상태를 같은 읽기에서 취합한다.
+
+`server/agents/search-regression.test.ts`를 포함한 PostgreSQL 16 합성 검색·질문·REST/MCP 회귀 7파일 76건, Node 24의 `npm run check` 통과. 운영 자격·자료와 사내 부하 인수는 남아 있다. 세션 검색은 최종 재검증을 위해 쿼리를 다시 수행하며 운영 규모 성능은 이 시험에서 측정하지 않았다.
 
 ## 2026-11-18 C11 최종 전체 리뷰 수정
 
@@ -195,6 +201,10 @@ EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·Postgre
 - Ruling: C6 공개 요청을 기존 own-request 위젯에 metadata로 포함하고 독립 지식 검토와 구분했다. exact page-bound resume만 기존 editor에 추가했다. 예정 `Overview.tsx`는 무수정 예외다: 기존 컴포넌트/URL을 유지하고 실제 default/운영 chrome 경계는 App/console에 연결했으므로 cosmetic hunk를 만들지 않았다. Home-only native scroll은25개/진짜 cursor를 보존하는 비용으로 nested scroll을 갖는다.
 - North Star: 기존 지식의 수정·검토·실패 작업으로 정확히 복귀하여 사람의 검토→발행 순환을 돕는다. 본문·근거·발행 결정을 Home 읽기로 바꾸지 않고 source/current ACL 상한·독립 승인·현재 버전/CAS를 보존한다. 탐색 편의의 실제 업무/지식 품질 효과는 EVALUATION 대조 실험 전까지 목표이며 측정 결과가 아니다. DB digest scan 비용/10,000 personal cap/process-local cursor/기존 wrapping-label·큰 chunk/실제 IdP·OS 접근성·운영·의미 품질 인수는 후속 한계다. 독립 review/정확 head CI/PR·병합은 controller 소유이며 구현자는 push/PR/merge하지 않았다.
 
+## 2026-12-02 공통 대화상자 키보드 초점과 복귀 (릴리즈 17)
+
+UX-006. 데모 공통 Modal과 운영 PreviewDialog는 네이티브 dialog, 초점 진입과 복귀, 양방향 Tab 순환을 공유한다. 데모 App의 전역 키 처리기를 제거하고 기존 Modal props와 CSS 토큰을 유지했다. 같은 합성 데모 경로를 실제 Chromium 1440px와 390px에서 Enter로 열고 Tab·역Tab·Escape·배경 클릭의 초점 복귀와 접근성 트리 이름을 검사했다. 재현 스크립트와 캡처를 포함한다. npm test, 요구사항 검사, build 통과. 한국어 물리 IME·실제 스크린리더 음성 안내는 별도 인수로 남는다.
+
 ## 2026-11-17 C6 — 병합 완료 기록 정정
 
 - controller 전달 완료 근거: [PR71](https://github.com/wontaeJeong/agent-knowledge-hub/pull/71), main `0def475457b54d50b38c2b61655e1987234da8f3`, 최종 source `1bd418a580fa1edac1098291afd8b76490f033f0`, [CI44068230799](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/44068230799)8개 job 성공. C4는 이 merge를 기준으로 시작했다. 아래 C6의 당시 pending 문구는 과거 시점 기록이며 이 완료 상태를 뒤집지 않는다. 이 구현자가 원격 CI를 독립 재실행했다는 뜻은 아니다.
@@ -218,6 +228,10 @@ EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·Postgre
 - 변경: server/operations/erasure.ts, server/retention/inventory.ts, server/workflows/{service,manual-disclosure}.ts와 new-document/lineage-closure/erasure 회귀. 실제 제출/발행 descendant source·batch·version redaction, private 양쪽 삭제·template 갱신·hold·복구·spoof를 검사했다.
 - 최종 코드 검증: native15파일239, 단1회 fullcheck421/48/16/41/251/types/build/smoke 각각 exit0. 마지막 backend 변경 뒤 새 runtime의4조건 capture 및17제품/3harness/41artifact manifest를 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 확정했다. 기존 Vite chunk 경고와 운영/OS IME/품질 인수 한계는 유지한다.
 - North Star의 근거·파생 지식 삭제와 접근 상한을 보존하며 승인/독립 증거/성과는 구분한다. I1/I3/I4와 M3 예외는 유지, M1/M2 부채는 controller 최종 triage 대상이다. 재검토·새 head CI·PR71 병합은 controller가 수행한다.
+
+## 2026-12-02 — 2차 릴리즈 18 도메인 근거 우선순위
+
+KNO-007. PostgreSQL 151과 정련·편입·승인·발행 경로가 도메인별 규칙, 원본 해시와 분류를 고정한다. 검토자는 정련 화면에서 규칙을 설정하고 변경집합에서 기준·반증·사람의 예외 사유를 검토한다. 반복 요약이 더 강한 기존 기준을 대체하는 경로와 재검토 중 철회를 회귀로 고정했다. 보존·삭제 인벤토리는 새 테이블과 원본 계보를 처리한다. 실제 조직의 정책 정의와 독립 모델 평가가 필요하다. [합성 시험과 화면](ui-validation/2026-12-02-domain-authority/README.md)
 
 ## 2026-12-02 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
 

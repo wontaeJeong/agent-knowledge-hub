@@ -42,6 +42,15 @@ async function setup() {
     runtime,
   };
 }
+test("authenticated search builds the corpus once, after the final live session check", async () => {
+  const f = await setup();
+  const revalidate = vi.fn(async () => {});
+  const view = vi.spyOn(f.runtime, "view");
+  await f.service.search({ ...f.reader, authorization: {...f.reader.authorization, revalidate} }, {query:"주제"});
+  expect(revalidate).toHaveBeenCalledTimes(2);
+  expect(view).toHaveBeenCalledTimes(1);
+  expect(view.mock.invocationCallOrder[0]).toBeGreaterThan(revalidate.mock.invocationCallOrder[1]);
+});
 test("thread listing uses the owner ordering index and stable tied-time cursors", async () => {
   const f = await setup();
   await f.pool.query(
