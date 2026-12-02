@@ -144,7 +144,9 @@ export function childInvocation(root, file, env) {
     throw Error("INVALID_SERVER_TEST_FILTER");
   return {
     command: process.execPath,
-    args: ["test", "./" + file],
+    // Migrations, local HTTP and concurrent transactions run against real PostgreSQL.
+    // Individual tests may still override this harness timeout.
+    args: ["test", "--timeout=30000", "./" + file],
     options: { cwd: root, env, stdio: ["inherit", "pipe", "pipe"] },
   };
 }

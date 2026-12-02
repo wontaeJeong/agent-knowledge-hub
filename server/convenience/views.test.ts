@@ -95,7 +95,8 @@ test("personal saved views persist across sessions, authorize runs afresh and se
     const first = await call(path, "POST", create);
     expect(first.status).toBe(201);
     const saved = (await first.json()) as any;
-    expect(saved).toMatchObject({ id: expect.any(String), revision: 1 });
+    expect(saved.id).toBeTypeOf("string");
+    expect(saved.revision).toBe(1);
     expect(await (await call(path, "POST", create)).json()).toEqual(saved);
     const item = path + "/" + saved.id;
     const bound = async (cookie: string, csrf: string, url = path) =>

@@ -441,10 +441,6 @@ test("pre-010 migration captures only proven session membership and leaves unver
           () => "SUCCESS",
           (e) => (e as Error).message,
         );
-      expect({ approvalError, publicationError }).toEqual({
-        approvalError: "NOT_FOUND",
-        publicationError: "NOT_FOUND",
-      });
       await pool.query(
         "INSERT INTO resource_readers VALUES('legacy','source',$1,$2)",
         [source.id, pid("edit")],
@@ -674,6 +670,10 @@ test("pre-010 migration captures only proven session membership and leaves unver
           })
         ).status,
       ).toBe(404);
+      expect({ approvalError, publicationError }).toEqual({
+        approvalError: "NOT_FOUND",
+        publicationError: "NOT_FOUND",
+      });
     } finally {
       await jobs.stop();
       await new Promise<void>((r) => app.close(() => r()));

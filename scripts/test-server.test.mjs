@@ -130,7 +130,11 @@ test("child arguments contain only Bun and the selected file, never the database
     TEST_DATABASE_URL: base,
   });
   assert.equal(call.command, process.execPath);
-  assert.deepEqual(call.args, ["test", "./server/access/a.test.ts"]);
+  assert.deepEqual(call.args, [
+    "test",
+    "--timeout=30000",
+    "./server/access/a.test.ts",
+  ]);
   assert.equal(call.options.env.TEST_DATABASE_URL, base);
   assert.ok(!JSON.stringify(call.args).includes("fixture-password"));
 });
@@ -303,6 +307,7 @@ test("real Bun subprocess closes before cleanup and split output is redacted wit
         `
         import { test } from "bun:test";
         test("logs split credentials", () => {
+          process.stdout.write("EXECUTED " + ${JSON.stringify(file)});
           process.stdout.write(process.env.TEST_DATABASE_URL.slice(0, 18));
           process.stdout.write(process.env.TEST_DATABASE_URL.slice(18));
           process.stderr.write("fixture-password");
@@ -338,5 +343,7 @@ test("real Bun subprocess closes before cleanup and split output is redacted wit
     );
     assert.ok(!output.join("").includes("fixture-password"));
     assert.ok(!output.join("").includes("postgres://fixture:"));
+    for (const file of ["server/z.test.ts", "server/access/a.test.ts"])
+      assert.equal(output.join("").split("EXECUTED " + file).length - 1, 1);
     assert.equal(events.at(-1), "END");
   }));
