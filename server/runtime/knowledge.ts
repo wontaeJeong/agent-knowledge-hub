@@ -299,6 +299,9 @@ export class RuntimeService {
         for (const row of rows) {
           if (!visible.has(row.id)) continue;
           const flag = row.data ?? {};
+          const replacement = await visibleReplacementTarget(
+            db, ctx.workspaceId, row.id, flag.replacementId, async (id) => visible.get(id),
+          );
           items.push({
             id: row.id,
             title: row.title,
@@ -310,9 +313,7 @@ export class RuntimeService {
             effectiveFrom: flag.effectiveFrom ?? null,
             reviewDue: flag.reviewDue ?? null,
             reviewOverdue: !!flag.reviewDue && Date.parse(flag.reviewDue) < at,
-            replacementId: visible.has(flag.replacementId)
-              ? flag.replacementId
-              : null,
+            replacementId: replacement?.id ?? null,
             currentRecommendation:
               (!row.state || row.state === "active") &&
               !flag.replacementId &&

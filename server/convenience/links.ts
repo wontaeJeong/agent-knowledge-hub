@@ -132,7 +132,7 @@ export async function rebuildPublishedLinks(
 export async function assertLinkReadNotErased(
   db: PoolClient,
   workspaceId: string,
-  p: import("../../src/domain/types").Page,
+  p: import("../provenance").PageLineage,
   ancestors: string[] = [],
 ) {
   const { inheritedProvenance } = await import("../provenance");
