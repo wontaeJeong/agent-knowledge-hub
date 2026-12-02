@@ -1103,22 +1103,167 @@ test("an in-memory handoff replaces an already-mounted detail session and reject
   );
 });
 
-test("only a completed zero-hit query offers a team document request without copying the private query",async()=>{
-  const {SearchPage}=await import("./SearchPage");
+test("only a completed zero-hit query offers a team document request without copying the private query", async () => {
+  const { SearchPage } = await import("./SearchPage");
   vi.useFakeTimers();
-  let fail=true;
-  const api={get:async()=>({items:[]}),post:async()=>{if(fail)throw Error("검색 실패");return {items:[],nextCursor:null,asof:"now"};}};
-  const {element}=await mount(SearchPage,{api,identityKey:"reader",onOpen:()=>true});
-  await input(element.querySelector("input")!,"개인 업무 메모");
+  let fail = true;
+  const api = {
+    get: async () => ({ items: [] }),
+    post: async () => {
+      if (fail) throw Error("검색 실패");
+      return { items: [], nextCursor: null, asof: "now" };
+    },
+  };
+  const { element } = await mount(SearchPage, {
+    api,
+    identityKey: "reader",
+    onOpen: () => true,
+  });
+  await input(element.querySelector("input")!, "개인 업무 메모");
   await tick();
   expect(element.textContent).toContain("검색 실패");
   expect(element.textContent).not.toContain("이 주제 문서 요청");
-  fail=false;
-  await input(element.querySelector("input")!,"두 번째 개인 검색어");
+  fail = false;
+  await input(element.querySelector("input")!, "두 번째 개인 검색어");
   await tick();
   expect(element.textContent).toContain("0건 표시");
-  const request=[...element.querySelectorAll("button")].find(b=>b.textContent==="이 주제 문서 요청");
+  const request = [...element.querySelectorAll("button")].find(
+    (b) => b.textContent === "이 주제 문서 요청",
+  );
   expect(request).toBeDefined();
-  await act(async()=>request!.click());
+  await act(async () => request!.click());
   expect(element.querySelector("textarea")?.value).toBe("");
+});
+
+test("a verified zero-result request retains its confirmed retry across identity rechecks", async () => {
+  const { SearchPage } = await import("./SearchPage");
+  vi.useFakeTimers();
+  const attempts: string[] = [];
+  const api = {
+    get: async (path: string) => ({
+      items:
+        path === "/teams"
+          ? [{ id: "team", name: "Team" }]
+          : [
+              {
+                id: "space",
+                slug: "wiki",
+                namespaceId: "team",
+                namespaceKind: "team",
+                capabilities: ["comment.write"],
+              },
+            ],
+    }),
+    post: async (path: string, body: any) => {
+      if (path.endsWith("/document-requests")) {
+        attempts.push(body.nonce);
+        if (attempts.length === 1) throw Error("response lost");
+        return {};
+      }
+      return { items: [], nextCursor: null, asof: "now" };
+    },
+  } as unknown as OperationalApi;
+  const verification = {
+    checking: false,
+    saving: false,
+    epoch: 0,
+    onFailure: () => {},
+    onDraftChanged: () => {},
+    pendingComposition: { current: null },
+  };
+  const props = {
+    api,
+    identityKey: "reader",
+    onOpen: () => true,
+    verification,
+  };
+  const { element, root } = await mount(SearchPage, props);
+  await input(element.querySelector("input")!, "개인 검색어");
+  await tick();
+  const click = async (label: string) =>
+    act(async () => {
+      Array.from(element.querySelectorAll("button"))
+        .find((b) => b.textContent === label)!
+        .click();
+    });
+  await click("이 주제 문서 요청");
+  await act(async () => {
+    const select = element.querySelector(
+      "select[aria-label='대상 팀과 공간']",
+    )!;
+    (select as HTMLSelectElement).value = "space";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const message = element.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(message, "공유할 내용");
+    message.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    element
+      .querySelector<HTMLFormElement>("textarea")!
+      .closest("form")!
+      .querySelector<HTMLInputElement>("input[type=checkbox]")!
+      .click();
+  });
+  await click("문서 요청 보내기");
+  expect(attempts).toHaveLength(1);
+  for (const checking of [true, false]) {
+    await act(async () =>
+      root.render(
+        <SearchPage
+          {...props}
+          verification={{ ...verification, checking, epoch: 1 }}
+        />,
+      ),
+    );
+    if (checking) expect(element.querySelector("textarea")).toBeNull();
+  }
+  await tick();
+  expect(element.querySelector("textarea")?.value).toBe("공유할 내용");
+  await click("문서 요청 보내기");
+  expect(attempts).toEqual([attempts[0], attempts[0]]);
+});
+
+test("a fresh request queue page removes previously visible team requests while access is checked", async () => {
+  const { DocumentRequestQueue } = await import("./DocumentRequests");
+  let finish: () => void = () => {};
+  const api = {
+    get: async (path: string) => {
+      if (path.includes("?")) {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return { items: [], nextCursor: null };
+      }
+      return {
+        items: [
+          {
+            id: "r",
+            message: "팀 요청 본문",
+            status: "pending",
+            canAnswer: true,
+            answer: null,
+          },
+        ],
+        nextCursor: "r",
+      };
+    },
+  };
+  const { element } = await mount(DocumentRequestQueue, {
+    api,
+    spaceId: "target",
+    canCreate: false,
+  });
+  await act(async () => element.querySelector("button")!.click());
+  expect(element.textContent).toContain("팀 요청 본문");
+  await act(async () =>
+    Array.from(element.querySelectorAll("button"))
+      .find((b) => b.textContent === "다음 문서 요청")!
+      .click(),
+  );
+  expect(element.textContent).not.toContain("팀 요청 본문");
+  await act(async () => finish());
+  expect(element.textContent).not.toContain("팀 요청 본문");
 });

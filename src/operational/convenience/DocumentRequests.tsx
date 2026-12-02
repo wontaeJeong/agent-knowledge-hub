@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OperationalApi } from "../api";
 import { convenienceHref } from "./route";
 
@@ -22,7 +22,7 @@ const path = "/questions/document-requests";
 const failure = (e: unknown) =>
   e instanceof Error ? e.message : "문서 요청을 처리하지 못했습니다.";
 
-export function DocumentRequestComposer({ api }: { api: OperationalApi }) {
+export function DocumentRequestComposer({ api, visible }: { api: OperationalApi; visible: boolean }) {
   const [open, setOpen] = useState(false),
     [teams, setTeams] = useState<Team[]>([]),
     [selected, setSelected] = useState(""),
@@ -88,6 +88,7 @@ export function DocumentRequestComposer({ api }: { api: OperationalApi }) {
       setBusy(false);
     }
   }
+  if (!visible) return null;
   if (!open)
     return (
       <>
@@ -303,8 +304,12 @@ export function DocumentRequestQueue({
     },
     [],
   );
-  async function read(cursor?: string | null) {
+  const opened = useRef(false);
+  const read = useCallback(async (cursor?: string | null) => {
+    opened.current = true;
     const current = ++epoch.current;
+    setRows(null);
+    setNext(null);
     setBusy(true);
     setError("");
     try {
@@ -312,7 +317,7 @@ export function DocumentRequestQueue({
         path + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
       );
       if (current === epoch.current) {
-        setRows((old) => (cursor ? [...(old ?? []), ...r.items] : r.items));
+        setRows(r.items);
         setNext(r.nextCursor);
       }
     } catch (e) {
@@ -324,13 +329,26 @@ export function DocumentRequestQueue({
     } finally {
       if (current === epoch.current) setBusy(false);
     }
-  }
+  }, [api]);
   useEffect(() => {
-    if (!rows) return;
-    const focus = () => void read();
-    window.addEventListener("focus", focus);
-    return () => window.removeEventListener("focus", focus);
-  }, [rows]);
+    const recheck = () => {
+      if (!opened.current) return;
+      if (document.visibilityState === "hidden") {
+        epoch.current++;
+        setRows(null);
+        setNext(null);
+        setBusy(false);
+      } else {
+        void read();
+      }
+    };
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
+  }, [read]);
   return (
     <section className="op-panel">
       <h2>팀 문서 요청</h2>
