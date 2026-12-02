@@ -359,6 +359,12 @@ KNO-010, 릴리즈 16. 이전 문서와 고정 발행본 URL에서 원문·작�
 - 기존 인증 세션과 membership의 전환 직전 증거가 없는 이미 업그레이드된 DB는 자동 복원하지 않는다. [운영자 백업 manifest 계약](LEGACY_ACCESS_RECOVERY.md)은 신뢰키·설치·만료·기존 기록과 회수 상태를 검증한다. 서명은 백업 진위를 대신하지 않는다. 현재 호출자는 fresh UserInfo로 그룹 역할을 좁히며 과거 작성자/검토자는 현재 DB membership·활성·철회와 원본 권한으로 비동기 검증한다. 회사의 실제 디렉터리 및 백업 확인은 수행하지 않았다.
 - 검증: 격리 PostgreSQL에서 이전 스키마→최신 migration, 실제 합성 서명 OIDC code flow/UserInfo·세션, 역할별 read/write/queue, 독립 검토·발행·원본 철회, 재로그인·회수·이관과 서명 manifest 합성 검사를 실행했다. Node 24 `npm run check` 통과(프런트 143, Node 48, import 16, 요구사항 251, 서버 타입·빌드·smoke). 파일별 신규 DB 9개에서 권한·OIDC·큐·발행·정책 등 113건 통과. UI 변경은 합성 브라우저 화면 증거와 독립 권한 리뷰가 필요하다.
 
+## 2026-12-02 릴리즈 13 · 검색과 문서 조회
+
+SRH-001·002와 고정 버전 조회에서 검색·문서·개인 목록 진입에 필요한 데이터만 요청한다. 발행 목록은 페이지 조회, 고정 문서는 개별 버전 조회, 현재 문서는 본문과 선택 목록을 분리했다. 공간 목록 실패는 해당 선택기에서 재시도한다. App, SpaceSwitcher, Navigation 및 published-list 회귀를 갱신했다. Node 24 npm test(576+48), 요구사항 251개, build 통과. [합성 장애 상태의 Chromium 화면](ui-validation/2026-12-02-release-read-loading). 운영 지연·실제 사내 계정과 나머지 콘솔의 공통 로더는 후속 범위다.
+
+릴리즈 07·19와 조합한 Chromium 158에서 1440×960/390×844 검색·고정 문서·인용·점검 완료·기준 버전을 각각 확인했다. 공간 목록 실패 중 문서 조회와 재시도, 고정 인용 및 점검 결과의 유지까지 통과했다. PG 36개, 앱·스크립트 585+48개, 요구사항 251개·서버 타입·빌드 통과.
+
 ## 2026-11-14 사용자 알림·검토함 연결 — P3
 
 - CLB-003~007, LIF-002, UX-003 관련. `server/runtime/collaboration-host.ts`, `collaboration-recipient.ts`, `http.ts`, `main.ts`, `server/collaboration/service.ts`, `src/operational/notifications.tsx`와 콘솔 탐색을 연결했다. 알림 읽음과 이메일 수신 상태를 구분하고 배정 전/조회 시 현재 검토 자격과 원본 상한을 검사한다. 읽음이나 기한 확인은 검증·승인이 아니다.
@@ -1240,9 +1246,3 @@ Final combined F1/F2 fix/evidence commit: `4a9e24c286fea3d1654bf904a7ebe4cbb03ca
 - Final browser complete: Chromium158,1440×1000/390×844 light/dark,각412 API/errors[],40freshPNG. Fingerprint `c3887659bfeaeb3327ed73990be8fac28998c0ab1e372050619914c1b342f15f`; actual60s timer callback clock가속, 읽기 상태 복원/수식 copy-revisit/실제PG source철회+양방향 응답 순서 통과. OwnDB/profile0·ports닫힘·parentPG alive1 확인. 마지막 제품 바이트 fullcheck는 `c9-final-check-verified.log`, focused는 `c9-final-green-verified.log`; browser는 `c9-final-browser-complete.log`다.
 
 - Combined final-wave fix/evidence commit `08fcea78ceb6dbc61b9bce3bfb6ee182148b3e89` (FIX_BASE4615153), same draft PR75. Manifest336production/3harness/6regressions/42artifacts/72logs verified. Documentation-only follow-up leaves tested/captured bytes unchanged; independent re-review/exact-head CI pending, no merge.
-
-## 2026-12-02 릴리즈 13 · 검색과 문서 조회
-
-SRH-001·002와 고정 버전 조회에서 검색·문서·개인 목록 진입에 필요한 데이터만 요청한다. 발행 목록은 페이지 조회, 고정 문서는 개별 버전 조회, 현재 문서는 본문과 선택 목록을 분리했다. 공간 목록 실패는 해당 선택기에서 재시도한다. App, SpaceSwitcher, Navigation 및 published-list 회귀를 갱신했다. Node 24 npm test(576+48), 요구사항 251개, build 통과. [합성 장애 상태의 Chromium 화면](ui-validation/2026-12-02-release-read-loading). 운영 지연·실제 사내 계정과 나머지 콘솔의 공통 로더는 후속 범위다.
-
-릴리즈 07·19와 조합한 Chromium 158에서 1440×960/390×844 검색·고정 문서·인용·점검 완료·기준 버전을 각각 확인했다. 공간 목록 실패 중 문서 조회와 재시도, 고정 인용 및 점검 결과의 유지까지 통과했다. PG 36개, 앱·스크립트 585+48개, 요구사항 251개·서버 타입·빌드 통과.
