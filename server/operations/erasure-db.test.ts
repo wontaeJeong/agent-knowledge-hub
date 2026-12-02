@@ -297,8 +297,8 @@ test("exclusive erasure gate fences concurrent key and usage writes after tombst
     const key = handleCredentialRequest(f.pool, f.ctx, "POST", "/api/v1/credentials/keys", {name:"fixture",scope:"read"}, "http://localhost");
     const usage = recordModelUsage({pool:f.pool,workspaceId:f.workspaceId,principalId:"editor"}, {operation:"query",provider:"openai",backend:"external",model:"fixture",deploymentId:null,succeeded:true,latencyMs:1,inputTokens:null,outputTokens:null,cacheReadTokens:null,cacheWriteTokens:null,costUsd:null,errorCode:null});
     const assertions = Promise.all([
-      expect(key).rejects.toThrow("ERASURE_AGENT_WRITES_FENCED"),
-      expect(usage).rejects.toThrow("ERASURE_AGENT_WRITES_FENCED"),
+      assert.rejects(key, /ERASURE_AGENT_WRITES_FENCED/),
+      assert.rejects(usage, /ERASURE_AGENT_WRITES_FENCED/),
     ]);
     let waiting = 0;
     for (let i=0; i<1000 && waiting<2; i++) {
