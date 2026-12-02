@@ -31,7 +31,7 @@ const crc = (bytes: Buffer) => {
 };
 // Format libraries and decoders may also throw when the runtime runs out of
 // memory or interrupts the VM. Preserve that distinction at every format boundary.
-function parserErrorCode(error: unknown, invalidInput: string): string {
+export function parserErrorCode(error: unknown, invalidInput: string): string {
   if (
     error instanceof Error &&
     /^(?:out of memory|interrupted|PARSER_LIMIT|array buffer allocation failed)$/i.test(
