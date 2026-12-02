@@ -1107,7 +1107,7 @@ test("an in-memory handoff replaces an already-mounted detail session and reject
 
 test("only a completed zero-hit query offers a team document request without copying the private query", async () => {
   const { SearchPage } = await import("./SearchPage");
-  vi.useFakeTimers();
+  useFakeTimers();
   let fail = true;
   const api = {
     get: async () => ({ items: [] }),
@@ -1139,7 +1139,7 @@ test("only a completed zero-hit query offers a team document request without cop
 
 test("a verified zero-result request retains its confirmed retry across identity rechecks", async () => {
   const { SearchPage } = await import("./SearchPage");
-  vi.useFakeTimers();
+  useFakeTimers();
   const attempts: string[] = [];
   const api = {
     get: async (path: string) => ({
