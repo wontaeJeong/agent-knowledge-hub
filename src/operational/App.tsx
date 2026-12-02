@@ -1,3 +1,4 @@
+import { ReviewComparison } from "./ReviewComparison";
 import { Home } from "./convenience/Home";
 import { MyTasks } from "./convenience/MyTasks";
 import { DocumentComposer } from "./convenience/DocumentComposer";
@@ -279,8 +280,12 @@ function OperationalWorkspace({
   const requestEpoch = useRef(0),
     loadSequence = useRef(0),
     currentScope = useRef("");
-  const waitAbort = useMemo(() => new AbortController(), [api]);
-  useEffect(() => () => waitAbort.abort(), [waitAbort]);
+  const waitAbort = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    waitAbort.current = controller;
+    return () => controller.abort();
+  }, [api]);
   const [spaces, setSpaces] = useState<
     {
       id: string;
@@ -728,14 +733,14 @@ function OperationalWorkspace({
       savedApi?.onReadAccessLost(undefined);
     };
   },[savedApi,recheckViewIdentity,clearProtected,load]);
-  const perform = async (action: () => Promise<void>) => {
+  const perform = async (action: () => Promise<void>, refresh = true) => {
     const epoch = requestEpoch.current;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       await action();
-      if (epoch === requestEpoch.current && action !== load) await load();
+      if (refresh && epoch === requestEpoch.current && action !== load) await load();
     } catch (e) {
       if (epoch !== requestEpoch.current) return;
       if (e instanceof ApiError && e.status === 401) {
@@ -749,7 +754,7 @@ function OperationalWorkspace({
   const completedJob = async <T,>(value: unknown): Promise<T> => {
     const epoch = requestEpoch.current;
     const result = await resolveJob<T>(api, value, {
-      signal: waitAbort.signal,
+      signal: waitAbort.current?.signal,
       expectQueued: !!identity?.capabilities?.includes("jobs.read"),
       onProgress: (job) => {
         if (epoch === requestEpoch.current)
@@ -1962,26 +1967,10 @@ function OperationalWorkspace({
                               )}
                             <RestoreRelationChanges items={c.restoreRelationChanges ?? []} />
                             {c.updates.map((d) => (
-                              <details key={d.id}>
-                                <summary>
-                                  {d.title} · 기준 v{d.baseVersion} → v
-                                  {d.baseVersion + 1}
-                                </summary>
-                                <div className="op-diff">
-                                  <div>
-                                    <h4>현재 발행본</h4>
-                                    <pre>
-                                      {pages.find((p) => p.id === d.id)
-                                        ?.content || "새 페이지"}
-                                    </pre>
-                                  </div>
-                                  <div>
-                                    <h4>변경 제안</h4>
-                                    <pre>{d.content}</pre>
-                                  </div>
-                                </div>
-                                <p>근거: {d.sourceIds.join(", ")}</p>
-                              </details>
+                              <ReviewComparison
+                                key={JSON.stringify([identity.workspaceId, identity.principalId, c.hash, d.id, d.baseVersion])}
+                                api={api} draft={d} latestVersion={pages.find(p => p.id === d.id)?.version}
+                              />
                             ))}
                             {review &&
                               (identity.personalSpace ||
@@ -2159,13 +2148,21 @@ function OperationalWorkspace({
                                 disabled={busy}
                                 onClick={() =>
                                   perform(async () => {
+                                    const epoch = requestEpoch.current;
+                                    const sequence = loadSequence.current;
                                     setSnapshot(null);
-                                    setSnapshot(
-                                      await api.get(
+                                    try {
+                                      const version = await api.get<NonNullable<typeof snapshot>>(
                                         snapshotPath(c.pageId, c.version),
-                                      ),
-                                    );
-                                  })
+                                      );
+                                      if (epoch === requestEpoch.current && sequence === loadSequence.current)
+                                        setSnapshot(version);
+                                    } catch (e) {
+                                      if (epoch === requestEpoch.current && e instanceof ApiError && [403, 404].includes(e.status))
+                                        setAnswer(null);
+                                      throw e;
+                                    }
+                                  }, false)
                                 }
                               >
                                 인용 버전 열기
@@ -2244,12 +2241,12 @@ function OperationalWorkspace({
                       disabled={busy || !write}
                       onClick={() =>
                         perform(async () => {
+                          const sequence = loadSequence.current;
+                          setIssues(null);
                           const accepted = await api.post<unknown>("/lint", {});
-                          setIssues(
-                            (await completedJob<{ issues: Issue[] }>(accepted))
-                              .issues,
-                          );
-                        })
+                          const result = await completedJob<{ issues: Issue[] }>(accepted);
+                          if (sequence === loadSequence.current) setIssues(result.issues);
+                        }, false)
                       }
                     >
                       서버 위키 점검

@@ -78,6 +78,12 @@ export default function ImportWorkbench({
   >([]);
   const [view, setView] = useState<ImportView | null>(null),
     [selection, setSelection] = useState<ImportSelection>(defaultSelection);
+  const inputRevision = useRef({ files: 0, paste: 0 });
+  const fileInput = useRef<HTMLInputElement>(null);
+  const chooseFiles = (selection: FileList | null) => {
+    inputRevision.current.files++;
+    setFiles(Array.from(selection ?? []));
+  };
   const [files, setFiles] = useState<File[]>([]),
     [paste, setPaste] = useState(""),
     [title, setTitle] = useState("");
@@ -190,6 +196,7 @@ export default function ImportWorkbench({
   };
   const upload = () =>
     perform(async () => {
+      const submitted = { ...inputRevision.current };
       const chosen = paste.trim()
         ? [...files, new File([paste], "붙여넣기.txt", { type: "text/plain" })]
         : files;
@@ -267,8 +274,11 @@ export default function ImportWorkbench({
       await api.post(`/imports/${id}/finalize`, {}, crypto.randomUUID());
       selectionDirty.current = false;
       await open(id);
-      setFiles([]);
-      setPaste("");
+      if (submitted.files === inputRevision.current.files) {
+        setFiles([]);
+        if (fileInput.current) fileInput.current.value = "";
+      }
+      if (submitted.paste === inputRevision.current.paste) setPaste("");
       setMessage(
         "업로드를 수락했습니다. 서버가 입력을 분석합니다. 탭을 닫아도 서버 수락 작업은 이어집니다. 로그아웃/취소는 실행을 제한합니다.",
       );
@@ -396,7 +406,10 @@ export default function ImportWorkbench({
             텍스트 붙여넣기
             <textarea
               value={paste}
-              onChange={(e) => setPaste(e.target.value)}
+              onChange={(e) => {
+                inputRevision.current.paste++;
+                setPaste(e.target.value);
+              }}
               rows={6}
               placeholder="허용된 대화나 업무 메모만 선택해 넣으세요."
             />
@@ -406,16 +419,19 @@ export default function ImportWorkbench({
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              setFiles(Array.from(e.dataTransfer.files));
+              if (!e.dataTransfer.files.length) return;
+              if (fileInput.current) fileInput.current.value = "";
+              chooseFiles(e.dataTransfer.files);
             }}
           >
             <label>
               파일 선택 또는 여기에 놓기
               <input
+                ref={fileInput}
                 type="file"
                 multiple
                 accept=".txt,.md,.markdown,.json,.jsonl,.csv,.zip"
-                onChange={(e) => setFiles(Array.from(e.target.files || []))}
+                onChange={(e) => chooseFiles(e.target.files)}
               />
             </label>
             <p>

@@ -92,13 +92,15 @@ function fakeKubectl(environment, options = {}) {
   const password = "fake-not-a-real-long-password";
   const secrets = {
     "knowledge-secrets": { type: "Opaque", data: {
-      DATABASE_URL: encode("postgres://knowledge:" + password +
+      DATABASE_URL: encode("postgres://knowledge_app:synthetic-application-password" +
         "@knowledge-db:5432/knowledge"),
       OIDC_CLIENT_SECRET: encode("synthetic-client-secret"),
       AUDIT_EXPORT_KEY: encode("e".repeat(32)),
       AUDIT_SIGNING_KEY: encode("s".repeat(32)),
       AKH_METRICS_TOKEN: encode("m".repeat(32)),
     } },
+    "knowledge-migration-secret": { type: "Opaque", data: {DATABASE_URL: encode("postgres://knowledge_migrator:synthetic-migrator-password@knowledge-db:5432/knowledge")} },
+    "knowledge-backup-secret": { type: "Opaque", data: {DATABASE_URL: encode("postgres://knowledge_backup:synthetic-backup-password@knowledge-db:5432/knowledge")} },
     "knowledge-db-secret": { type: "Opaque", data: {
       password: encode(password),
     } },
