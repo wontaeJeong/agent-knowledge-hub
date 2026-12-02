@@ -19,7 +19,7 @@
     "typecheck": "bun --bun tsc -b --pretty",
     "doctor": "bun scripts/doctor.mjs",
     "check": "bun run doctor && bun run test && bun run test:imports && bun run test:evaluation && bun run check:requirements && bun run check:server && bun run build && bun run test:smoke",
-    "test:imports": "bun test --isolate ./server/imports/parser.test.ts ./server/imports/organizer.test.ts",
+    "test:imports": "bun test --isolate ./server/imports/parser.test.ts ./server/imports/organizer.test.ts ./server/imports/isolated-parser.test.ts",
     "test:smoke": "bun scripts/smoke.mjs",
     "test:server": "bun test --isolate ./scripts/test-server.test.mjs && bun scripts/test-server.mjs",
     "check:server": "bun --bun tsc -p tsconfig.server.json",

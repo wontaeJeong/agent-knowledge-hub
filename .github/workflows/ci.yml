@@ -58,6 +58,8 @@ jobs:
         run: docker compose up --build --wait --wait-timeout 90
       - name: Verify container HTTP responses
         run: bun scripts/smoke.mjs "http://$(docker compose port agent-knowledge-hub 8080)"
+      - name: Verify production server image and migrations
+        run: bash scripts/server-image/smoke.sh
       - name: Container diagnostics
         if: always()
         run: docker compose logs --no-color
