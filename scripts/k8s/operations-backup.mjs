@@ -1,3 +1,4 @@
+import { schemaFingerprintSQL } from "./backup-schema.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -250,6 +251,7 @@ export async function coordinatedBackup({
   try {
     await db.query("SET lock_timeout='30s'");
     await db.query("SELECT pg_advisory_lock($1)", [MUTATION_GATE]);
+    const capturedAt = new Date().toISOString();
     locked = true;
     await db.query(
       "INSERT INTO operations_backups(id,target,key_id,status) VALUES($1,$2,$3,'running')",
@@ -287,6 +289,8 @@ export async function coordinatedBackup({
       keyId,
       metadata: {
         backupId: id,
+        capturedAt,
+        schemaSha256: (await db.query("SELECT " + schemaFingerprintSQL + " AS hash")).rows[0].hash,
         coordination: "global-advisory-gate",
         database: (await db.query("SELECT current_database() AS name")).rows[0]
           .name,
