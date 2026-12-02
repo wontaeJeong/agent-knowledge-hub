@@ -137,7 +137,7 @@ export class JobWorker {
         await this.service.fail(
           lease,
           code,
-          /MODEL_UNAVAILABLE|MODEL_FAILED|DB_UNAVAILABLE|ECONNRESET|ETIMEDOUT|UPSTREAM_5|QUEUE_BUSY|WORKER_STOPPED/.test(
+          /MODEL_UNAVAILABLE|MODEL_FAILED|AUTH_BACKEND_UNAVAILABLE|DB_UNAVAILABLE|ECONNRESET|ETIMEDOUT|UPSTREAM_5|QUEUE_BUSY|WORKER_STOPPED/.test(
             code,
           ),
         );

@@ -34,11 +34,13 @@ function jwt(claims: Record<string, unknown>, key = privateKey) {
   );
 }
 test("actual loopback signed provider fixture: exact opaque IDs, forged signature, stale claims, issuer/subject and response-size denial", async () => {
-  let responseBody = "",
+  let responseBody = "", providerStatus = 200,
     requested = "";
   const server = createServer(async (req, res) => {
+    requested = "";
     for await (const chunk of req) requested += chunk.toString();
     res.setHeader("Content-Type", "application/jwt");
+    res.statusCode = providerStatus;
     res.end(responseBody);
   });
   servers.push(server);
@@ -63,6 +65,9 @@ test("actual loopback signed provider fixture: exact opaque IDs, forged signatur
     maxAgeSeconds: 60,
     fetch: transport,
   });
+  providerStatus = 503;
+  await expect(authority.verify("opaque-sub-1")).rejects.toThrow("AUTH_BACKEND_UNAVAILABLE");
+  providerStatus = 200;
   const claims = {
     iss: "https://idp.example",
     sub: "opaque-sub-1",
