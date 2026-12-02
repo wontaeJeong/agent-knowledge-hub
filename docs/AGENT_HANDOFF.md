@@ -84,6 +84,12 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. 빠른 검색의 원문과 전달 r
 - 원래 두 독립 probe를 전후 실행해 거부 후 요청 순서 및 이름·현재 revision·경쟁 revision의 조합값을 확인했다. 정식 결합 회귀 3건 RED→GREEN, 검색 포함 집중 6파일 99개, 프런트엔드 567개와 PostgreSQL 15파일 150개 통과. 조합 중 401·403·404와 다른 사용자·공간의 늦은 응답도 확인했다.
 - Chromium 네 조건에서 실제 루프백 런타임이 저장 요청의 불일치 Origin을 403으로 거부했다. 명시적 재조회 전까지 빈 검색과 폼 재표시가 없었다. 네이티브 input.value와 합성 composition 이벤트를 사용해 같은 revision 이름 복원과 실제 경쟁 변경 후 검색 조건 충돌을 확인했다. [화면 및 실행 근거](ui-validation/2026-11-18-saved-views/README.md)
 
+## 2026-12-02 릴리즈 10 읽기 부하
+
+SRH-002·009, ACL-008. `server/page-reads.ts`·`provenance.ts`·`service.ts`에서 현재·이력·참조 문서와 원본의 ACL을 좁은 그래프로 검사한다. `database.ts`의 공유 공간 잠금은 두 읽기 경로만 사용한다. `runtime/knowledge.ts`와 `http.ts`는 현재 본문을 보내지 않는 요약·본문 검색과 키셋을 제공하며, 기존 REST 목록 계약을 유지한다. `src/operational/App.tsx`·`api.ts`는 발행 지식을 펼칠 때 고정 본문을 읽는다.
+
+합성 4개 동시 작업·20회에서 현재 단건 SQL p95가 373→64, 목록 응답이 157,204→9,266 B였다. [측정 조건·재실행·화면](ui-validation/2026-12-02-page-reads/README.md). PostgreSQL 16 6파일 76개, 전체 `npm run check`와 Chromium 두 폭 시험을 통과했다. 운영 SLO·사내 혼합 부하는 미검증이다.
+
 ## 2026-12-02 릴리즈 11 편입 충돌
 
 REV-006, KNO-007의 근거 보호 관련 경로. `server/runtime/knowledge.ts`에서 모델 전송 입력 계보·결정·반려·원본 정정·보호 상태와 제안 대상 버전을 검사한다. 구조 편입은 실제로 읽은 기존 대상·링크·원본을 고정한다. `server/publication.ts`는 제안 트랜잭션 안의 같은 상태로 계보와 기준 버전을 검사한다. 전체 상태 해시 계약을 사용하는 다른 제안 경로는 계속 기존 검사를 수행한다.

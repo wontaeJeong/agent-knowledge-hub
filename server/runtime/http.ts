@@ -1005,6 +1005,31 @@ export function createRuntimeHandler(options: {
             ),
           );
         }
+        if (
+          path === "/api/v1/pages" &&
+          req.headers.accept === "application/vnd.akh.page-summaries+json"
+        ) {
+          const after = url.searchParams.get("after");
+          const limit = z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(250)
+            .parse(url.searchParams.get("limit") ?? 100);
+          const query = z
+            .string()
+            .max(500)
+            .parse(url.searchParams.get("q") ?? "");
+          return send(
+            200,
+            await service.pageSummaries(
+              ctx,
+              after ? id.parse(after) : "",
+              limit,
+              query,
+            ),
+          );
+        }
         if (path === "/api/v1/pages")
           return send(200, { items: await service.pages(ctx) });
         if (path === "/api/v1/sources")

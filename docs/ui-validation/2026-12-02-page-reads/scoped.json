@@ -1,0 +1,29 @@
+{
+  "mode": "scoped",
+  "rounds": 20,
+  "heapPeakMiB": 36.8,
+  "lockedSamples": 51,
+  "samples": 78,
+  "paths": {
+    "current": {
+      "p95Ms": 11.3,
+      "p95Sql": 64,
+      "bytes": 4280
+    },
+    "pinned": {
+      "p95Ms": 20.2,
+      "p95Sql": 64,
+      "bytes": 4280
+    },
+    "write": {
+      "p95Ms": 22.7,
+      "p95Sql": 8,
+      "bytes": 4
+    },
+    "list": {
+      "p95Ms": 29.5,
+      "p95Sql": 181,
+      "bytes": 9266
+    }
+  }
+}

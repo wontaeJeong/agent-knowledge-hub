@@ -1,3 +1,4 @@
+import { pageVisibility } from "../page-reads";
 import { visibleReplacementTarget } from "../workflows/replacement";
 import { changesetDetailDb } from "../publication";
 import {
@@ -242,6 +243,92 @@ export class RuntimeService {
       );
     });
     return (await this.snapshot(ctx)).state.sources;
+  }
+  async pageSummaries(ctx: Context, after = "", limit = 100, query = "") {
+    await ctx.authorization?.revalidate();
+    return transaction(this.pool, ctx.workspaceId, async (db) => {
+      await membership(db, ctx);
+      await authorizeManaged(db, ctx, "knowledge.read");
+      type Summary = {
+        id: string;
+        title: string;
+        summary: string;
+        category: string;
+        scope: string;
+        version: number;
+        lifecycle: string;
+        effectiveFrom: string | null;
+        reviewDue: string | null;
+        reviewOverdue: boolean;
+        replacementId: string | null;
+        currentRecommendation: boolean;
+      };
+      const items: Summary[] = [];
+      let cursor = after;
+      const at = Date.now();
+      while (items.length <= limit) {
+        const rows = (
+          await db.query(
+            `SELECT p.id,p.data->>'title' AS title,p.data->>'summary' AS summary,
+             p.data->>'category' AS category,p.data->>'scope' AS scope,v.number AS version,f.state,f.data
+           FROM pages p JOIN LATERAL (
+             SELECT number` +
+              (query ? ",data->>'content' AS content" : "") +
+              ` FROM versions
+             WHERE workspace_id=p.workspace_id AND page_id=p.id ORDER BY number DESC LIMIT 1
+           ) v ON true LEFT JOIN workflow_document_state f ON f.workspace_id=p.workspace_id AND f.page_id=p.id
+           WHERE p.workspace_id=$1 AND p.id COLLATE "C">$2` +
+              (query
+                ? " AND strpos(lower(concat_ws(' ',p.data->>'title',p.data->>'summary',v.content)),lower($4))>0"
+                : "") +
+              ' ORDER BY p.id COLLATE "C" LIMIT $3',
+            query
+              ? [ctx.workspaceId, cursor, limit + 1, query]
+              : [ctx.workspaceId, cursor, limit + 1],
+          )
+        ).rows;
+        if (!rows.length) break;
+        const visible = await pageVisibility(
+          db,
+          ctx,
+          rows.flatMap((r) => [
+            r.id,
+            ...(r.data?.replacementId ? [r.data.replacementId] : []),
+          ]),
+        );
+        for (const row of rows) {
+          if (!visible.has(row.id)) continue;
+          const flag = row.data ?? {};
+          const replacement = await visibleReplacementTarget(
+            db, ctx.workspaceId, row.id, flag.replacementId, async (id) => visible.get(id),
+          );
+          items.push({
+            id: row.id,
+            title: row.title,
+            summary: row.summary,
+            category: row.category,
+            scope: row.scope,
+            version: row.version,
+            lifecycle: row.state ?? "active",
+            effectiveFrom: flag.effectiveFrom ?? null,
+            reviewDue: flag.reviewDue ?? null,
+            reviewOverdue: !!flag.reviewDue && Date.parse(flag.reviewDue) < at,
+            replacementId: replacement?.id ?? null,
+            currentRecommendation:
+              (!row.state || row.state === "active") &&
+              !flag.replacementId &&
+              (!flag.effectiveFrom || Date.parse(flag.effectiveFrom) <= at),
+          });
+          if (items.length > limit) break;
+        }
+        if (rows.length <= limit) break;
+        cursor = rows.at(-1)!.id;
+      }
+      return {
+        items: items.slice(0, limit),
+        next: items.length > limit ? items[limit - 1].id : null,
+      };
+    }, undefined, "shared");
   }
   async pages(ctx: Context) {
     await ctx.authorization?.revalidate();
