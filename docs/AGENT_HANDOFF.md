@@ -1335,3 +1335,7 @@ Final combined F1/F2 fix/evidence commit: `4a9e24c286fea3d1654bf904a7ebe4cbb03ca
 ## 2026-12-02 혼합 부하의 동시성과 지속 시간
 
 릴리즈 21, NFR-001·OPS-011. 문서 조회 벤치에 동시 묶음·지속시간, 두 구간의 p95, 처리율·풀 대기·실제 DB 쓰기 수 검사를 추가했다. 실행 조건, 측정값과 확장 보류 근거는 [혼합 부하 기록](ui-validation/2026-12-02-capacity/README.md)을 따른다. 기준 커밋의 22개 개선 항목과 의존성은 [2차 릴리즈 검토](RELEASE_2_REVIEW.md)에 있다. 사내 장시간 부하·복구·큐 SLO는 실제 운영 인수에서 확인한다.
+
+## 2026-12-02 · 사용 버전 정정과 업무 재확인
+
+CORE-009·011. workflows/outcome-corrections, agents REST/MCP, collaboration 개인 알림, 운영 내 작업함을 연결했다. 기존 publications, agent_outcomes, workflow_events를 사용하며 스키마 변경이 없다. PostgreSQL에서 발행 전 차단, 단순 열람·다른 버전 제외, 동일 업무 중복 보고, 알림 만료·늦은 보고, 근거 권한 철회와 승인/보고 전용 권한을 검증했다. 합성 데이터의 로컬 운영 서버와 Chrome 158에서 1440×900·390×844 화면 및 재확인 완료를 확인했다. 사내 디렉터리·실제 업무 성과는 별도 검증 대상이다.

@@ -264,7 +264,7 @@ export function createRuntimeHandler(options: {
       if (credential) {
         if (options.jobs) await options.jobs.revalidateCredential(
           credential,
-          req.method === "POST" && ["/api/v1/agent/outcomes", "/api/v1/agent/mcp"].includes(path),
+          req.method === "POST" && ["/api/v1/agent/outcomes", "/api/v1/agent/mcp", "/api/v1/agent/outcome-corrections", "/api/v1/agent/outcome-corrections/acknowledge"].includes(path),
         );
         else if (
           (

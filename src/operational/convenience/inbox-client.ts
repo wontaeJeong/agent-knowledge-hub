@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type OperationalApi } from "../api";
 import { convenienceHref } from "./route";
 export const inboxTypeLabels = {
+  "outcome-correction":"업무 정정 재확인",
   "document-request-answered":"문서 요청 답변",
   "feedback-result": "답변 신고 처리",
   mention: "멘션",
@@ -16,6 +17,7 @@ export const inboxTypeLabels = {
 export type InboxType = keyof typeof inboxTypeLabels;
 export type InboxTarget =
   | { kind: "document"; pageId: string; version?: number }
+  | {kind:"outcome-corrections"}
   | {kind:"document-requests"}
   | { kind: "feedback" }
   | { kind: "comment"; pageId: string; commentId: string }
@@ -46,7 +48,7 @@ export interface InboxProps {
   onNavigate?: (href: string) => boolean | void;
 }
 export function inboxHref(spaceId: string, target: InboxTarget) {
-  if(target.kind==="document-requests")return convenienceHref({kind:"section",spaceId,section:"tasks"});
+  if(target.kind==="document-requests" || target.kind==="outcome-corrections")return convenienceHref({kind:"section",spaceId,section:"tasks"});
   if (target.kind === "feedback")
     return convenienceHref({ kind: "console", spaceId, tab: "query" });
   return convenienceHref(

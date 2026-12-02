@@ -1450,6 +1450,7 @@ export class RefinementService {
           )
           .max(100),
         knowledge_status: z.literal("not_found").optional(),
+        task_id: id.optional(),
         result: z.enum(["success", "failure", "unknown"]),
         observations: z.string().min(1).max(100000),
         evidence: z

@@ -1,3 +1,4 @@
+import { OutcomeCorrectionPanel } from "./convenience/OutcomeCorrections";
 import { SpaceSwitcher } from "./SpaceSwitcher";
 import { ReviewComparison } from "./ReviewComparison";
 import { AuthorityDetails, type AuthorityComparison } from "./AuthorityPolicy";
@@ -1049,6 +1050,9 @@ function OperationalWorkspace({
                 }}
                 onNavigate={() => window.dispatchEvent(new Event("akh:before-navigate", {cancelable: true}))}
               />
+            )}
+            {personalLanding && tab === "tasks" && savedApi && dataReady && (
+              <OutcomeCorrectionPanel key={requestEpoch.current} api={savedApi} spaceId={identity.workspaceId} canNotify={!!identity.capabilities?.includes("changeset.approve")}/>
             )}
             {personalLanding && tab === "tasks" && savedApi && dataReady && identity.space?.namespaceKind === "team" && (
               <DocumentRequestQueue

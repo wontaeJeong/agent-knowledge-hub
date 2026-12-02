@@ -17,10 +17,12 @@ export const inboxTypes = [
   "access-decided",
   "feedback-result",
   "document-request-answered",
+  "outcome-correction",
 ] as const;
 export type InboxTarget =
   | { kind: "document"; pageId: string; version?: number }
   | { kind: "feedback" }
+  | {kind:"outcome-corrections"}
   | {kind:"document-requests"}
   | { kind: "comment"; pageId: string; commentId: string }
   | { kind: "review" | "job" | "access-request"; id: string };

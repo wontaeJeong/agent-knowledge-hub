@@ -1,3 +1,4 @@
+import { correctionInboxItem } from "../workflows/outcome-corrections";
 import { VersionService } from "../workflows/versions/service";
 import { InboxService, type InboxContent } from "./inbox";
 import { randomUUID } from "node:crypto";
@@ -597,7 +598,7 @@ export class CollaborationService {
       >();
     const fingerprints: unknown[] = [];
     for (const n of events) {
-      if (n.kind.startsWith("feedback-") || n.kind==="document-request-answered") continue; // Personal inbox only.
+      if (n.kind.startsWith("feedback-") || n.kind==="document-request-answered" || n.kind==="outcome-correction") continue; // Personal inbox only.
       try {
         if (n.data.eventId) {
           if (
@@ -779,6 +780,11 @@ export class CollaborationService {
     ctx: Context,
     row: Row,
   ): Promise<InboxContent | null> {
+    if(row.kind==="outcome-correction"){
+      const item=await correctionInboxItem(new VersionService(this.pool,this.hooks.authorize),db,ctx,row.data.receiptId);
+      if(!item)return null;
+      return {type:"outcome-correction",title:"업무에서 사용한 문서가 정정되었습니다.",target:{kind:"outcome-corrections"},actionState:item.status,authorizationHash:fingerprint(item)};
+    }
     if(row.kind==="document-request-answered"){
       const record=(await db.query(`SELECT e.data FROM workflow_events e JOIN access_spaces s ON s.workspace_id=e.workspace_id AND s.active AND s.namespace_id=e.data->>'teamId'
         JOIN access_team_members m ON m.team_id=s.namespace_id AND m.active AND m.principal_id=e.principal_id
