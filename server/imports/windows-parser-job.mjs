@@ -8,6 +8,10 @@ function windowsKernel() {
       args: ["ptr", "i32", "ptr", "u32"],
       returns: "i32",
     },
+    QueryInformationJobObject: {
+      args: ["ptr", "i32", "ptr", "u32", "ptr"],
+      returns: "i32",
+    },
     OpenProcess: { args: ["u32", "i32", "u32"], returns: "ptr" },
     AssignProcessToJobObject: { args: ["ptr", "ptr"], returns: "i32" },
     CloseHandle: { args: ["ptr"], returns: "i32" },
@@ -41,10 +45,9 @@ export function boundWindowsParser(launch, limit) {
     // 64-bit Windows ABI: 64-byte BASIC_LIMIT_INFORMATION, 48-byte
     // IO_COUNTERS, then four SIZE_T fields in EXTENDED_LIMIT_INFORMATION.
     const limits = Buffer.alloc(144);
-    limits.writeUInt32LE(
-      JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-      16,
-    );
+    const flags =
+      JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.writeUInt32LE(flags, 16);
     limits.writeBigUInt64LE(BigInt(limit), 112);
     if (
       !kernel.SetInformationJobObject(
@@ -53,6 +56,20 @@ export function boundWindowsParser(launch, limit) {
         limits,
         limits.length,
       )
+    )
+      throw Error("PARSER_LIMIT");
+    // Read the policy back from the kernel before allowing a parser to start.
+    limits.fill(0);
+    if (
+      !kernel.QueryInformationJobObject(
+        job,
+        JobObjectExtendedLimitInformation,
+        limits,
+        limits.length,
+        null,
+      ) ||
+      (limits.readUInt32LE(16) & flags) !== flags ||
+      limits.readBigUInt64LE(112) !== BigInt(limit)
     )
       throw Error("PARSER_LIMIT");
     child = launch();

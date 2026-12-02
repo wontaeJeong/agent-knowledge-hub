@@ -35,25 +35,18 @@ testWindows(
       await writeFile(
         probe,
         `
-      import { dlopen } from "bun:ffi";
-      const os = dlopen("kernel32.dll", {
-        QueryInformationJobObject: { args: ["ptr", "i32", "ptr", "u32", "ptr"], returns: "i32" },
-        VirtualAlloc: { args: ["ptr", "usize", "u32", "u32"], returns: "ptr" },
-        VirtualFree: { args: ["ptr", "usize", "u32"], returns: "i32" },
-      }).symbols;
       process.once("message", () => {
-        const limits = Buffer.alloc(144);
-        const queried = os.QueryInformationJobObject(null, 9, limits, limits.length, null);
-        // MEM_COMMIT | MEM_RESERVE charges private pages; PAGE_READWRITE.
-        const small = os.VirtualAlloc(null, 4096, 0x3000, 4);
-        const oversize = os.VirtualAlloc(null, 257 * 1024 * 1024, 0x3000, 4);
-        if (small) os.VirtualFree(small, 0, 0x8000);
-        if (oversize) os.VirtualFree(oversize, 0, 0x8000);
+        const smallAllowed = Buffer.alloc(4096, 1)[4095] === 1;
+        let oversizeDenied = false;
+        try {
+          Buffer.alloc(257 * 1024 * 1024, 1);
+        } catch (error) {
+          if (!(error instanceof RangeError)) throw error;
+          oversizeDenied = true;
+        }
         process.send({
-          configured: Boolean(queried) && (limits.readUInt32LE(16) & 0x2100) === 0x2100,
-          bytes: Number(limits.readBigUInt64LE(112)),
-          smallAllowed: Boolean(small),
-          oversizeDenied: !oversize,
+          smallAllowed,
+          oversizeDenied,
           clean: !process.env.AKH_TEST_PARSER_INHERIT && !process.env.AKH_TEST_PARSER_DOTENV,
         });
       });`,
@@ -83,8 +76,6 @@ testWindows(
           child.send({});
         });
         expect(response).toEqual({
-          configured: true,
-          bytes: 256 * 1024 * 1024,
           smallAllowed: true,
           oversizeDenied: true,
           clean: true,
