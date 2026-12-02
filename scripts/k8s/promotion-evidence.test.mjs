@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { stageIdentity, validateStageEvidence, smokeStage } from "./promotion-evidence.mjs";
 const image = "registry.test/akh@sha256:" + "a".repeat(64);
