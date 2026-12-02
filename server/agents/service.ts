@@ -1,3 +1,4 @@
+import { OutcomeCorrections, reconcileReportedUse } from "../workflows/outcome-corrections";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -108,6 +109,7 @@ export const agentInputs = {
     .object({
       used_versions: z.array(versionRef).max(100),
       knowledge_status: z.literal("not_found").optional(),
+      task_id: id.optional(),
       document_request: teamRequest.omit({nonce:true}).optional(),
       result: z.enum(["success", "failure", "unknown"]),
       observations: text,
@@ -117,6 +119,8 @@ export const agentInputs = {
     .strict()
     .refine(q => q.knowledge_status === "not_found" ? q.used_versions.length === 0 : q.used_versions.length > 0)
     .refine(q => !q.document_request || q.knowledge_status === "not_found"),
+  wiki_outcome_corrections: z.object({cursor:id.nullable().optional()}).strict(),
+  wiki_acknowledge_correction: z.object({id}).strict(),
 } as const;
 type PersonalPage = z.infer<typeof personalPage>;
 type Binding = WorkflowResource & { version?: number };
@@ -603,6 +607,9 @@ export class AgentService {
       replayGuard,
     );
   }
+  outcomeCorrection(ctx:Context,action:"mine"|"acknowledge",input:unknown){
+    return new OutcomeCorrections(this.pool).act(ctx,action,input);
+  }
   async reportOutcome(ctx: Context, input: unknown) {
     const q = agentInputs.wiki_report_outcome.parse(input);
     const versions = new VersionService(this.pool, this.authorize);
@@ -655,6 +662,7 @@ export class AgentService {
               "INSERT INTO agent_review_signals(workspace_id,id,page_id,outcome_id) VALUES($1,$2,$3,$4)",
               [ctx.workspaceId, randomUUID(), used.page_id, outcomeId],
             );
+          await reconcileReportedUse(versions,db,ctx,outcomeId);
           await audit(db, ctx, "agent.outcome", outcomeId);
           await complete(db, result, [
             ...q.used_versions.map((v) => ({

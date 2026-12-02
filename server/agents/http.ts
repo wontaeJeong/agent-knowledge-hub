@@ -34,6 +34,9 @@ export async function handleAgentRoute(
     send(200, await agents.connector(ctx, request.action, request.input));
     return true;
   }
+  if(path==="/api/v1/agent/outcome-corrections" || path==="/api/v1/agent/outcome-corrections/acknowledge"){
+    send(200,await agents.outcomeCorrection(ctx,path.endsWith("/acknowledge")?"acknowledge":"mine",body));return true;
+  }
   const handlers = {
     search: () => agents.search(ctx, body),
     "semantic-search": () => agents.semanticSearch(ctx, body),

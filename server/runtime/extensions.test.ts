@@ -725,7 +725,10 @@ test("directory-verified service reporter reaches mounted REST and MCP without a
     expect((await post("read", { page_id: "topic", version: 1 })).ok).toBe(
       false,
     );
+    expect(await (await post("outcome-corrections", {})).json()).toMatchObject({items:[]});
+    expect((await client.callTool({name:"wiki_outcome_corrections",arguments:{}})).isError).not.toBe(true);
     active = false;
+    expect((await post("outcome-corrections", {})).ok).toBe(false);
     expect((await post("outcomes", input)).ok).toBe(false);
   } finally {
     await client.close();
