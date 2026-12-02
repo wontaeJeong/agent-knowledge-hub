@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { Context } from "../service";
 import { transaction } from "../database";
 import { assertEnvelope, fingerprint, type InputEnvelope } from "../provenance";
+import { VersionService } from "../workflows/versions/service";
+import { recordInboxEvent } from "../collaboration/inbox";
 import { current } from "../../src/domain/wiki";
 import type { Answer } from "../../src/domain/wiki";
 import type { State } from "../../src/domain/types";
@@ -22,6 +24,27 @@ const reportInput = z
     reason: z.string().trim().min(1).max(5000),
   })
   .strict();
+const target = z.object({
+  feedbackId: id,
+  pageId: id,
+  version: z.number().int().positive(),
+});
+const decision = z.discriminatedUnion("action", [
+  target.extend({ action: z.literal("claim") }).strict(),
+  target.extend({ action: z.literal("link"), batchId: id }).strict(),
+  target
+    .extend({
+      action: z.literal("dismiss"),
+      reason: z.string().trim().min(1).max(5000),
+    })
+    .strict(),
+]);
+function hidden(error: unknown) {
+  return (
+    error instanceof Error &&
+    ["NOT_FOUND", "FORBIDDEN", "STALE_VERSION"].includes(error.message)
+  );
+}
 type Work = {
   pageId: string;
   version: number;
@@ -305,15 +328,127 @@ export class QuestionFeedback {
       return this.result(db, ctx, feedbackId, input.answerId);
     });
   }
+  private async triager(db: PoolClient, ctx: Context) {
+    if (
+      ctx.credentialId ||
+      !(
+        await db.query(
+          "SELECT 1 FROM access_principals WHERE id=$1 AND active AND kind='human'",
+          [ctx.principalId],
+        )
+      ).rowCount
+    )
+      return false;
+    try {
+      await authorizeActionDb(db, ctx, "queue.triage");
+      await this.options.authorize(db, ctx, "queue.triage");
+      return true;
+    } catch (e) {
+      if (hidden(e)) return false;
+      throw e;
+    }
+  }
+  async act(ctx: Context, raw: unknown) {
+    const d = decision.parse(raw);
+    return this.run(ctx, async (db) => {
+      await assertQuestionWritesNotErased(db, ctx.workspaceId);
+      if (!(await this.triager(db, ctx))) throw Error("FORBIDDEN");
+      const keys = [ctx.workspaceId, d.feedbackId, d.pageId, d.version];
+      const w = (
+        await db.query(
+          `SELECT w.*, f.input_envelope, f.principal_id AS reporter
+        FROM question_feedback_work w JOIN question_feedback f ON f.workspace_id=w.workspace_id AND f.id=w.feedback_id
+        WHERE w.workspace_id=$1 AND w.feedback_id=$2 AND w.page_id=$3 AND w.page_version=$4 FOR UPDATE OF w`,
+          keys,
+        )
+      ).rows[0];
+      if (
+        !w ||
+        (w.recipient_ids.length && !w.recipient_ids.includes(ctx.principalId))
+      )
+        throw Error("NOT_FOUND");
+      const state = (await this.options.runtime.view(db, ctx)).state;
+      await this.check(db, ctx, state, w.input_envelope);
+      if (d.action === "claim") {
+        if (w.assignee_id === ctx.principalId) return { ok: true };
+        if (w.assignee_id) throw Error("STALE_VERSION");
+        await db.query(
+          "UPDATE question_feedback_work SET assignee_id=$5 WHERE workspace_id=$1 AND feedback_id=$2 AND page_id=$3 AND page_version=$4",
+          [...keys, ctx.principalId],
+        );
+      } else {
+        if (w.assignee_id !== ctx.principalId) throw Error("FORBIDDEN");
+        if (
+          (d.action === "link" && w.batch_id === d.batchId) ||
+          (d.action === "dismiss" && w.reason === d.reason)
+        )
+          return { ok: true };
+        if (w.reason) throw Error("STALE_VERSION");
+        if (w.batch_id) {
+          const previous = (
+            await db.query(
+              "SELECT data->>'status' AS status FROM batches WHERE workspace_id=$1 AND id=$2",
+              [ctx.workspaceId, w.batch_id],
+            )
+          ).rows[0];
+          if (previous?.status !== "rejected") throw Error("STALE_VERSION");
+        }
+        if (d.action === "link") {
+          const versions = new VersionService(
+            this.pool,
+            this.options.authorize,
+          );
+          const { batch } = await versions.readBatchDb(db, ctx, d.batchId);
+          if (
+            !["pending", "approved"].includes(batch.status) ||
+            !batch.updates.some(
+              (update) =>
+                update.id === d.pageId && update.baseVersion === d.version,
+            )
+          )
+            throw Error("STALE_VERSION");
+        }
+        await db.query(
+          "UPDATE question_feedback_work SET batch_id=$5,reason=$6 WHERE workspace_id=$1 AND feedback_id=$2 AND page_id=$3 AND page_version=$4",
+          [
+            ...keys,
+            d.action === "link" ? d.batchId : null,
+            d.action === "dismiss" ? d.reason : null,
+          ],
+        );
+        const kind =
+          d.action === "link" ? "feedback-proposed" : "feedback-dismissed";
+        await recordInboxEvent(db, {
+          workspaceId: ctx.workspaceId,
+          principalId: w.reporter,
+          id: randomUUID(),
+          eventKey: fingerprint([
+            kind,
+            d.feedbackId,
+            d.pageId,
+            d.version,
+            d.action === "link" ? d.batchId : null,
+          ]),
+          kind,
+          pageId: d.pageId,
+          version: d.version,
+          data: { feedbackId: d.feedbackId },
+        });
+      }
+      await audit(db, ctx, "question.feedback." + d.action, d.feedbackId);
+      return { ok: true };
+    });
+  }
   private async result(
     db: PoolClient,
     ctx: Context,
     feedbackId: string,
     answerId: string,
+    triage = false,
   ) {
     const rows = (
       await db.query(
-        "SELECT * FROM question_feedback_work WHERE workspace_id=$1 AND feedback_id=$2 ORDER BY page_id,page_version",
+        "SELECT w.*, (p.result->'versions'->>w.page_id)::integer AS published_version, b.data->>'status' AS proposal_status FROM question_feedback_work w LEFT JOIN publications p ON p.workspace_id=w.workspace_id AND p.batch_id=w.batch_id LEFT JOIN batches b ON b.workspace_id=w.workspace_id AND b.id=w.batch_id WHERE w.workspace_id=$1 AND w.feedback_id=$2 ORDER BY w.page_id,w.page_version",
         [ctx.workspaceId, feedbackId],
       )
     ).rows;
@@ -328,7 +463,27 @@ export class QuestionFeedback {
         version: r.page_version,
         ownerRevision: r.owner_revision,
         recipientIds: r.recipient_ids as string[],
-        status: r.status,
+        status: r.published_version
+          ? "published"
+          : r.reason
+            ? "dismissed"
+            : r.batch_id && r.proposal_status !== "rejected"
+              ? "proposed"
+              : r.assignee_id
+                ? "claimed"
+                : r.status,
+        publishedVersion: r.published_version,
+        reason: r.reason,
+        canClaim:
+          triage &&
+          !r.assignee_id &&
+          (!r.recipient_ids.length ||
+            r.recipient_ids.includes(ctx.principalId)),
+        canDecide:
+          triage &&
+          r.assignee_id === ctx.principalId &&
+          !r.reason &&
+          (!r.batch_id || r.proposal_status === "rejected"),
         evidenceKeys: r.evidence_keys,
       })),
     };
@@ -343,20 +498,63 @@ export class QuestionFeedback {
       .parse(raw);
     return this.run(ctx, async (db) => {
       const state = (await this.options.runtime.view(db, ctx)).state;
+      const triage = await this.triager(db, ctx);
       const rows = (
         await db.query(
-          "SELECT f.* FROM question_feedback f WHERE workspace_id=$1 AND ($3::text IS NULL OR f.id>$3) AND (principal_id=$2 OR EXISTS(SELECT 1 FROM question_feedback_work w WHERE w.workspace_id=f.workspace_id AND w.feedback_id=f.id AND $2=ANY(w.recipient_ids))) ORDER BY f.id",
-          [ctx.workspaceId, ctx.principalId, input.cursor ?? null],
+          "SELECT f.* FROM question_feedback f WHERE workspace_id=$1 AND ($3::text IS NULL OR f.id>$3) AND (principal_id=$2 OR EXISTS(SELECT 1 FROM question_feedback_work w WHERE w.workspace_id=f.workspace_id AND w.feedback_id=f.id AND ($2=ANY(w.recipient_ids) OR w.assignee_id=$2 OR ($4 AND w.assignee_id IS NULL AND cardinality(w.recipient_ids)=0)))) ORDER BY f.id",
+          [ctx.workspaceId, ctx.principalId, input.cursor ?? null, triage],
         )
       ).rows;
       const items = [];
       for (const row of rows) {
         try {
-          await this.check(db, ctx, state, row.input_envelope);
+          const result = await this.result(
+            db,
+            ctx,
+            row.id,
+            row.answer_id,
+            triage,
+          );
+          try {
+            await this.check(db, ctx, state, row.input_envelope);
+          } catch (e) {
+            // Publication changes the input fingerprint. Only the reporter may
+            // recover their own report, after checking every original resource.
+            if (
+              !hidden(e) ||
+              row.principal_id !== ctx.principalId ||
+              !result.work.some((w) => w.publishedVersion)
+            )
+              throw e;
+            for (const pageId of row.input_envelope.pageIds)
+              await this.options.authorize(db, ctx, "knowledge.read", {
+                kind: "page",
+                id: pageId,
+              });
+            for (const sourceId of row.input_envelope.sourceIds)
+              await this.options.authorize(db, ctx, "knowledge.read", {
+                kind: "source",
+                id: sourceId,
+              });
+            const versions = new VersionService(
+              this.pool,
+              this.options.authorize,
+            );
+            for (const work of result.work) {
+              await versions.versionDb(db, ctx, work.pageId, work.version);
+              if (work.publishedVersion)
+                await versions.versionDb(
+                  db,
+                  ctx,
+                  work.pageId,
+                  work.publishedVersion,
+                );
+            }
+          }
           items.push({
             category: row.category,
             reason: row.reason,
-            ...(await this.result(db, ctx, row.id, row.answer_id)),
+            ...result,
           });
           if (items.length > input.limit) break;
         } catch (e) {
