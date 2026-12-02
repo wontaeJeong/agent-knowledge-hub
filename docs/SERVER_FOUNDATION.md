@@ -36,10 +36,12 @@ Bun 1.4.5, Docker가 필요하다. 아래 자격증명/포트는 합성 시험 �
 bun install --frozen-lockfile
 docker compose -p akh-publication-test -f compose.test.yaml up -d --wait
 export TEST_DATABASE_URL='postgres://knowledge_test:test-only-not-for-deployment@127.0.0.1:55439/knowledge_test'
-bun run test:server
+docker compose -p akh-publication-test -f compose.test.yaml run --build --rm server-tests
 bun run check:server
 DATABASE_URL="$TEST_DATABASE_URL" bun run db:migrate
 ```
+
+서버 회귀는 Linux Bun 컨테이너에서 실행하므로 macOS·Windows에서도 커널 메모리 제한을 포함한 편입 경로를 검증한다. Linux에서는 같은 시험 DB를 지정하고 `bun run test:server`를 직접 실행할 수 있다.
 
 시험은 고유 workspace fixture를 만들며 외부 DB에 자동 fallback하지 않는다. **폐기 가능한 시험 DB에서만 실행한다.** rollback 시험은 테이블 constraint를 일시 추가하므로 운영 DB/공유 개발 DB에서 실행하면 안 된다. 시험 compose는 localhost 포트와 tmpfs를 사용한다. 컨테이너 제거 시 시험 데이터는 사라진다.
 

@@ -24,7 +24,7 @@ macOS, Linux, Windows에서 같은 명령을 사용한다. 의존성을 바꾸�
 | --- | --- |
 | `bun run doctor` | 고정 Bun 버전와 개발 의존성 존재 확인. 비밀값을 출력하지 않으며 잠금 파일 동기화 검사를 대신하지 않음 |
 | `bun run check` | 진단 → 도메인/도구 테스트 → 251개 요구사항 연결 → 서버 타입검사 → 타입검사/빌드 → HTTP smoke. PR 매트릭스와 동일 |
-| `bun run test:server` | 폐기 가능한 PostgreSQL 시험 DB의 서버 통합 회귀. [서버 가이드](SERVER_FOUNDATION.md)의 TEST_DATABASE_URL 설정 필요 |
+| `bun run test:server` | Linux에서 폐기 가능한 PostgreSQL 시험 DB로 서버 회귀 실행. macOS·Windows에서는 가이드의 Compose 명령 사용. [서버 가이드](SERVER_FOUNDATION.md)의 TEST_DATABASE_URL 설정 필요 |
 | `bun run test` | 전체 도메인 및 HTTP/개발 도구 회귀. 모델 호출은 로컬 가짜 공급자로 검사 |
 | `bun run test:watch` | src 테스트 변경 감시 |
 | `bun test ./src/domain/wiki.test.ts` | 특정 도메인 테스트만 실행 |
