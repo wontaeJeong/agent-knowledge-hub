@@ -1,3 +1,4 @@
+import { DisclosureAudience } from "./DisclosureAudience";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, OperationalApi, type Identity } from "./api";
 import {
@@ -64,13 +65,11 @@ interface Disclosure {
 export default function ImportWorkbench({
   api,
   identity,
-  members,
   onExpired,
   onReview,
 }: {
   api: OperationalApi;
   identity: Identity;
-  members: { principalId: string; role: string }[];
   onExpired: () => void;
   onReview: () => void;
 }) {
@@ -79,6 +78,12 @@ export default function ImportWorkbench({
   >([]);
   const [view, setView] = useState<ImportView | null>(null),
     [selection, setSelection] = useState<ImportSelection>(defaultSelection);
+  const inputRevision = useRef({ files: 0, paste: 0 });
+  const fileInput = useRef<HTMLInputElement>(null);
+  const chooseFiles = (selection: FileList | null) => {
+    inputRevision.current.files++;
+    setFiles(Array.from(selection ?? []));
+  };
   const [files, setFiles] = useState<File[]>([]),
     [paste, setPaste] = useState(""),
     [title, setTitle] = useState("");
@@ -93,8 +98,6 @@ export default function ImportWorkbench({
     reviewers: string[];
     canReviewDisclosure: boolean;
   } | null>(null);
-  const [reviewer, setReviewer] = useState(""),
-    [audience, setAudience] = useState<string[]>([identity.principalId]);
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
   const [transmissionPolicy, setTransmissionPolicy] =
       useState<PrivateImportPolicySnapshot | null>(null),
@@ -193,6 +196,7 @@ export default function ImportWorkbench({
   };
   const upload = () =>
     perform(async () => {
+      const submitted = { ...inputRevision.current };
       const chosen = paste.trim()
         ? [...files, new File([paste], "붙여넣기.txt", { type: "text/plain" })]
         : files;
@@ -270,8 +274,11 @@ export default function ImportWorkbench({
       await api.post(`/imports/${id}/finalize`, {}, crypto.randomUUID());
       selectionDirty.current = false;
       await open(id);
-      setFiles([]);
-      setPaste("");
+      if (submitted.files === inputRevision.current.files) {
+        setFiles([]);
+        if (fileInput.current) fileInput.current.value = "";
+      }
+      if (submitted.paste === inputRevision.current.paste) setPaste("");
       setMessage(
         "업로드를 수락했습니다. 서버가 입력을 분석합니다. 탭을 닫아도 서버 수락 작업은 이어집니다. 로그아웃/취소는 실행을 제한합니다.",
       );
@@ -399,7 +406,10 @@ export default function ImportWorkbench({
             텍스트 붙여넣기
             <textarea
               value={paste}
-              onChange={(e) => setPaste(e.target.value)}
+              onChange={(e) => {
+                inputRevision.current.paste++;
+                setPaste(e.target.value);
+              }}
               rows={6}
               placeholder="허용된 대화나 업무 메모만 선택해 넣으세요."
             />
@@ -409,16 +419,19 @@ export default function ImportWorkbench({
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              setFiles(Array.from(e.dataTransfer.files));
+              if (!e.dataTransfer.files.length) return;
+              if (fileInput.current) fileInput.current.value = "";
+              chooseFiles(e.dataTransfer.files);
             }}
           >
             <label>
               파일 선택 또는 여기에 놓기
               <input
+                ref={fileInput}
                 type="file"
                 multiple
                 accept=".txt,.md,.markdown,.json,.jsonl,.csv,.zip"
-                onChange={(e) => setFiles(Array.from(e.target.files || []))}
+                onChange={(e) => chooseFiles(e.target.files)}
               />
             </label>
             <p>
@@ -914,84 +927,19 @@ export default function ImportWorkbench({
                 </div>
               )}
               {latest.status === "review_ready" && !config?.personal && (
-                <fieldset>
-                  <legend>선택 원본의 팀 공개 검토 요청</legend>
-                  <p>
-                    업로드한 대화는 현재 원본 ACL을 증명하지 않습니다. 별도
-                    지정된 공개 검토자가 원본·새 독자를 검토해야 공유 변경안을
-                    만들 수 있습니다. 지식 승인/발행은 그 다음 단계입니다.
-                  </p>
-                  <label>
-                    공개 검토자
-                    <select
-                      aria-label="공개 검토자"
-                      value={reviewer}
-                      onChange={(e) => {
-                        setReviewer(e.target.value);
-                        setAudience((a) => [
-                          ...new Set([...a, e.target.value]),
-                        ]);
-                      }}
-                    >
-                      <option value="">검토자 선택</option>
-                      {config?.reviewers
-                        .filter((id) => id !== identity.principalId)
-                        .map((id) => (
-                          <option value={id} key={id}>
-                            {id}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  {!config?.reviewers.length && (
-                    <p>
-                      서버에 공개 결정 담당자가 설정되지 않았습니다. 개인 정리는
-                      사용할 수 있고, 조직이 지정한 담당자 설정 후 팀 공유를
-                      요청할 수 있습니다.
-                    </p>
-                  )}
-                  <fieldset>
-                    <legend>승인 후 공유할 독자</legend>
-                    {members.map((m) => (
-                      <label className="import-reader" key={m.principalId}>
-                        <input
-                          type="checkbox"
-                          checked={audience.includes(m.principalId)}
-                          disabled={
-                            m.principalId === identity.principalId ||
-                            m.principalId === reviewer
-                          }
-                          onChange={(e) =>
-                            setAudience((a) =>
-                              e.target.checked
-                                ? [...a, m.principalId]
-                                : a.filter((id) => id !== m.principalId),
-                            )
-                          }
-                        />
-                        {m.principalId} · {m.role}
-                      </label>
-                    ))}
-                  </fieldset>
-                  <Button
-                    disabled={busy || !reviewer || identity.role === "reader"}
-                    onClick={() =>
-                      perform(async () => {
-                        await api.post(`/import-runs/${latest.id}/disclosure`, {
-                          reviewerId: reviewer,
-                          readers: audience,
-                          sourceAuthorization:
-                            "request_authorized_source_review",
-                        });
-                        setMessage(
-                          "선택한 원본/정리 결과만 공개 검토자에게 제출했습니다. 나머지 개인 수집함은 공유하지 않았습니다.",
-                        );
-                      })
-                    }
-                  >
-                    선택 원본과 새 독자 검토 요청
-                  </Button>
-                </fieldset>
+                <DisclosureAudience
+                  key={JSON.stringify([latest.id, view.disclosureReaders, config?.reviewers])}
+                  author={identity.principalId}
+                  choices={view.disclosureReaders ?? []}
+                  reviewers={config?.reviewers ?? []}
+                  busy={busy || identity.role === "reader"}
+                  onSubmit={(reviewerId, readers) => perform(async () => {
+                    await api.post(`/import-runs/${latest.id}/disclosure`, {
+                      reviewerId, readers, sourceAuthorization: "request_authorized_source_review",
+                    });
+                    setMessage("선택한 원본과 공개 대상을 검토자에게 제출했습니다.");
+                  })}
+                />
               )}
             </section>
           )}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -50,7 +50,7 @@ for (const mode of ["fixture-failure", "partial-capture"]) {
       const before = await snapshot();
       const child = promisify(execFile)(
         process.execPath,
-        ["--import", "tsx", join(root, "capture.ts"), "--test-" + mode],
+        [join(root, "capture.ts"), "--test-" + mode],
         { timeout: 120000 },
       );
       let stderr;

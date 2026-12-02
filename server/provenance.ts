@@ -28,12 +28,16 @@ export const fingerprint = (value: unknown) =>
   createHash("sha256")
     .update(JSON.stringify(canonical(value)))
     .digest("hex");
-export const versionProvenance = (version: Version): Provenance =>
+type VersionLineage = Pick<Version, "sourceIds"> & { provenance?: Provenance };
+export type PageLineage = Pick<Page, "id" | "links"> & {
+  versions: VersionLineage[];
+};
+export const versionProvenance = (version: VersionLineage): Provenance =>
   (version as Version & { provenance?: Provenance }).provenance ?? {
     pageIds: [],
     sourceIds: [],
   };
-export const inheritedProvenance = (page: Page): Provenance => ({
+export const inheritedProvenance = (page: PageLineage): Provenance => ({
   pageIds: [
     ...new Set(page.versions.flatMap((v) => versionProvenance(v).pageIds)),
   ],
@@ -49,20 +53,27 @@ export const inheritedProvenance = (page: Page): Provenance => ({
 export async function visiblePageIds(
   db: PoolClient,
   ctx: Context,
-  state: State,
+  state: { pages: PageLineage[] },
 ): Promise<Set<string>> {
-  const allowed = async (kind: string, id: string) =>
-    (await readers(db, ctx.workspaceId, kind, id)).includes(ctx.principalId);
+  const checks = new Map<string, boolean>();
+  const allowed = async (kind: string, id: string) => {
+    const key = kind + ":" + id;
+    if (!checks.has(key))
+      checks.set(
+        key,
+        (await readers(db, ctx.workspaceId, kind, id)).includes(
+          ctx.principalId,
+        ),
+      );
+    return checks.get(key);
+  };
   const known = new Set(state.pages.map((p) => p.id));
   let visible = new Set<string>();
   for (const p of state.pages) {
     const provenance = inheritedProvenance(p);
     if (!(await allowed("page", p.id))) continue;
     let ok = true;
-    for (const id of new Set([
-      ...current(p).sourceIds,
-      ...provenance.sourceIds,
-    ]))
+    for (const id of provenance.sourceIds)
       if (!(await allowed("source", id))) ok = false;
     if (ok) visible.add(p.id);
   }

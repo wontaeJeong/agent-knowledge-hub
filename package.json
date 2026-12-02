@@ -26,7 +26,7 @@
     "db:migrate": "bun scripts/migrate.mts",
     "wiki": "bun scripts/wiki-connector/cli.mjs",
     "wiki:mcp": "bun scripts/wiki-connector/mcp.mjs",
-    "check:requirements": "bun scripts/check-requirements.mjs",
+    "check:requirements": "bun scripts/check-requirements.mjs && bun test --isolate ./scripts/release-status.test.mjs && bun scripts/release-status.mjs",
     "demo": "bun scripts/serve-demo.mjs",
     "brand": "bun scripts/generate-brand.mjs",
     "format": "bun --bun prettier --write src scripts",

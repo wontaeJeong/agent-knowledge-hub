@@ -21,6 +21,7 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
       POLICY_INPUT:400,
       TRACE_RESULT_LIMIT:413,
       OFFICIAL_REVIEW_REQUIRED: 409,
+      AUTHORITY_REVIEW_REQUIRED: 409,
       DOCUMENT_PROTECTED: 409,
       SOURCE_REGISTRATION_REQUIRED: 409,
       STALE_PERSONAL_VERSION: 409,

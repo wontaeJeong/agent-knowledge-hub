@@ -1,4 +1,7 @@
-import {DocumentRequestQueue} from "./convenience/DocumentRequests";
+import { SpaceSwitcher } from "./SpaceSwitcher";
+import { ReviewComparison } from "./ReviewComparison";
+import { AuthorityDetails, type AuthorityComparison } from "./AuthorityPolicy";
+import { DocumentRequestQueue } from "./convenience/DocumentRequests";
 import { Home } from "./convenience/Home";
 import { MyTasks } from "./convenience/MyTasks";
 import { DocumentComposer } from "./convenience/DocumentComposer";
@@ -75,7 +78,7 @@ interface PublishedPage {
   title: string;
   summary: string;
   version: number;
-  content: string;
+  content?: string;
   scope?: string;
   currentRecommendation?: boolean | null;
   reviewOverdue?: boolean | null;
@@ -84,6 +87,7 @@ interface PublishedPage {
   replacementId?: string | null;
 }
 interface ChangeSet {
+  authorityComparisons?: AuthorityComparison[];
   reviewFeedback?: { reason: string; recordedBy: string; recordedAt: string };
   evolutionReason?: string;
   candidates?: {
@@ -286,15 +290,6 @@ function OperationalWorkspace({
     waitAbort.current = controller;
     return () => controller.abort();
   }, [api]);
-  const [spaces, setSpaces] = useState<
-    {
-      id: string;
-      namespaceSlug: string;
-      slug: string;
-      role: string;
-      legacyAccess?: boolean;
-    }[]
-  >([]);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const savedApi=useMemo(()=>identity && !preview ? api.forSavedViews(identity) : null,
     [api,preview,identity?.workspaceId,identity?.principalId,identity?.csrfToken]);
@@ -526,7 +521,6 @@ function OperationalWorkspace({
       setQuestionScope({ topic: "", historical: false, from: "", to: "" });
       setSelectedReaders([]);
       setSelectedSources([]);
-      setSpaces([]);
       setModel({ configured: false, model: null });
       setSearch("");
       setNotice(reason);
@@ -544,6 +538,26 @@ function OperationalWorkspace({
   }, [api, clearProtected]);
 
   const personalLanding = !preview && ["home", "tasks"].includes(tab) && !target;
+  const publishedList = !preview && tab === "knowledge";
+  const standaloneRead = !preview && (personalLanding || publishedList || ["search","favorites","recent","subscriptions","saved-views"].includes(tab) || location.kind === "document");
+  const readDocumentOptions = standaloneRead && location.kind === "document" && location.version === undefined && !location.anchor;
+  const [optionsError, setOptionsError] = useState(false);
+  const [optionsRetry, setOptionsRetry] = useState(0);
+  useEffect(() => {
+    if (!dataReady || !identity || !readDocumentOptions) return;
+    let active = true;
+    setOptionsError(false);
+    api.pageSummaries<PublishedPage>().then(result => {
+      if (active) setPages(result.items);
+    }).catch(e => {
+      if (!active) return;
+      setPages([]);
+      if (e instanceof ApiError && e.status === 403)
+        clearProtected("문서 목록 접근 권한이 변경되어 보호 내용을 비웠습니다.");
+      else setOptionsError(true);
+    });
+    return () => { active = false; };
+  }, [api, clearProtected, identity, dataReady, readDocumentOptions, optionsRetry]);
   const PersonalLanding = tab === "tasks" ? MyTasks : Home;
   const load = useCallback(async () => {
     let epoch = requestEpoch.current;
@@ -579,29 +593,26 @@ function OperationalWorkspace({
         );
         epoch = requestEpoch.current;
         sequence = loadSequence.current;
-        const available = await api.get<{
-          items: {
-            id: string;
-            namespaceSlug: string;
-            slug: string;
-            role: string;
-          }[];
-        }>("/spaces");
-        if (!isCurrent()) return;
         setIdentity(current);
         currentScope.current = nextScope;
-        setSpaces(available.items);
         setTab("access");
         return;
       }
-      if(personalLanding){
-        setIdentity(current);currentScope.current=nextScope;setDataReady(true);
-        try{const available=await api.get<{items:typeof spaces}>("/spaces");if(isCurrent())setSpaces(available.items);}catch(e){if(e instanceof ApiError&&[401,403].includes(e.status))throw e;if(isCurrent())setNotice("공간 목록을 불러오지 못했습니다. 홈은 별도로 조회합니다.");}
+      if (standaloneRead) {
+        if (publishedList) {
+          const result = await api.pageSummaries<PublishedPage>();
+          if (!isCurrent()) return;
+          setPages(result.items);
+          setPageNumber(0);
+        }
+        setIdentity(current);
+        currentScope.current = nextScope;
+        setDataReady(true);
         return;
       }
-      const [p, s, c, m, j, config, availableSpaces, executors] =
+      const [p, s, c, m, j, config, executors] =
         await Promise.all([
-          api.get<{ items: PublishedPage[] }>("/pages"),
+          api.pageSummaries<PublishedPage>(),
           preview ||
           !current.capabilities ||
           capabilities.includes("changeset.propose") ||
@@ -628,16 +639,6 @@ function OperationalWorkspace({
             capabilities.includes("jobs.read") ? "/jobs-v2" : "/jobs",
           ),
           api.get<{ configured: boolean; model: string | null }>("/model"),
-          preview || !current.capabilities
-            ? Promise.resolve({ items: [] })
-            : api.get<{
-                items: {
-                  id: string;
-                  namespaceSlug: string;
-                  slug: string;
-                  role: string;
-                }[];
-              }>("/spaces"),
           capabilities.includes("jobs.manage")
             ? api.get<{
                 items: {
@@ -680,7 +681,6 @@ function OperationalWorkspace({
       setExecutionIdentities(executors.items);
       setDirectoryConfigured(executors.directoryConfigured);
       setModel(config);
-      setSpaces(availableSpaces.items);
       setDataReady(true);
     } catch (e) {
       if (isCurrent()) {
@@ -688,7 +688,7 @@ function OperationalWorkspace({
         throw e;
       }
     }
-  }, [api, preview, clearProtected, setAnswer, personalLanding]);
+  }, [api, preview, clearProtected, setAnswer, standaloneRead, publishedList]);
   useEffect(() => {
     let active = true;
     let authenticated = false;
@@ -845,6 +845,48 @@ function OperationalWorkspace({
     ? identity.capabilities.includes("changeset.approve")
     : (identity?.canReviewKnowledge ?? identity?.role === "reviewer");
   const [pageNumber, setPageNumber] = useState(0);
+  const [matches, setMatches] = useState<{
+    pages: PublishedPage[];
+    query: string;
+    ids: Set<string>;
+    error?: string;
+  } | null>(null);
+  const remoteSearch =
+    dataReady &&
+    tab === "knowledge" &&
+    !!search &&
+    pages.some((p) => p.content === undefined);
+  useEffect(() => {
+    if (!remoteSearch) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void api
+        .pageSummaries<PublishedPage>(search, controller.signal)
+        .then((result) => {
+          if (!controller.signal.aborted)
+            setMatches({
+              pages,
+              query: search,
+              ids: new Set(result.items.map((p) => p.id)),
+            });
+        })
+        .catch((e) => {
+          if (!controller.signal.aborted)
+            setMatches({
+              pages,
+              query: search,
+              ids: new Set(),
+              error: e instanceof Error ? e.message : "검색에 실패했습니다.",
+            });
+        });
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [api, pages, remoteSearch, search]);
+  const currentMatches =
+    matches?.pages === pages && matches.query === search ? matches : null;
   const filtered = pages.filter((p) => {
     const state =
       p.currentRecommendation === true
@@ -854,9 +896,11 @@ function OperationalWorkspace({
           : "unknown";
     return (
       (recommendationFilter === "all" || recommendationFilter === state) &&
-      `${p.title} ${p.summary} ${p.content}`
-        .toLocaleLowerCase()
-        .includes(search.toLocaleLowerCase())
+      (remoteSearch
+        ? currentMatches?.ids.has(p.id)
+        : `${p.title} ${p.summary} ${p.content ?? ""}`
+            .toLocaleLowerCase()
+            .includes(search.toLocaleLowerCase()))
     );
   });
   const visible = filtered.slice(pageNumber * 25, (pageNumber + 1) * 25);
@@ -1006,7 +1050,14 @@ function OperationalWorkspace({
                 onNavigate={() => window.dispatchEvent(new Event("akh:before-navigate", {cancelable: true}))}
               />
             )}
-            {personalLanding && tab==="tasks" && savedApi && dataReady && identity.space?.namespaceKind==="team" && <DocumentRequestQueue key={requestEpoch.current} api={savedApi} spaceId={identity.workspaceId} canCreate={!!identity.capabilities?.includes("changeset.propose")}/>}
+            {personalLanding && tab === "tasks" && savedApi && dataReady && identity.space?.namespaceKind === "team" && (
+              <DocumentRequestQueue
+                key={requestEpoch.current}
+                api={savedApi}
+                spaceId={identity.workspaceId}
+                canCreate={!!identity.capabilities?.includes("changeset.propose")}
+              />
+            )}
             {location.kind === "section" &&
               (location.section === "favorites" || location.section === "recent" || location.section === "subscriptions") &&
               !preview && dataReady && (
@@ -1057,37 +1108,13 @@ function OperationalWorkspace({
                 </p>
               </section>
             )}
-            {!preview && spaces.length > 0 && (
-              <div className="op-context">
-                <label>
-                  지식 공간
-                  <select
-                    value={identity.workspaceId}
-                    disabled={busy}
-                    onChange={(e) => {
-                      if (
-                        window.confirm(
-                          "공간을 전환하면 저장하지 않은 입력과 현재 화면을 비웁니다. 전환할까요?",
-                        )
-                      )
-                        onSpace(e.target.value);
-                    }}
-                  >
-                    {spaces.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.legacyAccess
-                          ? `기존 공간 ${s.id}`
-                          : `@${s.namespaceSlug}/${s.slug}`}{" "}
-                        · {s.role}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+            {!preview && (identity.capabilities || personalLanding) && (
+              <SpaceSwitcher key={identity.workspaceId + ":" + identity.principalId} api={api}
+                identity={identity} busy={busy} onSpace={onSpace} onDenied={clearProtected} />
             )}
             {location.kind !== "invalid" && !pendingDestination && !personalLanding && (
               <>
-                {![
+                {!standaloneRead && ![
                   "overview",
                   "discovery",
                   "usage",
@@ -1329,7 +1356,6 @@ function OperationalWorkspace({
                       key={identity.principalId}
                       api={api}
                       identity={identity}
-                      members={members}
                       onExpired={clearProtected}
                       onReview={() => {
                         navigate("review");
@@ -1429,7 +1455,9 @@ function OperationalWorkspace({
                       공식성을 뜻하지 않습니다.
                     </p>
                     <p role="status">검색 결과 {filtered.length}건</p>
-                    {!filtered.length && (
+                    {remoteSearch && !currentMatches && <p role="status">발행 지식을 검색 중입니다.</p>}
+                    {remoteSearch && currentMatches?.error && <p role="alert">{currentMatches.error}</p>}
+                    {!filtered.length && (!remoteSearch || (currentMatches && !currentMatches.error)) && (
                       <p>
                         {pages.length
                           ? "선택한 조건에 맞는 발행 지식이 없습니다."
@@ -1438,55 +1466,8 @@ function OperationalWorkspace({
                     )}
                     <div className="op-page-list">
                       {visible.map((page) => (
-                        <article key={page.id}>
-                          <details>
-                            <summary>
-                              <strong>{page.title}</strong>
-                              <Badge>v{page.version}</Badge>
-                              <Badge>
-                                {page.currentRecommendation === true
-                                  ? "현재 권고 대상"
-                                  : page.currentRecommendation === false
-                                    ? "현재 권고 비대상"
-                                    : "상태 미확인"}
-                              </Badge>
-                              {page.reviewOverdue === true && (
-                                <Badge>검토 기한 경과</Badge>
-                              )}
-                              {page.currentRecommendation === false && (
-                                <span>
-                                  {[
-                                    typeof page.lifecycle === "string" &&
-                                      page.lifecycle &&
-                                      page.lifecycle !== "active" &&
-                                      `생애주기: ${page.lifecycle}`,
-                                    typeof page.effectiveFrom === "string" &&
-                                      page.effectiveFrom &&
-                                      `시행일: ${page.effectiveFrom}`,
-                                    typeof page.replacementId === "string" &&
-                                      page.replacementId &&
-                                      "대체 문서 지정됨",
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ") || "비대상 사유 미확인"}
-                                </span>
-                              )}
-                              <span>{page.summary}</span>
-                            </summary>
-                            <Markdown
-                              text={page.content}
-                              readAttachment={readAttachment}
-                            />
-                            <small>
-                              페이지 {page.id} · 현재 조회 버전 {page.version}
-                            </small>
-                            <a
-                              href={documentHref(identity.workspaceId, page.id)}
-                            >
-                              문서 고유 링크 · 편집과 댓글
-                            </a>
-                          </details>
-                        </article>
+                        <PublishedRow key={page.id + ":" + page.version} page={page} api={api}
+                          spaceId={identity.workspaceId} readAttachment={readAttachment} />
                       ))}
                     </div>
                     {filtered.length > 25 && (
@@ -1518,6 +1499,9 @@ function OperationalWorkspace({
                       서버를 호출하지 않습니다.
                     </p>
                   </section>
+                )}
+                {readDocumentOptions && optionsError && (
+                  <p role="status">문서 목록을 불러오지 못했습니다. <Button onClick={() => setOptionsRetry(n => n + 1)}>문서 목록 다시 시도</Button></p>
                 )}
                 {tab === "workflows" && !preview && dataReady && !(location.kind === "document" && (location.version !== undefined || !!location.anchor)) && (
                   <DocumentComposer mode="edit"
@@ -1909,6 +1893,9 @@ function OperationalWorkspace({
                                 ))}
                               </ul>
                             )}
+                            {c.authorityComparisons && (
+                              <AuthorityDetails items={c.authorityComparisons} />
+                            )}
                             {!!c.candidates?.length && (
                               <details>
                                 <summary>
@@ -1969,26 +1956,10 @@ function OperationalWorkspace({
                               )}
                             <RestoreRelationChanges items={c.restoreRelationChanges ?? []} />
                             {c.updates.map((d) => (
-                              <details key={d.id}>
-                                <summary>
-                                  {d.title} · 기준 v{d.baseVersion} → v
-                                  {d.baseVersion + 1}
-                                </summary>
-                                <div className="op-diff">
-                                  <div>
-                                    <h4>현재 발행본</h4>
-                                    <pre>
-                                      {pages.find((p) => p.id === d.id)
-                                        ?.content || "새 페이지"}
-                                    </pre>
-                                  </div>
-                                  <div>
-                                    <h4>변경 제안</h4>
-                                    <pre>{d.content}</pre>
-                                  </div>
-                                </div>
-                                <p>근거: {d.sourceIds.join(", ")}</p>
-                              </details>
+                              <ReviewComparison
+                                key={JSON.stringify([identity.workspaceId, identity.principalId, c.hash, d.id, d.baseVersion])}
+                                api={api} draft={d} latestVersion={pages.find(p => p.id === d.id)?.version}
+                              />
                             ))}
                             {review &&
                               (identity.personalSpace ||
@@ -1996,7 +1967,8 @@ function OperationalWorkspace({
                                 c.proposedBy !== identity.principalId) && (
                                 <div className="op-actions">
                                   <Button
-                                    disabled={busy || c.status !== "pending"}
+                                    disabled={busy || c.status !== "pending" ||
+                                      c.authorityComparisons?.some((item) => item.needsHumanProposal && !item.humanExceptionReason)}
                                     onClick={() =>
                                       perform(async () => {
                                         await api.post(
@@ -2444,5 +2416,91 @@ function OperationalWorkspace({
         </footer>
       </main>
     </ConsoleShell>
+  );
+}
+
+function PublishedRow({
+  page,
+  api,
+  spaceId,
+  readAttachment,
+}: {
+  page: PublishedPage;
+  api: OperationalApi;
+  spaceId: string;
+  readAttachment: (id: string) => Promise<ImagePreview>;
+}) {
+  const [open, setOpen] = useState(false),
+    [body, setBody] = useState(""),
+    [error, setError] = useState("");
+  useEffect(() => {
+    setBody("");
+    setError("");
+    if (!open || page.content !== undefined) return;
+    const controller = new AbortController();
+    void api
+      .request<{ version: { content: string } }>(
+        snapshotPath(page.id, page.version),
+        "GET",
+        undefined,
+        undefined,
+        undefined,
+        controller.signal,
+      )
+      .then((data) => {
+        if (!controller.signal.aborted) setBody(data.version.content);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted)
+          setError(
+            e instanceof Error ? e.message : "본문을 불러오지 못했습니다.",
+          );
+      });
+    return () => controller.abort();
+  }, [open, page.content, page.id, page.version, api]);
+  return (
+    <article>
+      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary>
+          <strong>{page.title}</strong>
+          <Badge>v{page.version}</Badge>
+          <Badge>
+            {page.currentRecommendation === true
+              ? "현재 권고 대상"
+              : page.currentRecommendation === false
+                ? "현재 권고 비대상"
+                : "상태 미확인"}
+          </Badge>
+          {page.reviewOverdue === true && <Badge>검토 기한 경과</Badge>}
+          {page.currentRecommendation === false && (
+            <span>
+              {[
+                typeof page.lifecycle === "string" &&
+                  page.lifecycle &&
+                  page.lifecycle !== "active" &&
+                  `생애주기: ${page.lifecycle}`,
+                typeof page.effectiveFrom === "string" &&
+                  page.effectiveFrom &&
+                  `시행일: ${page.effectiveFrom}`,
+                typeof page.replacementId === "string" &&
+                  page.replacementId &&
+                  "대체 문서 지정됨",
+              ]
+                .filter(Boolean)
+                .join(" · ") || "비대상 사유 미확인"}
+            </span>
+          )}
+          <span>{page.summary}</span>
+        </summary>
+        {error && <p role="alert">{error}</p>}
+        <Markdown text={page.content ?? body} readAttachment={readAttachment} />
+        <small>
+          페이지 {page.id} · 현재 조회 버전 {page.version}
+        </small>
+        <a href={documentHref(spaceId, page.id)}>
+          문서 고유 링크 · 편집과 댓글
+        </a>
+      </details>
+    </article>
   );
 }

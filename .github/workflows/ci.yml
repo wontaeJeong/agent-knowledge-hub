@@ -30,6 +30,9 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
+      - name: Audit locked production dependencies
+        if: runner.os == 'Linux'
+        run: bun audit --production --audit-level=moderate
       - run: bun run check
       - name: Start a native PostgreSQL instance for host imports
         if: runner.os == 'macOS' || runner.os == 'Windows'
@@ -54,6 +57,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  server-image:
+    uses: ./.github/workflows/server-image.yml
+
   container:
     name: Docker build and HTTP smoke
     runs-on: ubuntu-latest
@@ -72,8 +78,6 @@ jobs:
         run: docker compose up --build --wait --wait-timeout 90
       - name: Verify container HTTP responses
         run: bun scripts/smoke.mjs "http://$(docker compose port agent-knowledge-hub 8080)"
-      - name: Verify production server image and migrations
-        run: bash scripts/server-image/smoke.sh
       - name: Container diagnostics
         if: always()
         run: docker compose logs --no-color
@@ -113,6 +117,12 @@ jobs:
         run: |
           kubectl version --client
           bun scripts/k8s/test.mjs
+      - name: Verify database roles on fresh and existing PostgreSQL
+        run: bash scripts/k8s/database-roles-smoke.sh
+      - name: Rehearse encrypted restore on two isolated PostgreSQL clusters
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          bash scripts/k8s/rehearse-release-restore.sh
       - name: Build reviewed synthetic STG/PROD overlays (never apply to cluster)
         run: |
           bun scripts/k8s/prepare-site.mjs deploy/fixtures/site-ci-stg.json
@@ -127,7 +137,7 @@ jobs:
   check:
     name: check
     if: always()
-    needs: [verify, container, server, k8s]
+    needs: [verify, container, server, k8s, server-image]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -136,5 +146,6 @@ jobs:
           VERIFY_RESULT: ${{ needs.verify.result }}
           CONTAINER_RESULT: ${{ needs.container.result }}
           SERVER_RESULT: ${{ needs.server.result }}
+          IMAGE_RESULT: ${{ needs.server-image.result }}
           K8S_RESULT: ${{ needs.k8s.result }}
-        run: test "$VERIFY_RESULT" = success && test "$CONTAINER_RESULT" = success && test "$SERVER_RESULT" = success && test "$K8S_RESULT" = success
+        run: test "$VERIFY_RESULT" = success && test "$CONTAINER_RESULT" = success && test "$SERVER_RESULT" = success && test "$K8S_RESULT" = success && test "$IMAGE_RESULT" = success

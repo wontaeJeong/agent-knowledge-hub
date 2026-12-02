@@ -433,3 +433,43 @@ test("source correction impact disappears when the replacement's current ACL is 
     await f.pool.end();
   }
 });
+
+test("an independent proposal during a model call preserves the completed ingest", async () => {
+  const f = await setup();
+  try {
+    let calls = 0;
+    const runtime = new RuntimeService(f.pool, async () => {
+      calls++;
+      await f.runtime.core.propose(f.actor, [{
+        ...update, id: "onboarding-handbook", scope: "team", title: "입사 안내",
+        content: "입사 시 확인할 사항", baseVersion: 0,
+      }], [source.id]);
+      return { updates: [update], candidates: [candidate] };
+    });
+    const result = await runtime.ingest(f.actor, [source.id], "model");
+    const proposals = await runtime.changesets(f.ctx);
+    expect(proposals).toHaveLength(2);
+    expect(proposals.find((b) => b.id === result.id)?.updates[0].id).toBe("topic");
+    expect(calls).toBe(1);
+  } finally {
+    await f.pool.end();
+  }
+});
+
+test("independent structural ingests publish once per changeset in a shared workspace", async () => {
+  const f = await setup();
+  try {
+    const operations = { ...source, id: "handover", targetPageId: "onboarding", title: "인수인계", content: "## 지식: 인수인계\n당번은 점검 일지를 확인한다." };
+    await f.runtime.core.registerSource(f.actor, operations, ["editor", "reviewer", "reader"]);
+    const proposals = await Promise.all([source.id, operations.id].map((id) =>
+      f.runtime.ingest(f.actor, [id], "offline")));
+    for (const b of proposals) {
+      await f.runtime.core.approve(f.ctx, b.id, b.hash);
+      await f.runtime.core.publish(f.ctx, b.id, b.hash, b.id);
+      await f.runtime.core.publish(f.ctx, b.id, b.hash, b.id);
+    }
+    expect((await f.pool.query("SELECT 1 FROM publications WHERE workspace_id=$1", [f.workspaceId])).rowCount).toBe(2);
+  } finally {
+    await f.pool.end();
+  }
+});

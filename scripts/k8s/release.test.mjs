@@ -39,7 +39,7 @@ test("migration uses the exact application image and explicit owner bootstrap co
   );
   assert.deepEqual(
     container.env.find((e) => e.name === "DATABASE_URL").valueFrom.secretKeyRef,
-    { name: "knowledge-secrets", key: "DATABASE_URL" },
+    { name: "knowledge-migration-secret", key: "DATABASE_URL" },
   );
   assert.equal(
     container.env.some((e) => /LLM|BACKUP|AUDIT|PASSWORD/.test(e.name)),

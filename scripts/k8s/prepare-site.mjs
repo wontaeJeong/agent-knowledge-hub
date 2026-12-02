@@ -1,3 +1,4 @@
+import { promotionPolicy } from "./promotion-evidence.mjs";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isIP } from "node:net";
@@ -12,7 +13,7 @@ const topKeys = new Set([
   "oidcIssuer", "oidcClientId", "oidcGroupRoles", "appImage", "postgresImage",
   "ingressController", "oidcEgressCidrs", "modelEgress",
   "quota", "dbStorageClass",
-  "modelTransmissionDestinations", "modelDestinationId",
+  "modelTransmissionDestinations", "modelDestinationId", "promotionPolicy",
 ]);
 
 function requireField(condition, message) {
@@ -93,6 +94,7 @@ export function validateSiteConfig(config) {
       Object.keys(entry).sort().join(",") === "cidr,port" &&
       cidr(entry.cidr) && Number.isInteger(entry.port) &&
       entry.port >= 1 && entry.port <= 65535), "MODEL_EGRESS_INVALID");
+  promotionPolicy(config.promotionPolicy);
   const quota = config.quota;
   requireField(object(quota) &&
     Object.keys(quota).sort().join(",") ===
@@ -170,6 +172,7 @@ export function siteFiles(input) {
     "      - " + JSON.stringify("APP_ORIGIN=https://" + config.appHost),
     "      - " + JSON.stringify("OIDC_ISSUER=" + config.oidcIssuer),
     "      - " + JSON.stringify("OIDC_CLIENT_ID=" + config.oidcClientId),
+    "      - " + JSON.stringify("AKH_PROMOTION_POLICY=" + JSON.stringify(promotionPolicy(config.promotionPolicy))),
     "      - " + JSON.stringify("OIDC_GROUP_ROLES=" + JSON.stringify(config.oidcGroupRoles)),
     "      - " + JSON.stringify("AKH_MODEL_DESTINATIONS_JSON=" + JSON.stringify(config.modelTransmissionDestinations ?? [])),
     ...(config.modelDestinationId ? ["      - " + JSON.stringify("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID=" + config.modelDestinationId)] : []),

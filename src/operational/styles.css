@@ -370,6 +370,15 @@
 .op-review-rejection { flex: 1 1 100%; min-width: 0; max-width: 48rem; }
 .op-review-rejection label { display: block; }
 .op-review-rejection textarea { display: block; width: 100%; min-height: 6rem; margin: .5rem 0; resize: vertical; }
+.op-replacement {
+  padding-inline-start: 1rem;
+  border-inline-start: 3px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.op-replacement a {
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
 .op-document-reader nav ol {
   display: flex;
   flex-wrap: wrap;

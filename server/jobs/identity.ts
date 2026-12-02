@@ -1,3 +1,4 @@
+import { identityUnavailable } from "../identity/availability";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -148,7 +149,9 @@ export class RuntimeIdentityAuthority {
         throw Error("UNAUTHENTICATED");
       await this.parent(this.pool, { ...binding, snapshot });
       return snapshot;
-    } catch {
+    } catch (error) {
+      if (identityUnavailable(error))
+        throw Error("AUTH_BACKEND_UNAVAILABLE", { cause: error });
       // Same fail-closed semantics as authenticate: never resurrect this session.
       await this.pool.query(
         "DELETE FROM runtime_sessions WHERE id=$1 AND principal_id=$2",

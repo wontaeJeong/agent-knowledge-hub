@@ -142,3 +142,17 @@
 평가 정답에는 `expectedAnswer`, `alternatives`, `requiresCitation`과 명시적인 불리언 `expectedAbstained`가 필요하다. 답변과 보류 여부가 모두 정답일 때만 성공으로 세며 실제 보류 건수와 보류 판정 불일치를 따로 기록한다. 제공자가 응답 일부만 성공적으로 계측한 후 오류·시간초과가 나면 확인된 비용/토큰 소계와 측정 호출 수를 보존하되 최종 총액은 미확인으로 남긴다.
 
 단계 입력 봉인에는 원본·페이지 전체 메타데이터뿐 아니라 검사한 `wiki/SCHEMA.md` 본문도 포함한다. 검사한 규칙 문자열을 해당 모델 요청에 그대로 전달하고 그 해시를 기록한다. 캡처한 실제 입력이나 현재 envelope가 달라지면 모델 호출 전에 실패한다.
+
+### 업무·호스트별 독립 판정 실행
+
+승인된 환경의 실행 담당자는 기존 서버 진입점 `runPolicyBoundExperiment`에 `pilotProtocol`을 제공한다. 모델·인증된 편집자·검토자를 대조하고, 첫 편입 전에 과제와 정답의 SHA-256, 모델·예산·반복 수, 판정자와 표본 기준을 기록한다. 앱의 전체 커밋과 데이터셋 버전을 config에 넣고 정답 파일에 결재 기록 식별자를 넣는다. 호스트 이름·배포 버전·업무·실행 환경마다 실행을 새로 등록한다. 실제 결재와 서명자 신원 확인은 조직의 승인 기록에서 수행한다.
+
+| 프로토콜 필드 | 사전에 고정할 내용 |
+|---|---|
+| host, hostVersion, environment, domain | 실행에 사용한 클라이언트, 배포 버전, 승인 환경과 독립 과제의 업무 범위 |
+| approvalRef, judge | 평가 기준 사전 결재 기록과 편집·발행 검토에 참여하지 않은 판정자의 식별자 |
+| minAssignedPerCondition, minSupportRate, minTaskGain, maxCost | 조건당 최소 배정 수, 유지 위키의 최소 근거 지지율, 두 대조군 중 높은 후속 성공률 대비 최소 개선폭, 유지·질문을 포함한 총비용 상한 |
+
+결과 JSON과 판정표는 승인된 내부 저장소에 보관한다. 판정표 최상위에 `runHash`(실행 JSON을 파싱한 값의 `pilotDigest`), `judge`, `reviewedAt`, `rows`를 적는다. 각 완료 과제의 taskId·stage·repeat·condition을 복사한다. 판정자는 답변 결론·조건에 대한 이유(reason), 후속 실제 작업 기록(evidenceRef), 의미 지지(supported/unsupported/uncertain/appropriate-abstention), 실제 작업 결과(success/failure/unmeasured)를 각각 support와 downstream에 기록한다. citations에는 답변에서 판정의 근거로 삼은 정확한 sourceId·version·quote를 적는다. 적절한 보류는 예상 보류와 대조한다. 더 세밀한 주장별 판단과 이견은 연결된 작업 기록에 남긴다.
+
+`bun scripts/evaluation/pilot.mjs RUN.json BALLOT.json`은 로컬에서 세 조건의 전체 배정·완료·판정·후속 성공·안전 실패와 비용을 대조한다. 누락된 작업, 안전 실패, 미측정 비용은 기준 통과를 막는다. 다른 호스트 결과는 같은 과제·권한·버전·예산인지 확인한 뒤 호스트별로 병기한다. 이 도구는 외부 전송과 조직 인증을 수행하지 않는다. 정답, 원본, 판정표와 내부 업무 기록을 공개 PR에 첨부하지 않는다. 합성 HTTP·커넥터 시험 및 수치 기준 통과만으로 실제 업무 효과를 승인하지 않는다.
