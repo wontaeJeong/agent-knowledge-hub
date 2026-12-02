@@ -1323,7 +1323,6 @@ function OperationalWorkspace({
                       key={identity.principalId}
                       api={api}
                       identity={identity}
-                      members={members}
                       onExpired={clearProtected}
                       onReview={() => {
                         navigate("review");

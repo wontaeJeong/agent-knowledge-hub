@@ -120,6 +120,7 @@ export interface ImportRunView {
   changeSet: { id: string; hash: string } | null;
 }
 export interface ImportView {
+  disclosureReaders?: string[];
   id: string;
   title: string;
   revision: number;
