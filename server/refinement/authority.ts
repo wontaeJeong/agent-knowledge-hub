@@ -27,7 +27,9 @@ type SourceRank = {
 export type AuthorityComparison = AuthorityPolicy & {
   pageId: string;
   baseVersion: number;
-  baseline: SourceRank[];
+  baseline: (SourceRank & {
+    binding: "publication-snapshot" | "current-reference";
+  })[];
   proposed: SourceRank[];
   needsHumanProposal: boolean;
   humanExceptionReason?: string;
@@ -100,27 +102,37 @@ export async function authorityComparisons(
     const publication = state.knowledge?.batches.find(
       (b) => b.id === version.batchId,
     );
-    const baselineSources = new Map(state.sources.map((s) => [s.id, s]));
-    for (const snapshot of publication?.snapshots ?? [])
-      baselineSources.set(snapshot.id, snapshot);
-    const roots = (
-      sources: Iterable<(typeof state.sources)[number]>,
-      ids: Set<string>,
-    ) =>
-      [...sources]
-        .filter((s) => ids.has(s.id))
-        .map((s) => ({ id: s.id, version: fingerprint(s) }));
-    const baseline = await classifyAuthority(
+    const snapshots = new Map(
+      (publication?.snapshots ?? []).map((s) => [s.id, fingerprint(s)]),
+    );
+    const publishedEnvelope = (
+      publication as
+        { inputEnvelope?: { sources?: Record<string, string> } } | undefined
+    )?.inputEnvelope?.sources;
+    for (const [id, hash] of Object.entries(publishedEnvelope ?? {}))
+      if (!snapshots.has(id)) snapshots.set(id, hash);
+    const roots = state.sources
+      .filter((s) => baselineIds.has(s.id) || proposedIds.has(s.id))
+      .map((s) => ({ id: s.id, version: fingerprint(s) }));
+    const baselineRanks = await classifyAuthority(
       db,
       workspace,
       rule,
-      roots(baselineSources.values(), baselineIds),
+      roots
+        .filter((s) => baselineIds.has(s.id))
+        .map((s) => ({ id: s.id, version: snapshots.get(s.id) ?? s.version })),
     );
+    const baseline = baselineRanks.map((s) => ({
+      ...s,
+      binding: snapshots.has(s.id)
+        ? ("publication-snapshot" as const)
+        : ("current-reference" as const),
+    }));
     const proposed = await classifyAuthority(
       db,
       workspace,
       rule,
-      roots(state.sources, proposedIds),
+      roots.filter((s) => proposedIds.has(s.id)),
     );
     const rank = (e: SourceRank) =>
       e.evidenceClass === "unclassified"
@@ -128,7 +140,9 @@ export async function authorityComparisons(
         : rule.classes.indexOf(e.evidenceClass);
     const prior = Math.min(
       rule.classes.length,
-      ...baseline.map(rank),
+      // The current grade does not establish the grade when a legacy document
+      // was published. Only top-ranked evidence can pass without a human exception.
+      ...baseline.map((s) => (s.binding === "current-reference" ? 0 : rank(s))),
       ...(p.status === "공식 기준"
         ? [rule.classes.indexOf("official-policy")]
         : []),

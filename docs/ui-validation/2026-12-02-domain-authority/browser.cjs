@@ -106,6 +106,7 @@ const path = require("node:path"),
                         id: "standard",
                         version: "a".repeat(64),
                         evidenceClass: "official-policy",
+                        binding: "current-reference",
                       },
                     ],
                     proposed: [
@@ -149,7 +150,7 @@ const path = require("node:path"),
         exact: false,
       });
       await comparison.click();
-      const reason = page.getByText("기준보다 낮은 등급의 근거입니다.", {
+      const reason = page.getByText("발행 당시 판본을 확인할 수 없어", {
         exact: false,
       });
       await reason.scrollIntoViewIfNeeded();

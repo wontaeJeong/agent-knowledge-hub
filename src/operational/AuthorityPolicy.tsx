@@ -21,6 +21,7 @@ type Source = {
   id: string;
   version: string;
   evidenceClass: keyof typeof names;
+  binding?: "publication-snapshot" | "current-reference";
 };
 export type AuthorityComparison = Policy & {
   pageId: string;
@@ -76,6 +77,10 @@ export function AuthorityDetails({ items }: { items: AuthorityComparison[] }) {
                   <li key={s.id}>
                     {s.id} · {names[s.evidenceClass]} ·{" "}
                     <code>{s.version.slice(0, 12)}</code>
+                    {s.binding === "publication-snapshot" &&
+                      " · 발행 당시 고정된 원본"}
+                    {s.binding === "current-reference" &&
+                      " · 현재 원본 등급, 발행 당시 판본 미확인"}
                   </li>
                 ))}
               </ul>
@@ -86,9 +91,11 @@ export function AuthorityDetails({ items }: { items: AuthorityComparison[] }) {
           )}
           {item.needsHumanProposal && !item.humanExceptionReason && (
             <p>
-              기준보다 낮은 등급의 근거입니다. 반증을 반려 사유에 기록하세요.
-              예외가 필요하면 근거를 첨부한 사람의 수정 제안을 독립 검토에
-              제출하세요.
+              {item.baseline.some((s) => s.binding === "current-reference")
+                ? "발행 당시 판본을 확인할 수 없어 최상위 이외의 근거에는 별도 검토가 필요합니다."
+                : "기준보다 낮은 등급의 근거입니다."}{" "}
+              반증을 반려 사유에 기록하세요. 예외가 필요하면 근거를 첨부한
+              사람의 수정 제안을 독립 검토에 제출하세요.
             </p>
           )}
         </details>

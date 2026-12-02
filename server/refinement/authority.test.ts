@@ -371,7 +371,13 @@ test("classifies each source hash at the requested policy revision and compares 
       (await runtime.changeset(f.ctx, proposal.id)).authorityComparisons,
     ).toMatchObject([
       {
-        baseline: [{ ...v1, evidenceClass: "official-policy" }],
+        baseline: [
+          {
+            ...v1,
+            evidenceClass: "official-policy",
+            binding: "publication-snapshot",
+          },
+        ],
         proposed: [{ ...v2, evidenceClass: "opinion" }],
         needsHumanProposal: true,
       },
@@ -379,6 +385,72 @@ test("classifies each source hash at the requested policy revision and compares 
     await expect(
       runtime.core.approve(f.ctx, proposal.id, proposal.hash),
     ).rejects.toThrow("AUTHORITY_REVIEW_REQUIRED");
+  } finally {
+    await f.pool.end();
+  }
+});
+
+test("a legacy baseline with no snapshot cannot inherit a weaker current source grade as historical proof", async () => {
+  const f = await fixture();
+  try {
+    await adoptFixture(f.pool, f.workspaceId);
+    const service = new RefinementService(f.pool, authorizeInTransaction);
+    const runtime = new RuntimeService(f.pool);
+    const policy = {
+      pageId: page.id,
+      version: 1,
+      classes: [...authorityClasses],
+      exceptionRule: "조건과 판본을 검토한다.",
+    };
+    await service.authorityPolicy(
+      f.ctx,
+      {
+        ...policy,
+        expectedRevision: 0,
+        source: {
+          id: source.id,
+          version: digest(source),
+          evidenceClass: "official-policy",
+        },
+      },
+      true,
+    );
+    const currentSource = { ...source, content: "후속 회의에서 기록한 의견" };
+    await f.pool.query(
+      "UPDATE sources SET data=$3 WHERE workspace_id=$1 AND id=$2",
+      [f.workspaceId, source.id, currentSource],
+    );
+    const weak = {
+      id: source.id,
+      version: digest(currentSource),
+      evidenceClass: "opinion",
+    };
+    await service.authorityPolicy(
+      f.ctx,
+      { ...policy, expectedRevision: 1, source: weak },
+      true,
+    );
+    const proposal = await propose(
+      f.pool,
+      f.editor,
+      [{ ...draftOf(page), content: "후속 의견에 맞춰 기존 기준 변경" }],
+      [source.id],
+      { mode: "model" },
+    );
+    const result = await runtime.changeset(f.ctx, proposal.id);
+    expect(result.authorityComparisons).toMatchObject([
+      {
+        baseline: [{ ...weak, binding: "current-reference" }],
+        proposed: [weak],
+        needsHumanProposal: true,
+      },
+    ]);
+    await expect(
+      runtime.core.approve(f.ctx, proposal.id, proposal.hash),
+    ).rejects.toThrow("AUTHORITY_REVIEW_REQUIRED");
+    expect(
+      (await runtime.core.readPage(f.reader, page.id)).version.number,
+    ).toBe(1);
   } finally {
     await f.pool.end();
   }
