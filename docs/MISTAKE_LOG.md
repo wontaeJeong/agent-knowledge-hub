@@ -143,6 +143,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 상태: 같은 최종 wave 내 수정/로컬 검증 완료, 새 source-bound 증거·실패 로그·hash/cleanup을 기록했다. backend 변경이 없어 native50+130은 carry다. 독립 재검토/원격 CI/병합과 기존 운영·접근성·scale·품질 후속은 별도이며 검증 완료로 승격하지 않는다.
 
 
+### 2026-12-02 — 검토 제안과 고정 기준 버전 본문 비교 (릴리즈 19)
+
+기존 비교는 기준 v1이어도 목록의 v3 본문을 읽었고 빈 문자열을 신규 문서로 취급했다. 4개 운영 화면 회귀에서 재현했다. 현재 권한으로 확인한 고정 버전을 사용한 후 4개와 기존 회귀를 통과했다.
+
 ### 2026-11-17 — C6 최종 리뷰의 목록 단절·템플릿 fence와 실제 keyboard blur
 
 - F1 실제 probe는 승인/숨은25행 뒤의 유효한 이전 요청이 목록에서 영구 누락됨을 확인했다. F2는 completed workspace receipt 뒤 bare template 본문이 저장·목록에 재노출됨을 확인했다. 기존 exact-resume/erasure 회귀는 누적 목록과 template 쓰기 경계를 포함하지 않았다.

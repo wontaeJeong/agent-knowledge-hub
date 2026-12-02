@@ -177,6 +177,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 실제 Chromium은 disabled Next→body blur로 포커스 복구 실패를 드러냈다. DOM 회귀로 재현하고 새 outside focus/pointer/window blur/pagehide 의도만 취소하는 경계로 수정했다. 임의 readiness sleep을 넣지 않았다. 최종 검증/소스/runtime/cleanup은 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 명시한다.
 - North Star의 독립 검토→발행 순환 도달성과 삭제 후 재유입 금지를 개선한다. 승인/사실/독립 증거/성능 효과는 구분하며 251/North Star는 그대로다. 운영 IdP/OS IME/대규모 DB hash 비용/전체 접근성/품질 인수는 미검증, scoped re-review·최종 CI/병합은 controller 소유다.
 
+## 2026-12-02 검토 제안과 고정 기준 버전 본문 비교 (릴리즈 19)
+
+릴리즈 19, REV-006. 검토 화면은 변경을 펼칠 때 제안이 참조한 문서 버전을 현재 권한으로 읽고, 그 판본만 제안과 비교한다. 이후 발행본 번호는 별도로 표시한다. 기준 0, 빈 본문, 조회 거절을 구분한다. 포커스 복귀·주기적 재검사에서 읽지 못하면 비교 본문을 숨긴다. App·ReviewComparison과 PreviewApi 경로를 연결했다. 인증 경로의 v1/v3·빈 본문·신규·철회 회귀 4개, npm test 576+48, 요구사항 검사와 build를 통과했다. Chromium은 합성 API를 사용했고 실제 조직 데이터와 OIDC 인수는 남아 있다.
+
 ## 2026-11-17 #49 C6 — 리뷰 수정 2차 (I2 등록된 사본 삭제)
 
 - UXC-04 / EDT-001~003/006, REV-001~009, UX-002와 기존 삭제·ACL 불변식 범위다. 이전230 native는 private 사본까지만 확인했으며 등록된 사본 source/batch까지의 삭제를 입증하지 못했다. 정본 disclosure.source_id를 기존 closure에 연결했다.

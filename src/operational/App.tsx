@@ -1,3 +1,4 @@
+import { ReviewComparison } from "./ReviewComparison";
 import { Home } from "./convenience/Home";
 import { MyTasks } from "./convenience/MyTasks";
 import { DocumentComposer } from "./convenience/DocumentComposer";
@@ -1963,26 +1964,10 @@ function OperationalWorkspace({
                               )}
                             <RestoreRelationChanges items={c.restoreRelationChanges ?? []} />
                             {c.updates.map((d) => (
-                              <details key={d.id}>
-                                <summary>
-                                  {d.title} · 기준 v{d.baseVersion} → v
-                                  {d.baseVersion + 1}
-                                </summary>
-                                <div className="op-diff">
-                                  <div>
-                                    <h4>현재 발행본</h4>
-                                    <pre>
-                                      {pages.find((p) => p.id === d.id)
-                                        ?.content || "새 페이지"}
-                                    </pre>
-                                  </div>
-                                  <div>
-                                    <h4>변경 제안</h4>
-                                    <pre>{d.content}</pre>
-                                  </div>
-                                </div>
-                                <p>근거: {d.sourceIds.join(", ")}</p>
-                              </details>
+                              <ReviewComparison
+                                key={JSON.stringify([identity.workspaceId, identity.principalId, c.hash, d.id, d.baseVersion])}
+                                api={api} draft={d} latestVersion={pages.find(p => p.id === d.id)?.version}
+                              />
                             ))}
                             {review &&
                               (identity.personalSpace ||
