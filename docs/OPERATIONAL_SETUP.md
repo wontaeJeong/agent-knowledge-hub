@@ -174,6 +174,16 @@ docker run --rm --network "$APPROVED_DB_NETWORK" -e DATABASE_URL "$PREVIOUS_IMAG
 
 통과하면 변경 승인을 받고 해당 digest로 복귀한 뒤 ready 및 실제 업무 읽기를 재검증한다. 실패 시 현재 DB의 원장 수정·역이관을 중단하고 검증 사본을 별도 클러스터로 복원한다. 실제 복구는 승인 후 `--retain-quarantined`와 `CONFIRM_RETAIN_ISOLATED_RESTORE=KEEP_QUARANTINED_FOR_CURRENT_POLICY`를 함께 공급한다. 남은 격리 DB와 파일의 위치를 운영자가 인계받는다. 새 독립 현재 정책의 소유권·그룹·허용 원본, 삭제·보관 제약을 `scripts/k8s/operations-current-policy.mts`의 seal → preview → import-policy → 검토한 release 순서로 이관한다. 기존 세션을 재사용하지 않는다. 권한별 읽기·거부, 삭제 파일 부재와 새 로그인을 확인한 뒤 트래픽 재개를 승인한다. 보존한 복원 환경의 폐기는 확인된 DB·파일 이름으로 별도 승인한다.
 
+## DB 밖에서 준비 상태와 알림 전달 감시
+
+앱·DB와 다른 장애 영역의 단일 감독 프로세스에서 아래 명령을 실행한다. `APP_ORIGIN`은 사이트의 HTTPS 원점, `AKH_METRICS_TOKEN`은 조회 전용 토큰, `AKH_ALERT_RELAY_URL`·`AKH_ALERT_ALLOWED_ORIGINS`·`AKH_ALERT_RELAY_TOKEN`은 승인된 독립 수신처다. `AKH_EXTERNAL_MONITOR_STATE`는 서비스 계정만 쓸 수 있는 영속 디렉터리의 사이트별 절대 파일 경로로 설정한다.
+
+```sh
+node --import tsx scripts/k8s/external-monitor.mjs
+```
+
+기본 검사 주기는 30초, 통계·알림 허용 지연은 180초다. 사이트 목표에 따라 `AKH_EXTERNAL_MONITOR_INTERVAL_MS`와 `AKH_EXTERNAL_MONITOR_MAX_AGE_SECONDS`를 설정한다. 감시 프로세스는 DB에 연결하지 않고 HTTP 준비 응답과 보호된 지표를 확인한다. 실패 및 복구 전이는 독립 relay가 받으며 같은 이벤트 ID를 중복 제거해야 한다. 감시 프로세스 자체의 종료·전송 실패 로그도 외부 감독 대상이다. 사내 환경에서는 수신 시각·복구 시각과 실제 담당자 수신 기록을 남긴다.
+
 ## 제한의 보고
 
 원래 251개 기준별 남은 구현 작업·검증 사례·외부/소프트웨어 차단은 [operational-backlog.json](requirements/operational-backlog.json)에 있다. 각 행의 수용 기준은 원문과 같으며 전체 상태는 open이다. 이 작업표의 존재도 구현·인수 완료가 아니다.
