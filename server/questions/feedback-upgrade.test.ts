@@ -9,7 +9,7 @@ test("existing feedback work survives the additive migration and released insert
       .query(`DROP TRIGGER question_feedback_on_publication ON publications;
       DROP FUNCTION notify_feedback_publication();
       ALTER TABLE question_feedback_work DROP COLUMN assignee_id,DROP COLUMN batch_id,DROP COLUMN reason;
-      DELETE FROM schema_migrations WHERE version=149`);
+      DELETE FROM schema_migrations WHERE version=150`);
     await f.pool.query(
       "INSERT INTO question_feedback(workspace_id,id,principal_id,nonce,request_hash,answer_id,answer_version,category,reason,evidence,input_envelope) VALUES($1,'f','reader','n','h','a',1,'incorrect','r','{}','{}')",
       [f.workspaceId],

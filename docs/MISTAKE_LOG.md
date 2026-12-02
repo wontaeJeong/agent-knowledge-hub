@@ -1312,3 +1312,5 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 맥락·영향: QNA-008 독립 리뷰에서 미이관 독자의 조회용 분류 권한으로 처리 경로가 열리고, 검토자 자격 철회가 기존 배정에 반영되지 않는 문제를 발견했다. 전체 답변 지문을 재사용해 다른 발행 후 처리가 막혔고 충돌 제안은 교체할 수 없었다.
 - 조치: 이관 여부에 맞는 처리 권한과 현재 담당·검토 자격을 확인한다. 기존 신고의 원래 독자 및 고정 버전·원본의 현재 권한을 검사하고 충돌·기각된 제안의 대체를 허용한다.
 - 검증: 수정 전 PostgreSQL/HTTP 인수 시험으로 각 실패를 재현했다. 수정 후 legacy-compatibility, feedback-routing, questions/service 3파일 30건이 통과했다.
+
+- 통합 확인: 열려 있는 #86의 마이그레이션 149와 초기 번호가 겹쳐 본 PR을 150으로 이동했다. 체크섬 충돌을 피하도록 열린 PR의 SQL 변경까지 대조했다.
