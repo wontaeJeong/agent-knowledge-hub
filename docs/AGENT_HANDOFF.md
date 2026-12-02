@@ -1,5 +1,13 @@
 # 에이전트 인계
 
+## 2026-12-02 릴리스 04 · DB 역할 분리
+
+OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
+
+## 2026-12-02 릴리즈 검토 07 · 고정 인용과 위키 점검
+
+CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료된 Lint 0건·복수 건을 표시한다. `src/operational/App.tsx`의 쓰기 후 갱신과 결과 읽기를 분리하고 React StrictMode에서도 작업 대기가 동작하게 했다. `read-results.test.tsx`가 인증된 두 경로와 지속 작업 응답을 검증한다. Node 24에서 npm test(575+48), 요구사항 251개 검사, build를 통과했다. [1440px·390px Chromium 합성 자료](ui-validation/2026-12-02-release-read-results). 모델 품질과 운영 인수는 별도다.
+
 ## 2026-11-18 C12 연결 인수
 
 관련 범위는 UXC-01~10과 공통 탐색, [설계의 기존 요구사항 매핑](superpowers/specs/2026-11-16-essential-convenience-design.md)이다. C12는 사용자에게 노출되는 경로를 수정하지 않았다. 변경 파일은 현재 현황, 이 인계, 실수 기록, 요구사항 README, 편의 기능 계획·설계와 `ui-validation/2026-11-18-convenience-acceptance`의 하네스·결과·화면이다.
@@ -38,6 +46,12 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. 빠른 검색의 원문과 전달 r
 
 - 원래 두 독립 probe를 전후 실행해 거부 후 요청 순서 및 이름·현재 revision·경쟁 revision의 조합값을 확인했다. 정식 결합 회귀 3건 RED→GREEN, 검색 포함 집중 6파일 99개, 프런트엔드 567개와 PostgreSQL 15파일 150개 통과. 조합 중 401·403·404와 다른 사용자·공간의 늦은 응답도 확인했다.
 - Chromium 네 조건에서 실제 루프백 런타임이 저장 요청의 불일치 Origin을 403으로 거부했다. 명시적 재조회 전까지 빈 검색과 폼 재표시가 없었다. 네이티브 input.value와 합성 composition 이벤트를 사용해 같은 revision 이름 복원과 실제 경쟁 변경 후 검색 조건 충돌을 확인했다. [화면 및 실행 근거](ui-validation/2026-11-18-saved-views/README.md)
+
+## 2026-12-02 릴리즈 11 편입 충돌
+
+REV-006, KNO-007의 근거 보호 관련 경로. `server/runtime/knowledge.ts`에서 모델 전송 입력 계보·결정·반려·원본 정정·보호 상태와 제안 대상 버전을 검사한다. 구조 편입은 실제로 읽은 기존 대상·링크·원본을 고정한다. `server/publication.ts`는 제안 트랜잭션 안의 같은 상태로 계보와 기준 버전을 검사한다. 전체 상태 해시 계약을 사용하는 다른 제안 경로는 계속 기존 검사를 수행한다.
+
+PostgreSQL 16에서 `runtime/lineage` 포함 7파일 148건 통과. 별도 제안이 모델 호출 중 생성돼도 호출 1회로 편입했고, 무관한 구조 편입 둘이 각각 1회 발행됐다. 권한 철회·고정 입력 변경·보호 문서·반려와 버전 발행 회귀 및 Node 24 `npm run check` 통과. 실제 모델과 파일럿 충돌 빈도는 미측정이다.
 
 ## 2026-11-18 C11 독립 리뷰 2차 수정
 
@@ -162,6 +176,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 새 backend/frontend의 actual 네 조건52PNG exit0. bare preview Overview와 native API0, 실제 기본 Home 공간 선택 후 Home 유지/운영 aggregate 요청0, 기존25항목·continuation·정확한 resume·ACL·위젯 outage·keyboard를 확인했다. 새 production fingerprint `ec5dfbbab8d29cc2e4bdb90e12960f1da6442451c264440cd116279ff071eb76`, source-manifest SHA `ba2756b38dcf59f1dd2353c411b0eae6569516da010c46dfebf7ed53b331e7fd`; [현재 증거](ui-validation/2026-11-17-personal-home/README.md).
 - 소유 DB/profile/orphan0·4394/5194 해제·parentPG 생존을 다시 확인했다. 기존 실패 증거와 이전 manifest는 보존한다. I1 수정 local 검증이며 controller re-review/PR72 exact-head CI/병합은 대기다. North Star/251기준/기존 운영·모델·접근성·digest 비용 한계는 그대로다.
 
+## 2026-12-02 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
+
+EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·PostgreSQL 16 시험 호스트를 재사용했다. 동일한 문서에 반복 제목, 표, 코드, 내부 문서 링크, 합성 PNG를 넣고 두 번씩 편집·독립 승인·발행·내보내기·가져오기·재승인·재발행했다. 각 회차에 저장 본문, Markdown 구문, 실제 링크 대상, 첨부 바이트, 고정 버전과 작성 제안자·발행자를 대조했다. 저장소 왕복 시험 11개, npm test 572+48, 요구사항 251개, 서버 타입 검사와 build를 통과했다. 서버 제품·UI 변경은 없다. 실제 조직 자료·브라우저 보조기기·운영 배포는 이 시험 범위 밖이다.
+
 ## 2026-11-17 #49 C4 — 개인 홈·내 작업
 
 - 로컬 feature commit `cb0d42f2e8ffcd7a115db3b3e3b505a9efa94fdb`; 독립 review/CI/merge는 대기다.
@@ -196,6 +214,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 변경: server/operations/erasure.ts, server/retention/inventory.ts, server/workflows/{service,manual-disclosure}.ts와 new-document/lineage-closure/erasure 회귀. 실제 제출/발행 descendant source·batch·version redaction, private 양쪽 삭제·template 갱신·hold·복구·spoof를 검사했다.
 - 최종 코드 검증: native15파일239, 단1회 fullcheck421/48/16/41/251/types/build/smoke 각각 exit0. 마지막 backend 변경 뒤 새 runtime의4조건 capture 및17제품/3harness/41artifact manifest를 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 확정했다. 기존 Vite chunk 경고와 운영/OS IME/품질 인수 한계는 유지한다.
 - North Star의 근거·파생 지식 삭제와 접근 상한을 보존하며 승인/독립 증거/성과는 구분한다. I1/I3/I4와 M3 예외는 유지, M1/M2 부채는 controller 최종 triage 대상이다. 재검토·새 head CI·PR71 병합은 controller가 수행한다.
+
+## 2026-12-02 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
+
+릴리즈 20, 원본 편입(CORE-002). ImportWorkbench는 업로드 시작 시 메모와 파일 선택의 수정 횟수를 각각 고정한다. 완료 시 그대로인 입력만 지우고 전송 도중 새로 쓴 메모와 놓은 파일은 다음 제출까지 보존한다. Chromium 1440/390에서 완료 응답을 지연시키고 파일 선택·드롭·메모 편집·두 번째 업로드를 실행했다. 두 전송의 이름과 실제 바이트를 대조했다. 하네스와 화면을 포함하며 npm test 572+48, 요구사항 검사와 build 통과. 운영 서버 네트워크와 실자료 전송은 수행하지 않았다.
 
 ## 2026-11-17 #49 C6 — 리뷰 수정 1차 (I1–I4)
 

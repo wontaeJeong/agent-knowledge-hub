@@ -281,8 +281,12 @@ function OperationalWorkspace({
   const requestEpoch = useRef(0),
     loadSequence = useRef(0),
     currentScope = useRef("");
-  const waitAbort = useMemo(() => new AbortController(), [api]);
-  useEffect(() => () => waitAbort.abort(), [waitAbort]);
+  const waitAbort = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    waitAbort.current = controller;
+    return () => controller.abort();
+  }, [api]);
   const [identity, setIdentity] = useState<Identity | null>(null);
   const savedApi=useMemo(()=>identity && !preview ? api.forSavedViews(identity) : null,
     [api,preview,identity?.workspaceId,identity?.principalId,identity?.csrfToken]);
@@ -726,14 +730,14 @@ function OperationalWorkspace({
       savedApi?.onReadAccessLost(undefined);
     };
   },[savedApi,recheckViewIdentity,clearProtected,load]);
-  const perform = async (action: () => Promise<void>) => {
+  const perform = async (action: () => Promise<void>, refresh = true) => {
     const epoch = requestEpoch.current;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       await action();
-      if (epoch === requestEpoch.current && action !== load) await load();
+      if (refresh && epoch === requestEpoch.current && action !== load) await load();
     } catch (e) {
       if (epoch !== requestEpoch.current) return;
       if (e instanceof ApiError && e.status === 401) {
@@ -747,7 +751,7 @@ function OperationalWorkspace({
   const completedJob = async <T,>(value: unknown): Promise<T> => {
     const epoch = requestEpoch.current;
     const result = await resolveJob<T>(api, value, {
-      signal: waitAbort.signal,
+      signal: waitAbort.current?.signal,
       expectQueued: !!identity?.capabilities?.includes("jobs.read"),
       onProgress: (job) => {
         if (epoch === requestEpoch.current)
@@ -2120,13 +2124,21 @@ function OperationalWorkspace({
                                 disabled={busy}
                                 onClick={() =>
                                   perform(async () => {
+                                    const epoch = requestEpoch.current;
+                                    const sequence = loadSequence.current;
                                     setSnapshot(null);
-                                    setSnapshot(
-                                      await api.get(
+                                    try {
+                                      const version = await api.get<NonNullable<typeof snapshot>>(
                                         snapshotPath(c.pageId, c.version),
-                                      ),
-                                    );
-                                  })
+                                      );
+                                      if (epoch === requestEpoch.current && sequence === loadSequence.current)
+                                        setSnapshot(version);
+                                    } catch (e) {
+                                      if (epoch === requestEpoch.current && e instanceof ApiError && [403, 404].includes(e.status))
+                                        setAnswer(null);
+                                      throw e;
+                                    }
+                                  }, false)
                                 }
                               >
                                 인용 버전 열기
@@ -2205,12 +2217,12 @@ function OperationalWorkspace({
                       disabled={busy || !write}
                       onClick={() =>
                         perform(async () => {
+                          const sequence = loadSequence.current;
+                          setIssues(null);
                           const accepted = await api.post<unknown>("/lint", {});
-                          setIssues(
-                            (await completedJob<{ issues: Issue[] }>(accepted))
-                              .issues,
-                          );
-                        })
+                          const result = await completedJob<{ issues: Issue[] }>(accepted);
+                          if (sequence === loadSequence.current) setIssues(result.issues);
+                        }, false)
                       }
                     >
                       서버 위키 점검
