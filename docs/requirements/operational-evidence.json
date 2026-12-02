@@ -18,5 +18,35 @@
     "implementation": ["scripts/k8s/backup.mjs", "scripts/k8s/verify-restore.mjs"],
     "tests": ["scripts/k8s/backup-format.test.mjs"],
     "limitations": ["DB-only 로컬 복원 도구; 외부 blob 일관성·실제 RPO/RTO·독립 보관 인수 필요"]
+  },
+  "EDT-001": {
+    "implementation": [
+      "server/storage/roundtrip.ts",
+      "src/ui/Markdown.tsx"
+    ],
+    "tests": [
+      "server/storage/roundtrip.test.ts"
+    ],
+    "limitations": [
+      "기술 문서 편집·내보내기·다시 가져오기 전체 의미 보존과 사내 인수 필요"
+    ],
+    "sourceCommit": "299c5e470aa33c0fc3580a5338ade38ef063126b",
+    "record": "docs/ui-validation/2026-11-18-convenience-acceptance/README.md",
+    "verificationEnvironment": "소스 대조 및 기존 PostgreSQL 합성 회귀 기록"
+  },
+  "CORE-006": {
+    "implementation": [
+      "server/runtime/knowledge.ts",
+      "src/domain/wiki.ts"
+    ],
+    "tests": [
+      "server/runtime/evolution.test.ts"
+    ],
+    "limitations": [
+      "실제 사내 모델의 의미 지지·기존 지식 회귀 및 업무 효과 판정 필요"
+    ],
+    "sourceCommit": "299c5e470aa33c0fc3580a5338ade38ef063126b",
+    "record": "docs/CURRENT_STATUS.md",
+    "verificationEnvironment": "소스 대조 및 기존 PostgreSQL 합성 회귀 기록"
   }
 }

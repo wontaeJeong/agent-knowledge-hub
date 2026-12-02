@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { cycleDialogFocus, useModalFocus } from "./dialog-focus";
 import { X } from "lucide-react";
 /** Sole import boundary for agent-admission-gate UI replacement. See docs/UI_INTEGRATION.md. */
 export function Button({
@@ -52,23 +53,36 @@ export function Modal({
   onClose: () => void;
   wide?: boolean;
 }) {
+  const ref = useModalFocus();
   return (
-    <div className="overlay" onClick={onClose}>
-      <section
-        className={`modal ${wide ? "wide" : ""}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header>
-          <h2>{title}</h2>
-          <button className="icon-button" aria-label="닫기" onClick={onClose}>
-            <X size={20} />
-          </button>
-        </header>
-        {children}
-      </section>
-    </div>
+    <dialog
+      ref={ref}
+      className={`modal ${wide ? "wide" : ""}`}
+      aria-label={title}
+      onKeyDown={cycleDialogFocus}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const box = e.currentTarget.getBoundingClientRect();
+        if (
+          e.clientX < box.left ||
+          e.clientX > box.right ||
+          e.clientY < box.top ||
+          e.clientY > box.bottom
+        )
+          onClose();
+      }}
+    >
+      <header>
+        <h2>{title}</h2>
+        <button className="icon-button" aria-label="닫기" onClick={onClose}>
+          <X size={20} />
+        </button>
+      </header>
+      {children}
+    </dialog>
   );
 }
