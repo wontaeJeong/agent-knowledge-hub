@@ -56,6 +56,12 @@ export function buildReleaseStatus(requirements, evidence = {}, target) {
       evidence[r.id]?.approvals,
       target,
     );
+    const partial = ["implementation", "tests", "limitations"].every((key) => {
+      const entries = evidence[r.id]?.[key];
+      return (
+        Array.isArray(entries) && entries.length > 0 && entries.every(nonempty)
+      );
+    });
     return {
       id: r.id,
       domain: r.domain,
@@ -63,7 +69,8 @@ export function buildReleaseStatus(requirements, evidence = {}, target) {
       priority: r.priority,
       acceptance: r.acceptance,
       baselineStatus: r.status,
-      implementationStatus: evidence[r.id]
+      hasPartialEvidence: partial,
+      implementationStatus: partial
         ? "부분 구현 근거 있음"
         : "개별 구현·검증 근거 확인 필요",
       evidence: evidence[r.id] ?? null,
@@ -77,7 +84,7 @@ export function buildReleaseStatus(requirements, evidence = {}, target) {
     summary: {
       total: items.length,
       required: items.filter((r) => r.priority === "필수").length,
-      withPartialEvidence: items.filter((r) => r.evidence).length,
+      withPartialEvidence: items.filter((r) => r.hasPartialEvidence).length,
       productionAccepted: items.filter((r) => r.productionAccepted).length,
     },
     items,

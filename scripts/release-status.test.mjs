@@ -99,3 +99,20 @@ test("incomplete, misattributed and duplicate approvals cannot become release ev
     ),
   );
 });
+test("approval bookkeeping alone is not partial implementation evidence", () => {
+  for (const data of [
+    {},
+    { approvals: [] },
+    { implementation: [" "] },
+    { implementation: ["file"], tests: [], limitations: ["site"] },
+  ]) {
+    const result = buildReleaseStatus([requirement], {
+      [requirement.id]: data,
+    });
+    assert.equal(result.summary.withPartialEvidence, 0);
+    assert.equal(
+      result.items[0].implementationStatus,
+      "개별 구현·검증 근거 확인 필요",
+    );
+  }
+});
