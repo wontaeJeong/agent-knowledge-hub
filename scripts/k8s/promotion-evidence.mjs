@@ -1,8 +1,19 @@
-const maxEvidenceAge = 15 * 60 * 1000;
-const fresh = (timestamp, now) => {
+import { schemaFingerprintSQL } from "./backup-schema.mjs";
+
+const defaults = Object.freeze({rpoSeconds:900, recoverySeconds:14400, drillAgeSeconds:86400, smokeAgeSeconds:900});
+export function promotionPolicy(input = {}) {
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.keys(input).some(key => !(Object.hasOwn(defaults,key))) ||
+      !Object.values(input).every(seconds => Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 31536000))
+    throw Error("INVALID_SITE_PROMOTION_POLICY");
+  return {...defaults,...input};
+}
+const fresh = (timestamp, now, seconds) => {
   const age = now - Date.parse(timestamp);
-  return Number.isFinite(age) && age >= 0 && age <= maxEvidenceAge;
+  return Number.isFinite(age) && age >= 0 && age <= seconds * 1000;
 };
+const sha = v => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+const backupId = v => typeof v === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const pageId = value => typeof value === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
 export function stageIdentity(deployment, image) {
   const {metadata, spec, status} = deployment;
@@ -17,24 +28,26 @@ export function stageIdentity(deployment, image) {
     throw Error("STG_GENERATION_NOT_READY");
   return { uid: metadata.uid, generation: metadata.generation, image };
 }
-export function assertRestoreReceipt(backup, now = Date.now()) {
-  if (backup?.version !== 1 || !/^[0-9a-f-]{36}$/.test(backup.backupId) ||
+export function assertRestoreReceipt(backup, now = Date.now(), policy = defaults) {
+  if (backup?.version !== 1 || !backupId(backup.backupId) ||
       backup.database !== "knowledge" || !/^\d+$/.test(backup.systemIdentifier) ||
-      !/^[a-f0-9]{64}$/.test(backup.archiveSha256) || !/^[a-f0-9]{64}$/.test(backup.databaseSha256) || !fresh(backup.verifiedAt, now) || !fresh(backup.capturedAt, now) ||
+      !sha(backup.archiveSha256) || !sha(backup.databaseSha256) || !sha(backup.schemaSha256) ||
+      !fresh(backup.verifiedAt, now, policy.drillAgeSeconds) || !fresh(backup.capturedAt, now, policy.drillAgeSeconds) ||
       Date.parse(backup.capturedAt) > Date.parse(backup.verifiedAt) ||
-      !Number.isSafeInteger(backup.restoreMs) || backup.restoreMs < 0)
+      !Number.isSafeInteger(backup.restoreMs) || backup.restoreMs < 0 || backup.restoreMs > policy.recoverySeconds * 1000)
     throw Error("RECENT_VERIFIED_RESTORE_REQUIRED");
 }
-export function validateStageEvidence(deployment, image, object, now = Date.now()) {
+export function validateStageEvidence(deployment, image, object, now = Date.now(), policy = defaults) {
   const stage = stageIdentity(deployment, image);
   const record = JSON.parse(object?.data?.["evidence.json"] ?? "null");
   if (object?.immutable !== true || record?.version !== 1 || record.stage?.uid !== stage.uid ||
       record.stage.generation !== stage.generation || record.stage.image !== stage.image ||
-      record.imageVerification?.image !== image || !fresh(record.imageVerification.verifiedAt, now) ||
+      record.imageVerification?.image !== image || !fresh(record.imageVerification.verifiedAt, now, policy.smokeAgeSeconds) ||
       !pageId(record.smoke?.pageId) || !Number.isSafeInteger(record.smoke.version) ||
-      record.smoke.version < 1 || !fresh(record.smoke.checkedAt, now))
+      record.smoke.version < 1 || !fresh(record.smoke.checkedAt, now, policy.smokeAgeSeconds))
     throw Error("INVALID_STAGE_EVIDENCE");
-  assertRestoreReceipt(record.backup, now);
+  assertRestoreReceipt(record.backup, now, policy);
+  assertCurrentBackup(record.current, now, policy);
   return record;
 }
 export async function smokeStage(origin, id, token, request = fetch) {
@@ -55,10 +68,24 @@ export async function smokeStage(origin, id, token, request = fetch) {
 }
 
 // Every SQL literal below is checked against a fixed identifier grammar first.
-export function assertSourceBackup(kube, backup) {
-  assertRestoreReceipt(backup);
-  const result = kube(["exec","knowledge-db-0","--","psql","-X","-At","-v","ON_ERROR_STOP=1",
-    "-U","knowledge_backup","-d","knowledge","-c",
-    `SELECT count(*) FROM operations_backups WHERE id='${backup.backupId}' AND checksum='${backup.archiveSha256}' AND status='complete' AND completed_at >= now()-interval '15 minutes' AND (SELECT system_identifier::text FROM pg_control_system())='${backup.systemIdentifier}'`]);
+function assertCurrentBackup(current, now, policy) {
+  if (!backupId(current?.id) || !sha(current?.checksum) || !fresh(current?.capturedAt, now, policy.rpoSeconds))
+    throw Error("FRESH_DATA_BACKUP_REQUIRED");
+}
+export function assertSourceBackup(kube, backup, policy = defaults) {
+  const now = Date.now();
+  assertRestoreReceipt(backup, now, policy);
+  const command = ["exec","knowledge-db-0","--","psql","-X","-At","-v","ON_ERROR_STOP=1",
+    "-U","knowledge_backup","-d","knowledge","-c"];
+  const result = kube([...command,
+    `SELECT count(*) FROM operations_backups WHERE id='${backup.backupId}' AND checksum='${backup.archiveSha256}'
+      AND status='complete' AND current_database()='knowledge'
+      AND (SELECT system_identifier::text FROM pg_control_system())='${backup.systemIdentifier}'
+      AND ${schemaFingerprintSQL}='${backup.schemaSha256}'`]);
   if (result.trim() !== "1") throw Error("VERIFIED_BACKUP_SOURCE_MISMATCH");
+  const current = JSON.parse(kube([...command,
+    "SELECT json_build_object('id',id,'checksum',checksum,'capturedAt',created_at) FROM operations_backups WHERE status='complete' ORDER BY created_at DESC LIMIT 1",
+  ]).trim() || "null");
+  assertCurrentBackup(current, now, policy);
+  return current;
 }

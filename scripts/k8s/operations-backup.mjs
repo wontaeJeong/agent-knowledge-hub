@@ -1,3 +1,4 @@
+import { schemaFingerprintSQL } from "./backup-schema.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -289,6 +290,7 @@ export async function coordinatedBackup({
       metadata: {
         backupId: id,
         capturedAt,
+        schemaSha256: (await db.query("SELECT " + schemaFingerprintSQL + " AS hash")).rows[0].hash,
         coordination: "global-advisory-gate",
         database: (await db.query("SELECT current_database() AS name")).rows[0]
           .name,

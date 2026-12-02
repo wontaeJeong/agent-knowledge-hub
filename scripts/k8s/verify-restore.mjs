@@ -183,7 +183,7 @@ try {
       await dir.close();
     }
   } else await restoreFiles(bundle, destination, security.deletedHashes);
-  receipt = identity && {version:1,...identity,capturedAt:manifest.metadata.capturedAt};
+  receipt = identity && {version:1,...identity,capturedAt:manifest.metadata.capturedAt,schemaSha256:manifest.metadata.schemaSha256};
   successful = true;
 } catch {
   console.error("복원 검증 실패. 기존 운영 DB는 수정하지 않았습니다.");
