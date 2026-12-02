@@ -473,11 +473,29 @@ test("three actual HTTP model maintenance cycles create maintained snapshots and
       driver,
       stages,
       heldout,
-      expected,
-      config: configEval,
+      expected: { ...expected, approval: "synthetic-fixture-labels" },
+      config: {
+        ...configEval,
+        appCommit: "a".repeat(40),
+        datasetVersion: "fixture-v1",
+      },
+      pilotProtocol: {
+        host: "loopback-http",
+        hostVersion: "1",
+        environment: "synthetic",
+        domain: "fixture",
+        approvalRef: "fixture-protocol",
+        judge: "independent-fixture",
+        minAssignedPerCondition: 3,
+        minSupportRate: 1,
+        minTaskGain: 0.1,
+        maxCost: 2,
+      },
     });
     const maintained = experiment.maintenance;
     const report = experiment.evaluation;
+    expect(experiment.pilot.protocol.hostVersion).toBe("1");
+    expect(experiment.pilot.heldoutHash).toBe(report.heldoutHash);
     expect(maintained.status).toBe("completed");
     const schemaText = await (
       await import("node:fs/promises")

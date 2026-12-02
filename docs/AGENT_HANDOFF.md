@@ -1180,3 +1180,7 @@ Final combined F1/F2 fix/evidence commit: `4a9e24c286fea3d1654bf904a7ebe4cbb03ca
 - Final browser complete: Chromium158,1440×1000/390×844 light/dark,각412 API/errors[],40freshPNG. Fingerprint `c3887659bfeaeb3327ed73990be8fac28998c0ab1e372050619914c1b342f15f`; actual60s timer callback clock가속, 읽기 상태 복원/수식 copy-revisit/실제PG source철회+양방향 응답 순서 통과. OwnDB/profile0·ports닫힘·parentPG alive1 확인. 마지막 제품 바이트 fullcheck는 `c9-final-check-verified.log`, focused는 `c9-final-green-verified.log`; browser는 `c9-final-browser-complete.log`다.
 
 - Combined final-wave fix/evidence commit `08fcea78ceb6dbc61b9bce3bfb6ee182148b3e89` (FIX_BASE4615153), same draft PR75. Manifest336production/3harness/6regressions/42artifacts/72logs verified. Documentation-only follow-up leaves tested/captured bytes unchanged; independent re-review/exact-head CI pending, no merge.
+
+## 2026-12-02 업무 파일럿과 호스트별 독립 판정
+
+릴리즈 12·22와 CORE-006·CORE-008 평가 경로에 사전 등록, 독립 판정, 전체 분모와 후속 업무 결과 보고를 연결했다. 구현은 `server/evaluation/run.ts`와 `scripts/evaluation/pilot.mjs`, 운영 입력은 [평가 계약](EVALUATION.md)을 따른다. Node 평가 회귀, PostgreSQL 17.6 합성 3단계 유지·네이티브 커넥터 2개 및 전체 로컬 정적 검사를 실행했다. 실제 승인 호스트·모델·독립 판정자의 업무 결과는 미확인이다.

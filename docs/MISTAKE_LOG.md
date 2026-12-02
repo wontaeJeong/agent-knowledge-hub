@@ -1307,3 +1307,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 업무 효과를 판단하는 입력과 독립 근거
+
+기존 회귀는 정답 문자열과 인용 일치를 검사했으며 의미 지지와 후속 업무 성공률은 미측정이었다. 해당 실행이 조직 효과로 집계되지 않도록 사전에 과제와 판정자를 고정하고 사후 판정표의 인용·해시·배정 수를 대조한다. 미실행·누락·비용 미측정·안전 실패 회귀를 확인했다. 실제 사내 판정은 보류한다.
