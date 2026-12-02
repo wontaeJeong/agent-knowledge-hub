@@ -1,16 +1,13 @@
-import { spawn } from "node:child_process";
+import { spawn, type SpawnOptions } from "node:child_process";
+import { boundWindowsParser } from "./windows-parser-job.mjs";
 import { fileURLToPath } from "node:url";
 import type { ParserFile } from "./parser";
 import type { ImportSelection, ParsedImport } from "../../src/domain/imports";
-// Linux RLIMIT_DATA covers the child's data segment and private writable
-// allocations. Keep Bun's up-front allocator reservations inside that budget.
+const dataLimit = 256 * 1024 * 1024;
+
 export function spawnParser(entry: string, cwd = process.cwd()) {
-  if (process.platform !== "linux") throw Error("PARSER_REQUIRES_LINUX");
-  const dataLimit = 256 * 1024 * 1024;
-  return spawn("/usr/bin/prlimit", [
-    `--data=${dataLimit}:${dataLimit}`, "--",
-    process.execPath, "--no-env-file", entry,
-  ], {
+  const args = ["--no-env-file", entry];
+  const options: SpawnOptions = {
     cwd,
     env: {
       LANG: "C.UTF-8",
@@ -22,7 +19,16 @@ export function spawnParser(entry: string, cwd = process.cwd()) {
     },
     stdio: ["ignore", "ignore", "ignore", "ipc"],
     serialization: "advanced",
-  });
+  };
+  if (process.platform === "win32") {
+    return boundWindowsParser(() => spawn(process.execPath, args, options), dataLimit);
+  }
+  if (process.platform === "linux") {
+    return spawn("/usr/bin/prlimit", [
+      `--data=${dataLimit}:${dataLimit}`, "--", process.execPath, ...args,
+    ], options);
+  }
+  throw Error("PARSER_REQUIRES_LINUX");
 }
 
 export async function isolatedParse(

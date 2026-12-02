@@ -52,6 +52,6 @@ testLinux("parser's own kernel limit blocks excess allocation and its environmen
   }
 });
 
-test.skipIf(process.platform === "linux")("host parser requires a Linux worker when the kernel limit is unavailable", async () => {
+test.skipIf(process.platform !== "darwin")("host parser requires a Linux worker when the kernel limit is unavailable", async () => {
   await expect(isolatedParse([], defaultSelection)).rejects.toThrow("PARSER_REQUIRES_LINUX");
 });
