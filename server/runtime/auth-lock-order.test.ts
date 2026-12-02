@@ -7,16 +7,18 @@ import { fixture, adoptFixture } from "../test-support";
 import { OidcAuth, sessionHash } from "./auth";
 import { transaction } from "../database";
 import { RuntimeIdentityAuthority } from "../jobs/identity";
-import { effectiveAccess } from "../access/index";
+import { createVerifiedOidcDirectoryAdapter } from "../identity/adapters";
+import { initializeSessionPolicy } from "../identity/sessions";
+import { effectiveAccess, syncIdentity } from "../access/index";
 async function host() {
   const f = await fixture();
   const raw = "auth-order-" + f.workspaceId;
   await adoptFixture(f.pool, f.workspaceId);
-  let providerStatus = 200, responseDelay = 0;
+  let providerStatus = 200, responseDelay = 0, groups = ["editor"];
   const provider = createServer((_req, res) => {
     res.statusCode = providerStatus;
     res.setHeader("content-type", "application/json");
-    setTimeout(() => res.end(JSON.stringify({ sub: "editor", groups: ["editor"] })), responseDelay);
+    setTimeout(() => res.end(JSON.stringify({ sub: "editor", groups })), responseDelay);
   }).listen(0, "127.0.0.1");
   await once(provider, "listening");
   const issuer = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
@@ -39,6 +41,9 @@ async function host() {
   } as IncomingMessage;
   return {
     f,
+    config,
+    issuer,
+    setGroups: (value: string[]) => { groups = value; },
     setProviderDelay: (ms: number) => { responseDelay = ms; config.timeout = 0.08; },
     setTransport: (transport: typeof fetch) => { config[oidc.customFetch] = transport as NonNullable<typeof config[typeof oidc.customFetch]>; },
     setProviderStatus: (value: number) => { providerStatus = value; },
@@ -203,3 +208,48 @@ test("temporary UserInfo unavailability preserves the session and its grant unti
     await h.close();
   }
 });
+
+test.each(["request","execution"] as const)("a concurrent proof refresh preserves the older %s session while using fresh identity",async(kind)=>{
+  const h=await host();
+  const minted=deferred(), resume=deferred();
+  let pausedAt=0, calls=0;
+  const provider=createVerifiedOidcDirectoryAdapter({issuer:h.issuer,allowLoopbackHttp:true});
+  const auth=new OidcAuth(h.f.pool,h.config,"http://localhost",h.f.workspaceId,{editor:"editor",reader:"reader"},{
+    directoryProof:async(subject,info)=>{
+      const proof=await provider(subject,info);
+      if(++calls===1){
+        pausedAt=Date.parse(proof.verifiedAt);
+        minted.resolve();
+        await resume.promise;
+      }
+      return proof;
+    },
+  });
+  const principalId=await syncIdentity(h.f.pool,{issuer:h.issuer,subject:"editor"});
+  const binding={principalId,workspaceId:h.f.workspaceId,sessionId:sessionHash(h.raw+"-first")};
+  const req=(suffix:string)=>({headers:{cookie:"akh_session="+h.raw+suffix},url:"/api/v1/pages"} as IncomingMessage);
+  let delayed: Promise<unknown>|undefined;
+  try {
+    await h.f.pool.query("INSERT INTO access_team_members(team_id,principal_id,role) SELECT namespace_id,$2,'member' FROM access_spaces WHERE workspace_id=$1",[h.f.workspaceId,principalId]);
+    await h.f.pool.query("INSERT INTO access_grants(id,workspace_id,principal_id,role) VALUES($1,$2,$3,'write')",[h.f.workspaceId+"-grant",h.f.workspaceId,principalId]);
+    for(const suffix of ["-first","-second"]){
+      const sessionId=sessionHash(h.raw+suffix);
+      await h.f.pool.query("INSERT INTO runtime_sessions(id,workspace_id,principal_id,csrf,expires_at,subject,access_token) VALUES($1,$2,$3,'csrf',now()+interval '1 hour','editor','editor')",[sessionId,h.f.workspaceId,principalId]);
+      await initializeSessionPolicy(h.f.pool,{...binding,sessionId});
+    }
+    delayed=kind==="request" ? auth.authenticate(req("-first"),false) : auth.revalidateInteractiveGrant(binding);
+    await minted.promise;
+    // Ensure distinct real-clock samples before the second proof commits first.
+    while(Date.now()<=pausedAt)await new Promise((r)=>setTimeout(r,1));
+    h.setGroups(["reader"]);
+    expect(await auth.authenticate(req("-second"),false)).toMatchObject({principalId,identityRole:"reader",role:"editor"});
+    resume.resolve();
+    await expect(delayed).resolves.toMatchObject({identityRole:"reader"});
+    expect(calls).toBe(3);
+    expect((await h.f.pool.query("SELECT 1 FROM runtime_sessions WHERE principal_id=$1",[principalId])).rowCount).toBe(2);
+    // A definitive provider denial still retires only the rejecting session.
+    h.setProviderStatus(401);
+    expect(await auth.authenticate(req("-first"),false)).toBeNull();
+    expect((await h.f.pool.query("SELECT 1 FROM runtime_sessions WHERE principal_id=$1",[principalId])).rowCount).toBe(1);
+  } finally {resume.resolve(); await delayed?.catch(()=>{}); await h.close();}
+},15000);
