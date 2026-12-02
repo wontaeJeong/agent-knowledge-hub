@@ -32,7 +32,8 @@ jobs:
           ready
           rev=$(k get deploy knowledge-app -o json | jq -r '.metadata.annotations["deployment.kubernetes.io/revision"]')
           gen=$(k get deploy knowledge-app -o jsonpath='{.metadata.generation}')
-          old=$(k get pod -l app=knowledge-app -o json | jq -r '.items[]|select(.metadata.deletionTimestamp==null)|.status.containerStatuses[0].imageID')
+          old=$(k get pod -l app=knowledge-app -o json | jq -r '.items[]|select(.metadata.deletionTimestamp==null and .status.phase=="Running")|.status.containerStatuses[]|select(.name=="app")|.imageID')
+          test -n "$old"
           echo "Initial deployment generation=$gen revision=$rev imageID=$old"
           k set env deployment/knowledge-app AKH_AUDIT_ROOT=/data/blobs
           for i in {1..80}; do
@@ -45,7 +46,7 @@ jobs:
           k rollout undo deployment/knowledge-app --to-revision="$rev"
           k rollout status deployment/knowledge-app --timeout=240s
           ready
-          new=$(k get pod -l app=knowledge-app -o json | jq -r '.items[]|select(.metadata.deletionTimestamp==null)|.status.containerStatuses[0].imageID')
+          new=$(k get pod -l app=knowledge-app -o json | jq -r '.items[]|select(.metadata.deletionTimestamp==null and .status.phase=="Running")|.status.containerStatuses[]|select(.name=="app")|.imageID')
           test "$old" = "$new"
           k get deploy knowledge-app -o json | jq '{generation:.metadata.generation,observed:.status.observedGeneration,ready:.status.readyReplicas,updated:.status.updatedReplicas}'
           echo "Recovered immutable imageID=$new"
