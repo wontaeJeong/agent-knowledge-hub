@@ -249,7 +249,7 @@ export class RuntimeIdentityAuthority {
       subject: row.subject as string | null,
     };
   }
-  async service(db: PoolClient, identity: ExecutionIdentity) {
+  async service(db: PoolClient, identity: ExecutionIdentity, allowReportScope = false) {
     const subject = await this.serviceDescriptor(db, identity);
     if (!this.options.directoryStatus || !this.options.directoryProviderId)
       throw Error("DIRECTORY_STATUS_UNKNOWN");
@@ -268,13 +268,18 @@ export class RuntimeIdentityAuthority {
     if (!proof || proof.active !== true)
       throw Error("DIRECTORY_STATUS_UNKNOWN");
     const ctx = { ...identity };
-    await authorizeActionDb(db, ctx, "knowledge.read");
+    try {
+      await authorizeActionDb(db, ctx, "knowledge.read");
+    } catch (error) {
+      if (!allowReportScope || !(error instanceof Error) || error.message !== "FORBIDDEN") throw error;
+      await authorizeActionDb(db, ctx, "outcome.report");
+    }
     return ctx;
   }
-  async resolve(db: PoolClient, identity: ExecutionIdentity): Promise<Context> {
+  async resolve(db: PoolClient, identity: ExecutionIdentity, allowReportScope = false): Promise<Context> {
     const ctx = { ...identity },
       g = await this.grant(db, ctx);
-    if (!g) return this.service(db, identity);
+    if (!g) return this.service(db, identity, allowReportScope);
     if (
       !(
         await db.query(

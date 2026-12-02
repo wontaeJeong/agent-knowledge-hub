@@ -5,6 +5,7 @@ const scopes = {
   "knowledge.read": "지식 읽기",
   "source.create": "원본 등록",
   "changeset.propose": "변경 제안",
+  "outcome.report": "업무 결과 보고",
   "lint.run": "위키 점검",
   "personal.sync": "개인 작업본 동기화",
   "local.copy": "정책이 허용한 로컬 복사",

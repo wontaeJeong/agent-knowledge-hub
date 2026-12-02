@@ -44,19 +44,27 @@ export class VersionService {
  private async permitted(db:PoolClient,ctx:Context,action:Action,resource?:{kind:"page"|"source";id:string}){await ctx.authorization?.assertSession(db);await authorizeActionDb(db,ctx,action,resource);await this.authorize(db,ctx,action,resource);}
  private async run<T>(ctx:Context,action:Action,work:(db:PoolClient)=>Promise<T>){await ctx.authorization?.revalidate();const result=await transaction(this.pool,ctx.workspaceId,async db=>{await this.permitted(db,ctx,action);return work(db);});await ctx.authorization?.revalidate();return result;}
  private async human(db:PoolClient,ctx:Context){if(ctx.credentialId||!(await db.query("SELECT 1 FROM access_principals WHERE id=$1 AND active AND kind='human'",[ctx.principalId])).rowCount)throw Error("FORBIDDEN");}
- private async page(db:PoolClient,ctx:Context,pageId:string,number?:number){
-  id.parse(pageId);await this.permitted(db,ctx,"knowledge.read",{kind:"page",id:pageId});
-  await authorizeActionDb(db,ctx,"knowledge.read",{kind:"page",id:pageId,version:number});
+ private async page(db:PoolClient,ctx:Context,pageId:string,number?:number,action:"knowledge.read"|"outcome.report"="knowledge.read"){
+  id.parse(pageId);await this.permitted(db,ctx,action,{kind:"page",id:pageId});
+  await authorizeActionDb(db,ctx,action,{kind:"page",id:pageId,version:number});
   const state=await loadState(db,ctx.workspaceId);if(!(await visiblePageIds(db,ctx,state)).has(pageId))throw Error("NOT_FOUND");
   const page=state.pages.find(p=>p.id===pageId)!;if(number&&!page.versions.some(v=>v.number===number))throw Error("NOT_FOUND");
   if(number){const v=page.versions.find(v=>v.number===number)!;for(const sourceId of new Set([...v.sourceIds,...versionProvenance(v).sourceIds]))await requireRead(db,ctx,"source",sourceId);for(const dependency of versionProvenance(v).pageIds)if(!(await visiblePageIds(db,ctx,state)).has(dependency))throw Error("NOT_FOUND");}
   return page;
  }
- async versionDb(db:PoolClient,ctx:Context,pageId:string,number:number){
-  const p=await this.page(db,ctx,pageId,number),v=p.versions.find(v=>v.number===number)!;
+ // Reports may reference an authorized version without gaining a content-reading endpoint.
+ async assertOutcomeVersion(db:PoolClient,ctx:Context,pageId:string,number:number){
+  await this.checkedVersion(db,ctx,pageId,number,"outcome.report");
+ }
+ private async checkedVersion(db:PoolClient,ctx:Context,pageId:string,number:number,action:"knowledge.read"|"outcome.report"){
+  const p=await this.page(db,ctx,pageId,number,action),v=p.versions.find(v=>v.number===number)!;
   const m=(await db.query("SELECT snapshot,snapshot_hash,anchors FROM version_metadata WHERE workspace_id=$1 AND page_id=$2 AND number=$3",[ctx.workspaceId,pageId,number])).rows[0];
   if(m)for(const source of m.snapshot.sources??[])await requireRead(db,ctx,"source",source.id);
-  if(m?.snapshot.parentId)await this.permitted(db,ctx,"knowledge.read",{kind:"page",id:m.snapshot.parentId});
+  if(m?.snapshot.parentId)await this.permitted(db,ctx,action,{kind:"page",id:m.snapshot.parentId});
+  return {p,v,m};
+ }
+ async versionDb(db:PoolClient,ctx:Context,pageId:string,number:number){
+  const {p,v,m}=await this.checkedVersion(db,ctx,pageId,number,"knowledge.read");
   return {pageId,number,isCurrentVersion:number===current(p).number,currentTitle:p.title,content:v.content,at:v.at,attribution:{author:v.author,producer:v.producer??{kind:"unknown"},proposedBy:v.proposedBy??null,publishedBy:v.publishedBy??null},metadata:m?{known:true as const,snapshot:m.snapshot as MetadataSnapshot,hash:m.snapshot_hash}:{known:false as const,snapshot:null,hash:null},anchors:m?.anchors??segmentAnchors(pageId,number,v.content)};
  }
  async latestVersion(ctx:Context,pageId:string,options:{recordVisit?:boolean}={}){return this.run(ctx,"knowledge.read",async db=>{const p=await this.page(db,ctx,pageId);const value=await this.versionDb(db,ctx,pageId,current(p).number);if(options.recordVisit)await recordDocumentVisit(db,ctx,pageId);return value;});}

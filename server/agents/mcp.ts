@@ -23,7 +23,7 @@ const descriptions = {
   wiki_propose_change:
     "기준 버전·원본·의존 관계를 검사한 다중 페이지 변경 집합을 제안합니다.",
   wiki_report_outcome:
-    "사용 버전과 업무 결과를 미검증 관측으로 접수하고 재검토 신호를 남깁니다.",
+    "업무 결과와 사용 버전을 보고합니다. 관련 지식이 없으면 knowledge_status를 not_found로 지정하고, 팀과 문구를 확인한 경우에만 document_request를 보냅니다.",
 };
 export async function callAgentTool(
   agents: AgentService,

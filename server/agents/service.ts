@@ -7,6 +7,9 @@ import {
   currentRecommendation,
   type RuntimeService,
 } from "../runtime/knowledge";
+import { VersionService } from "../workflows/versions/service";
+import { assertQuestionWritesNotErased } from "../questions/erasure-fence";
+import { assertRequestTeam, saveTeamRequest, teamRequest } from "../questions/document-requests";
 import { semanticSearchRequest } from "../questions/semantic";
 import { ScopedSearch, searchFilters } from "../questions/search";
 import type { Source, Page } from "../../src/domain/types";
@@ -103,16 +106,20 @@ export const agentInputs = {
     .strict(),
   wiki_report_outcome: z
     .object({
-      used_versions: z.array(versionRef).min(1).max(100),
+      used_versions: z.array(versionRef).max(100),
+      knowledge_status: z.literal("not_found").optional(),
+      document_request: teamRequest.omit({nonce:true}).optional(),
       result: z.enum(["success", "failure", "unknown"]),
       observations: text,
       evidence: sourceRefs.default([]),
       idempotency_key: key,
     })
-    .strict(),
+    .strict()
+    .refine(q => q.knowledge_status === "not_found" ? q.used_versions.length === 0 : q.used_versions.length > 0)
+    .refine(q => !q.document_request || q.knowledge_status === "not_found"),
 } as const;
 type PersonalPage = z.infer<typeof personalPage>;
-type Binding = WorkflowResource;
+type Binding = WorkflowResource & { version?: number };
 type Complete = (
   db: PoolClient,
   result: unknown,
@@ -209,7 +216,7 @@ export class AgentService {
           db,
           ctx,
           resource,
-          operation === "personal.push" ? "local.copy" : "knowledge.read",
+          operation === "outcome" ? "outcome.report" : operation === "personal.push" ? "local.copy" : "knowledge.read",
         );
       return { found: true, result: row.rows[0].result };
     });
@@ -237,7 +244,7 @@ export class AgentService {
     const complete: Complete = async (db, result, resources) => {
       await ctx.authorization?.assertSession(db);
       await this.authorize(db, ctx, action);
-      for (const resource of resources) await this.binding(db, ctx, resource);
+      for (const resource of resources) await this.binding(db, ctx, resource, operation === "outcome" ? "outcome.report" : "knowledge.read");
       await db.query(
         "INSERT INTO agent_requests(workspace_id,principal_id,operation,key,fingerprint,result,resources) VALUES($1,$2,$3,$4,$5,$6,$7)",
         [
@@ -598,24 +605,32 @@ export class AgentService {
   }
   async reportOutcome(ctx: Context, input: unknown) {
     const q = agentInputs.wiki_report_outcome.parse(input);
+    const versions = new VersionService(this.pool, this.authorize);
+    const checkReferences = async (db: PoolClient) => {
+      await assertQuestionWritesNotErased(db, ctx.workspaceId);
+      for (const used of q.used_versions)
+        await versions.assertOutcomeVersion(db, ctx, used.page_id, used.version);
+      // Quoted evidence is validated against text and requires independent read authority.
+      await this.refs(db, ctx, q.evidence);
+    };
     const result = await this.mutation(
       ctx,
       "outcome",
       q.idempotency_key,
       q,
-      "changeset.propose",
+      "outcome.report",
       (complete) =>
-        this.run(ctx, "changeset.propose", async (db) => {
-          const { state } = await this.runtime.view(db, ctx);
-          for (const used of q.used_versions) {
-            const p = state.pages.find((p) => p.id === used.page_id);
-            if (!p || !p.versions.some((v) => v.number === used.version))
-              throw Error("NOT_FOUND");
-          }
-          await this.refs(db, ctx, q.evidence);
+        this.run(ctx, "outcome.report", async (db) => {
+          const { document_request: share, ...observation } = q;
+          await checkReferences(db);
+          const request = share ? await saveTeamRequest(db, ctx, {
+            ...share,
+            nonce: fingerprint(["agent.outcome", q.idempotency_key]),
+          }, "outcome.report") : null;
           const outcomeId = randomUUID(),
             result = {
               id: outcomeId,
+              ...(request ? { documentRequestId: request.id } : {}),
               status: "needs_review",
               verified: false,
               published: false,
@@ -628,7 +643,7 @@ export class AgentService {
               ctx.principalId,
               q.result,
               {
-                ...q,
+                ...observation,
                 verified: false,
                 evidenceKind: "agent-observation",
                 independentExecution: false,
@@ -645,13 +660,23 @@ export class AgentService {
             ...q.used_versions.map((v) => ({
               kind: "page" as const,
               id: v.page_id,
+              version: v.version,
             })),
             ...q.evidence.map((r) => ({ kind: "source" as const, id: r.id })),
           ]);
           return result;
         }),
+      async db => {
+        await checkReferences(db);
+        if (q.document_request) await assertRequestTeam(db, ctx, q.document_request, "outcome.report");
+      },
     );
-    if (!this.importReviewSignals) return result;
+    if (!q.used_versions.length || !this.importReviewSignals) return result;
+    const canImport = await this.run(ctx, "outcome.report", async db => {
+      try { await this.authorize(db, ctx, "changeset.propose"); return true; }
+      catch (e) { if (e instanceof Error && e.message === "FORBIDDEN") return false; throw e; }
+    });
+    if (!canImport) return { ...result, reviewImport: { status: "pending" } };
     try {
       const imported = await this.importReviewSignals(ctx, result.id),
         requestId = `agent_${result.id}`;
