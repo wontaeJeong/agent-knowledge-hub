@@ -356,9 +356,9 @@ test("production HTTP accepts durable work before execution and exposes only the
     "Idempotency-Key": "http-durable-query",
   };
   try {
-    expect(
-      (await fetch(url + "/api/v1/execution-identities", { headers })).status,
-    ).toBe(403);
+    const denied = await fetch(url + "/api/v1/execution-identities", { headers });
+    expect(denied.status).toBe(403);
+    await denied.arrayBuffer();
     const identities = await fetch(url + "/api/v1/execution-identities", {
       headers: { Cookie: `akh_session=${ownerCookie}` },
     });
@@ -394,9 +394,11 @@ test("production HTTP accepts durable work before execution and exposes only the
     expect((await replay.json()).id).toBe(receipt.id);
   } finally {
     await jobs.stop();
-    await new Promise<void>((r) => queued.close(() => r()));
+    const closed = new Promise<void>((resolve) => queued.close(() => resolve()));
+    queued.closeAllConnections();
+    await closed;
   }
-});
+}, 15000);
 test("stored answer readback is private, hides internal ACL envelopes and revokes cached content with its sources", async () => {
   const answer = await new RuntimeService(f.pool).query(
       f.editor,

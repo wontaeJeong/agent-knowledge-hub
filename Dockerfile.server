@@ -12,6 +12,9 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/server ./server
 COPY --from=build --chown=node:node /app/src/domain ./src/domain
+COPY --from=build --chown=node:node /app/src/entry.ts ./src/entry.ts
+COPY --from=build --chown=node:node /app/scripts/k8s/operations-storage-graph.mjs ./scripts/k8s/operations-storage-graph.mjs
+COPY --from=build --chown=node:node /app/scripts/evaluation/evolution.mjs /app/scripts/evaluation/maintenance.mjs /app/scripts/evaluation/provider.mjs ./scripts/evaluation/
 COPY --from=build --chown=node:node /app/scripts/migrate.mts ./scripts/migrate.mts
 COPY --from=build --chown=node:node /app/wiki ./wiki
 COPY --from=build --chown=node:node /app/package.json ./package.json
