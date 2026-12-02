@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-12-02T13:10:58.782Z",
+        "reason": "Agent review: the compiler-error border identifies a role=alert containing the compiler failure message."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/operational/styles.css"
+        ],
+        "createdAt": "2026-12-02T13:10:58.794Z",
+        "reason": "Agent review: the blockquote borders delimit quoted Markdown and imported source text; the neutral op-replacement rule groups the destination link and recorded reason in the document history notice."
+      }
+    ]
+  }
+}
