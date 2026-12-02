@@ -27,11 +27,6 @@ export function PreviewDialog({
 }) {
   const ref = useModalFocus();
   const [error, setError] = useState("");
-  return () => {
-      dialog?.close();
-      previousFocus.current?.focus();
-    };
-  }, []);
   return (
     <dialog
       className="console-dialog"
