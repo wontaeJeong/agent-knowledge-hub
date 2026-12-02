@@ -197,6 +197,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 최종 코드 검증: native15파일239, 단1회 fullcheck421/48/16/41/251/types/build/smoke 각각 exit0. 마지막 backend 변경 뒤 새 runtime의4조건 capture 및17제품/3harness/41artifact manifest를 [증거 기록](ui-validation/2026-11-17-new-document/README.md)에 확정했다. 기존 Vite chunk 경고와 운영/OS IME/품질 인수 한계는 유지한다.
 - North Star의 근거·파생 지식 삭제와 접근 상한을 보존하며 승인/독립 증거/성과는 구분한다. I1/I3/I4와 M3 예외는 유지, M1/M2 부채는 controller 최종 triage 대상이다. 재검토·새 head CI·PR71 병합은 controller가 수행한다.
 
+## 2026-12-02 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
+
+릴리즈 20, 원본 편입(CORE-002). ImportWorkbench는 업로드 시작 시 메모와 파일 선택의 수정 횟수를 각각 고정한다. 완료 시 그대로인 입력만 지우고 전송 도중 새로 쓴 메모와 놓은 파일은 다음 제출까지 보존한다. Chromium 1440/390에서 완료 응답을 지연시키고 파일 선택·드롭·메모 편집·두 번째 업로드를 실행했다. 두 전송의 이름과 실제 바이트를 대조했다. 하네스와 화면을 포함하며 npm test 572+48, 요구사항 검사와 build 통과. 운영 서버 네트워크와 실자료 전송은 수행하지 않았다.
+
 ## 2026-11-17 #49 C6 — 리뷰 수정 1차 (I1–I4)
 
 - 같은 UXC-04 / EDT-001~003/006, REV-001~009, UX-002 범위. 정확한 승인 재개는 고정 독자/지정 검토자와 선택 폼을 일치시키고, 이후 선택 변경은 새 공개 요청 전까지 기존 승인 제출을 차단한다. 지연 응답/계정 전환 및 입력 중 쉼표 보존도 회귀로 검사했다.

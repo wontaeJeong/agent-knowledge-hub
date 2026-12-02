@@ -162,6 +162,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - 첫 실제 capture는 Next의 native disabled blur가 body로 이동한 뒤 focus 복구를 놓쳤다. JSDOM은 disabled button.blur도 무시하여 첫 재현 fixture가 실패했고, 실제 Chromium blur를 enabled→blur→disabled로 명시 모사해 의도한 null-focus RED를 확인했다. pending 중 새로운 outside focus/pointer/window blur/pagehide만 취소하고 current DOM queue로 복구하도록 수정했다. empty는 통과했지만 stale-error focus는 추가 RED였고 같은 경계로 보완했다. focus 없는 programmatic click/disabled 외부 input을 의도로 취급한 fixture도 실제 focusable 외부 버튼과 선행 focus로 바로잡았다.
 - 중간 fullcheck424/native249는 첫 capture 이전 bytes다. 실제 focus 제품 변경 후 client26/fullcheck429를 다시 검증했으며 backend 동일249는 반복하지 않았다. 실제 final capture/runtime/manifest/cleanup과 현재 최종 숫자는 evidence/report에 별도 확정한다. 합성 실행은 운영/품질 인수를 뜻하지 않는다.
 
+### 2026-12-02 — 업로드 중 작성한 다음 메모와 파일 보존 (릴리즈 20)
+
+첫 업로드의 완료 응답을 지연시킨 뒤 다음 자료를 입력하자 제출하지 않은 메모가 빈 문자열로 바뀌었다. 파일과 메모의 변경 여부를 독립적으로 확인해 이전 제출에서 소비된 입력만 지우도록 수정했다. 실제 Chromium에서 두 번 전송한 내용과 파일 목록을 검증했다.
+
 ### 2026-11-17 — C6 등록된 파생 사본의 삭제 closure 누락
 
 - I2 재검토 probe가 원초안→템플릿→사본의 등록을 원본 등록보다 먼저 완료한 뒤 실제 원본 삭제를 해도 파생 source/batch 본문이 남음을 확인했다. 이전230 native의 private 사본 범위만으로 등록/발행 후까지 해결됐다고 판단한 것이 부족했다.
