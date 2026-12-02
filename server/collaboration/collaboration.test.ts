@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it } from "bun:test";
 import { Pool } from "pg";
 import { createServer, type Server } from "node:https";
 import { testTlsCertificate } from "../test-tls-fixture";

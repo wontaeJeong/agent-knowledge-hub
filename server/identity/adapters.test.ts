@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import {
   signedDirectoryAuthority,
   ApprovedHttpsGlobalLogout,

@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "bun:test";
 import { NotificationPanel } from "./notifications";
 import { ApiError, type OperationalApi } from "./api";
 test("a failed refresh clears previously visible private titles and links", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let denied = false;
   const api = {
     get: async (path: string) => {
@@ -77,10 +78,10 @@ test("a failed refresh clears previously visible private titles and links", asyn
   expect(el.querySelector('a[href*="secret"]')).toBeNull();
   await act(async () => root.unmount());
   el.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 test("older successful refresh cannot restore titles after a newer permission failure", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
     release = resolve;
@@ -143,10 +144,10 @@ test("older successful refresh cannot restore titles after a newer permission fa
   expect(el.querySelector('a[href*="secret"]')).toBeNull();
   await act(async () => root.unmount());
   el.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 test("an older failed refresh cannot clear newer authorized results", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
     release = resolve;
@@ -211,10 +212,10 @@ test("an older failed refresh cannot clear newer authorized results", async () =
   expect(el.textContent).not.toContain("오래된 오류");
   await act(async () => root.unmount());
   el.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 test("scope subscriptions and processing use authenticated API routes and show event meaning", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const posts: { path: string; body: unknown }[] = [];
   const api = {
     get: async (path: string) => {
@@ -293,5 +294,5 @@ test("scope subscriptions and processing use authenticated API routes and show e
   });
   await act(async () => root.unmount());
   el.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });

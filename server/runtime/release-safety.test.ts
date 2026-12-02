@@ -1,6 +1,7 @@
-import { expect, test, afterEach, vi } from "vitest";
+import { unstubAllEnvs } from "../../tests/support/stubs";
+import { expect, test, afterEach } from "bun:test";
 import { approveInProcessModelFixture } from "../policy/test-fixture";
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => unstubAllEnvs());
 import { Pool } from "pg";
 import { createServer } from "node:http";
 import { readFile, readdir } from "node:fs/promises";
@@ -246,7 +247,7 @@ test("image schema gate rejects004 and wrong checksums, then005 enables protecte
     startupUrl.searchParams.set("options", `-c search_path=${schema}`);
     const startup = spawnSync(
       process.execPath,
-      ["--import", "tsx", "server/runtime/main.ts"],
+      ["server/runtime/main.ts"],
       {
         env: { ...process.env, DATABASE_URL: startupUrl.href },
         encoding: "utf8",

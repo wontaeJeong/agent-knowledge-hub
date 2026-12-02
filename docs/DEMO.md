@@ -2,7 +2,7 @@
 
 ## 준비
 
-압축본: npm run demo. 소스: npm ci → npm run build → npm run demo. http://127.0.0.1:8080/#/compile 을 연다. 합성 예시만 사용하며 검토자 역할로 시작한다. 설정에서 초기화할 수 있다.
+압축본: bun run demo. 소스: bun install --frozen-lockfile → bun run build → bun run demo. http://127.0.0.1:8080/#/compile 을 연다. 합성 예시만 사용하며 검토자 역할로 시작한다. 설정에서 초기화할 수 있다.
 
 ## Ingest
 

@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { collectArtifact } from "./collectors";
 it("rejects assistant artifacts without a trusted session binding regardless of caller selection", async () => {

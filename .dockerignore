@@ -13,3 +13,6 @@ artifacts
 coverage
 demo-dist
 .local-wiki-demo
+.codegraph
+.playwright-mcp
+*.tsbuildinfo

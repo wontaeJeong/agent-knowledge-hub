@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
@@ -6,7 +6,7 @@ import { mkdtemp, realpath, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
-import { tsImport } from "tsx/esm/api";
+import { migrate } from "../../server/database.ts";
 import {
   coordinatedBackup,
   openBundle,
@@ -43,7 +43,7 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
     max: 4,
   });
   const { MUTATION_GATE: serverGate, acquireSharedMutationGate } =
-    await tsImport("../../server/operations/gate.ts", import.meta.url);
+    await import("../../server/operations/gate.ts");
   assert.equal(serverGate, MUTATION_GATE);
   const root = await mkdtemp(join(await realpath(tmpdir()), "akh-db-backup-")),
     content = process.env.OPERATIONS_TEST_BLOB_ROOT ?? join(root, "content");
@@ -60,6 +60,7 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
   const restore = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
   let created = false;
   try {
+    await migrate(pool);
     await pool.query("INSERT INTO workspaces VALUES($1)", [ws]);
     await pool.query("INSERT INTO resources VALUES($1,'source','s')", [ws]);
     await pool.query(
@@ -172,14 +173,8 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
         readRecoveryLedger,
         assertOperationalStartup,
         captureRecoveryLedger,
-      } = await tsImport(
-        "../../server/operations/recovery.ts",
-        import.meta.url,
-      );
-      const { sealExport, openExport } = await tsImport(
-        "../../server/operations/service.ts",
-        import.meta.url,
-      );
+      } = await import("../../server/operations/recovery.ts");
+      const { sealExport, openExport } = await import("../../server/operations/service.ts");
       const signing = "independent-signing".repeat(4),
         ledger = {
           ...openExport(await captureRecoveryLedger(pool,key,signing),key,signing),
@@ -299,10 +294,7 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
     const newest = (await target.list()).find(
       (r) => r.name !== result.name,
     ).name;
-    const { captureRecoveryLedger } = await tsImport(
-      "../../server/operations/recovery.ts",
-      import.meta.url,
-    );
+    const { captureRecoveryLedger } = await import("../../server/operations/recovery.ts");
     const v3Signing = "independent-stream-signing".repeat(3),
       v3Ledger = join(root, "v3-current-ledger");
     await writeFile(

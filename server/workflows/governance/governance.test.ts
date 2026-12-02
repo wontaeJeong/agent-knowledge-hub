@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, test, expect } from "vitest";
+import { beforeEach, afterEach, test, expect } from "bun:test";
 import { fixture, adoptFixture, page } from "../../test-support";
 import { authorizeActionDb } from "../../access/index";
 import { propose, approve, publish } from "../../publication";

@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import type { OperationalApi } from "../api";
 let roots: ReturnType<typeof createRoot>[] = [];
 afterEach(async () => {
@@ -9,10 +10,10 @@ afterEach(async () => {
   roots = [];
   document.body.innerHTML = "";
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 async function components() {
-  const m = await import(/* @vite-ignore */ String("./PersonalLibrary")).catch(
+  const m = await import(String("./PersonalLibrary")).catch(
     () => ({ PersonalLibrary: undefined, DocumentPersonalControls: undefined }),
   );
   expect(m.PersonalLibrary, "personal library view").toBeDefined();
@@ -25,7 +26,7 @@ const page = (
   revision = 1,
 ) => ({ items: ids.map(row), nextCursor, revision });
 async function mount(Component: any, props: any) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);

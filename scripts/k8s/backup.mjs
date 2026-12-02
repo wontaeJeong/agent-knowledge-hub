@@ -17,7 +17,7 @@ if (
   !process.env.CONTENT_DIRECTORY
 ) {
   console.error(
-    "Usage: DATABASE_URL=... CONTENT_DIRECTORY=... node scripts/k8s/backup.mjs CONTEXT NAMESPACE INDEPENDENT_BACKUP_MOUNT",
+    "Usage: DATABASE_URL=... CONTENT_DIRECTORY=... bun scripts/k8s/backup.mjs CONTEXT NAMESPACE INDEPENDENT_BACKUP_MOUNT",
   );
   process.exit(1);
 }

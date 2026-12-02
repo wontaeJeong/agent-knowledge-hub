@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { entryMode, workspaceHref, demoHref } from "./entry";
 
 test("public and informational links stay on the landing page without opting into a client", () => {

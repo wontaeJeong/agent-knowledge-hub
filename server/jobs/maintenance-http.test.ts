@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { createServer } from "node:http";
 import { writeFile, access as fileAccess, unlink } from "node:fs/promises";
 import * as oidc from "openid-client";

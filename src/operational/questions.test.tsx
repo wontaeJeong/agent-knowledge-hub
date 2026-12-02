@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QuestionsWorkbench, questionRequest } from "./questions";
 import { OperationalApi } from "./api";

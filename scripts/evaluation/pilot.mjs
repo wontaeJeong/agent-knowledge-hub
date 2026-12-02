@@ -219,7 +219,7 @@ if (
   const [runFile, ballotFile] = process.argv.slice(2);
   if (!runFile || !ballotFile)
     throw Error(
-      "Usage: node scripts/evaluation/pilot.mjs RUN.json BALLOT.json",
+      "Usage: bun scripts/evaluation/pilot.mjs RUN.json BALLOT.json",
     );
   const read = async (path) => JSON.parse(await readFile(path, "utf8"));
   process.stdout.write(

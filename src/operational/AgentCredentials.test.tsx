@@ -1,7 +1,7 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import AgentCredentials from "./AgentCredentials";
 import type { Identity, OperationalApi } from "./api";
 

@@ -8,7 +8,7 @@
 
 ## 릴리즈별 근거 조회
 
-`node scripts/release-status.mjs /tmp/knowledge-release.json`은 전체 기준과 부분 근거를 출력한다. EDT-001의 문서 왕복과 CORE-006의 답변 재편입은 [근거 목록](operational-evidence.json)의 확인 커밋·구현·시험·기록·남은 조건에서 찾을 수 있다.
+`bun scripts/release-status.mjs /tmp/knowledge-release.json`은 전체 기준과 부분 근거를 출력한다. EDT-001의 문서 왕복과 CORE-006의 답변 재편입은 [근거 목록](operational-evidence.json)의 확인 커밋·구현·시험·기록·남은 조건에서 찾을 수 있다.
 
 운영 인수 집계에는 `--commit=<40자리 SHA> --environment=<인수 환경명>`을 함께 지정한다. 제품·운영 담당자가 기존 승인 기록을 확인한 뒤 해당 요구사항의 `approvals` 배열에 requirementId, 원문 acceptance, 실제 배포 commit, environment, approvedBy, 시간대가 포함된 approvedAt, 승인 증거 위치 record를 검토 PR로 등록한다. 생성기는 지정한 환경·커밋·원문에 맞는 결정만 집계한다. 현재 저장소에는 운영 승인 기록이 없다. 승인권자의 신원·권한과 외부 증거 내용 검토는 해당 인수 절차에서 수행한다. 공개 저장소에는 내부 문서 본문이나 접근 자격을 기록하지 않는다.
 

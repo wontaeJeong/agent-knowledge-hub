@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, onTestFinished } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import os from "node:os";
@@ -9,8 +9,7 @@ import { startDevServer } from "./dev-server.mjs";
 
 test(
   "official MCP client edits personal knowledge, cannot publish, closes on EOF and resumes",
-  { timeout: 15000 },
-  async (t) => {
+  async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "wiki-mcp-"));
     const page = {
       id: "guide",
@@ -28,7 +27,7 @@ test(
       pages: [page],
     });
     let client;
-    t.after(async () => {
+    onTestFinished(async () => {
       await client?.close();
       await remote.close();
       await rm(dir, { recursive: true, force: true });
@@ -111,4 +110,5 @@ test(
       "written by an agent",
     );
   },
+  15000,
 );

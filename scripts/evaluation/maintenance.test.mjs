@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { runMaintenance } from "./maintenance.mjs";
 const sources = [0, 1, 2].map((i) => ({

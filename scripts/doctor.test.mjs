@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,34 +9,28 @@ import { diagnose } from "./doctor.mjs";
 
 test("diagnostics reject unsupported runtimes at the supported boundaries", () => {
   for (const [version, supported] of [
-    ["20.20.0", false],
-    ["22.11.0", false],
-    ["22.12.0", false],
-    ["22.22.1", false],
-    ["22.22.2", true],
-    ["22.23.0", true],
-    ["24.14.0", false],
-    ["24.15.0", true],
-    ["25.7.0", false],
-    ["26.0.0", false],
+    [undefined, false],
+    ["1.3.10", false],
+    ["1.4.5", true],
+    ["1.4.6", false],
   ]) {
     const result = diagnose({
-      nodeVersion: version,
+      bunVersion: version,
       dependenciesInstalled: true,
     });
     assert.equal(result.ok, supported, version);
     if (!supported)
-      assert.match(result.messages.join("\n"), /Node.*22\.22\.2.*24/);
+      assert.match(result.messages.join("\n"), /Bun.*1\.4\.5/);
   }
 });
 
 test("missing dependencies provide an actionable reproducible install command", () => {
   const result = diagnose({
-    nodeVersion: "24.15.0",
+    bunVersion: "1.4.5",
     dependenciesInstalled: false,
   });
   assert.equal(result.ok, false);
-  assert.match(result.messages.join("\n"), /npm ci/);
+  assert.match(result.messages.join("\n"), /bun install --frozen-lockfile/);
 });
 
 test("diagnostic CLI fails without dependencies without reading secrets", async () => {
@@ -55,7 +49,7 @@ test("diagnostic CLI fails without dependencies without reading secrets", async 
       },
     );
     assert.equal(result.status, 1);
-    assert.match(result.stdout, /npm ci/);
+    assert.match(result.stdout, /bun install --frozen-lockfile/);
     assert.doesNotMatch(result.stdout + result.stderr, /must-not-print-this/);
   } finally {
     await rm(cwd, { recursive: true, force: true });

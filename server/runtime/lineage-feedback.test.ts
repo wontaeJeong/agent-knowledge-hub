@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { fixture, source, adoptFixture } from "../test-support";
 import { RuntimeService } from "./knowledge";
@@ -19,7 +20,7 @@ const draft = {
   sourceIds: [source.id],
   baseVersion: 1,
 };
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => unstubAllEnvs());
 async function setup() {
   const f = await fixture();
   await adoptFixture(f.pool, f.workspaceId);
@@ -252,9 +253,9 @@ test.each(["page", "source", "policy"] as const)(
     await new Promise<void>((r) => model.listen(0, "127.0.0.1", r));
     const base = `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`;
     try {
-      vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
-      vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-loopback");
-      vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "feedback-loopback");
+      stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
+      stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-loopback");
+      stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "feedback-loopback");
       const authorization = await approveLocalTransmissionFixture(
         f.pool,
         f.workspaceId,

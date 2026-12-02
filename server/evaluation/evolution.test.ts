@@ -1,6 +1,7 @@
 // @ts-expect-error the offline evaluator is a JavaScript module
 import { adjudicatePilot, pilotDigest } from "../../scripts/evaluation/pilot.mjs";
-import { test, expect, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { test, expect } from "bun:test";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import * as oidc from "openid-client";
@@ -121,11 +122,11 @@ test("three actual HTTP model maintenance cycles create maintained snapshots and
   ]);
   const modelBase = `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`,
     issuer = `http://127.0.0.1:${(idp.address() as { port: number }).port}`;
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "loopback");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "litellm");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "p10-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "loopback");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "litellm");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "p10-fixture");
   const runtime = new RuntimeService(f.pool);
   for (const [id, content] of [
     ["source-b", "Linux 1.0 반증: 실패"],
@@ -679,6 +680,6 @@ test("three actual HTTP model maintenance cycles create maintained snapshots and
       ),
     );
     await f.pool.end();
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
   }
 }, 30000);

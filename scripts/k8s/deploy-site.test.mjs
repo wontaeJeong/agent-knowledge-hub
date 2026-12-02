@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { liveSecretFailures, migrationJob, rolloutPlan } from "./deploy-site.mjs";
 
@@ -65,7 +65,7 @@ test("migration job inherits immutable app image/network boundary but not probes
   assert.equal(job.metadata.namespace, "agent-knowledge-hub-stg");
   const container = job.spec.template.spec.containers[0];
   assert.equal(container.image, digest);
-  assert.deepEqual(container.command, ["npm", "run", "migrate:server"]);
+  assert.deepEqual(container.command, ["bun", "run", "migrate:server"]);
   assert.equal(container.readinessProbe, undefined);
   assert.equal(container.envFrom, undefined);
   assert.deepEqual(container.env.map((e) => e.name), ["DATABASE_URL", "ACCESS_BOOTSTRAP_JSON"]);

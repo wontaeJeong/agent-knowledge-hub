@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test } from 'bun:test';
 import type { Pool } from 'pg';
 import { fixture, adoptFixture } from '../test-support';
 import { AccessService, authorizeInTransaction } from '../access/index';

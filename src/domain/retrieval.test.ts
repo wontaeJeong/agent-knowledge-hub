@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect } from "bun:test";
 import { seed } from "./seed";
 import { retrieve } from "./wiki";
 it("retrieves Korean nouns with common particles in a natural question", () => {

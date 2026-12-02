@@ -200,7 +200,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [context, environment, site, ...flags] = process.argv.slice(2);
   try {
     if (!site || flags.some((f) => !["--apply", "--approve-prod"].includes(f) && !f.startsWith("--stage-evidence=") && !f.startsWith("--prod-backup=")))
-      throw Error("Usage: node scripts/k8s/deploy-site.mjs CONTEXT stg|prod SITE_DIR [--apply] [--approve-prod]");
+      throw Error("Usage: bun scripts/k8s/deploy-site.mjs CONTEXT stg|prod SITE_DIR [--apply] [--approve-prod]");
     const backupFlag = flags.find(f=>f.startsWith("--prod-backup="));
     const result = deploySite({
       prodBackup: backupFlag && JSON.parse(readFileSync(backupFlag.slice("--prod-backup=".length),"utf8")),

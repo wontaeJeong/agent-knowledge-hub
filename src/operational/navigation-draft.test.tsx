@@ -1,18 +1,19 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { OperationalApi } from "./api";
 import { LinkCompletion } from "./document-navigation";
 import { WorkflowPanel } from "./workflows";
 
 beforeEach(() => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   window.localStorage.clear();
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   document.body.innerHTML = "";
 });
 async function change(
@@ -43,10 +44,9 @@ test("pending insertion invokes the committed current draft callback", async () 
   vi.spyOn(api, "post")
     .mockResolvedValueOnce(candidates)
     .mockImplementationOnce(
-      () =>
-        new Promise((complete) => {
-          resolve = complete;
-        }),
+      async <T,>() => (await new Promise<typeof candidates>((complete) => {
+        resolve = complete;
+      })) as T,
     );
   const node = document.createElement("div");
   document.body.append(node);
@@ -135,7 +135,7 @@ test.each([false, true])("typing while insertion authorization is pending surviv
       },
     ],
   };
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit = {}) => {
       const path = String(url).split("/api/v1")[1];

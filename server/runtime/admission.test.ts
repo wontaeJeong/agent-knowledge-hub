@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { HttpAdmission } from "./admission";
 test("global concurrency is held until real handler completion and release is idempotent", () => {
   const limits = new HttpAdmission({ globalActive: 1, principalActive: 1 });

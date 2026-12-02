@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import {
   buildDocumentOutline,
   findDocumentMatches,
@@ -11,7 +12,7 @@ import { DocumentReader } from "./DocumentReader";
 import { segmentAnchors } from "../../../server/workflows/versions/diff";
 import { convenienceHref, parseConvenienceLocation } from "./route";
 import { resumeWorkspaceLink } from "../api";
-vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
@@ -61,7 +62,7 @@ test("search uses rendered safe text including Korean code/table with a bounded 
   expect(findDocumentMatches("한글 ".repeat(2000), "한글")).toHaveLength(1000);
 });
 test("reader preserves sanitizer, navigates previous/next with keyboard and offers denied code-copy fallback", async () => {
-  vi.stubGlobal("navigator", {
+  stubGlobal("navigator", {
     clipboard: { writeText: vi.fn().mockRejectedValue(Error("denied")) },
   });
   const { host, root } = await mount();
@@ -196,7 +197,7 @@ test("latest reader rejects removed anchors and clears revoked permissions befor
 });
 test("latest/fixed copy uses the selected stable block and denied Clipboard exposes selectable exact URL", async () => {
   const writeText = vi.fn().mockRejectedValue(Error("denied"));
-  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  stubGlobal("navigator", { clipboard: { writeText } });
   const { host, root } = await mount();
   await act(async () =>
     host.querySelector<HTMLButtonElement>("[data-block-share]")!.click(),
@@ -296,7 +297,7 @@ test("a late successful latest copy cannot replace the newer failed fixed-copy f
         }),
     )
     .mockRejectedValueOnce(Error("fixed denied"));
-  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  stubGlobal("navigator", { clipboard: { writeText } });
   const { host, root } = await mount();
   await click(host, "최신 문서 링크 복사");
   await click(host, "v2 고정 링크 복사");
@@ -327,7 +328,7 @@ test("new copy clears stale feedback; pending completion cannot cross a document
           finishThird = resolve;
         }),
     );
-  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  stubGlobal("navigator", { clipboard: { writeText } });
   const { host, root } = await mount();
   await click(host, "v2 고정 링크 복사");
   expect(host.querySelector("textarea")).not.toBeNull();

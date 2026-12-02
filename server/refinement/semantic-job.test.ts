@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, it, vi } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -39,7 +40,7 @@ afterEach(async () => {
       await admin.end();
     }
   }
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 type Reply = (
   body: any,
@@ -117,7 +118,7 @@ async function setup(reply?: Reply, configured = true) {
         allowTransmission: true,
       })
     : undefined;
-  vi.stubEnv(
+  stubEnv(
     "AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID",
     "semantic-local-fixture",
   );
@@ -786,10 +787,10 @@ it("lease loss after the request write rolls back findings and the stage checkpo
 });
 it("production runtime bridge admits a bounded lint-only credential and executes the sealed semantic adapter through real HTTP", async () => {
   const f = await setup();
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", f.baseUrl);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "requested-fixture");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "semantic-http-fixture");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", f.baseUrl);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "requested-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "semantic-http-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
   const directory: RuntimeIdentityOptions = {
     directoryProviderId: "semantic-explicit-fixture-roster",
     directoryStatus: async (subject) => ({

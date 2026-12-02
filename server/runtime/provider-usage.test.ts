@@ -1,5 +1,5 @@
 import {createServer,type Server} from "node:http";
-import {afterAll,afterEach,beforeAll,beforeEach,expect,test} from "vitest";
+import {afterAll,afterEach,beforeAll,beforeEach,expect,test} from "bun:test";
 import {fixture,adoptFixture} from "../test-support";
 import {approveLocalTransmissionFixture} from "../policy/test-fixture";
 import {normalizeProviderUsage} from "../model-usage";

@@ -12,9 +12,11 @@ Direct package metadata at the packaged lockfile versions. Preserve original not
 | katex | 0.19.1 | MIT |
 | mermaid | 12.3.0 | MIT |
 | parse5 | 8.0.1 | MIT |
+| @jspm/core | 2.1.0 | Apache-2.0 |
+| quickjs-emscripten-core | 0.32.0 | MIT |
+| @jitl/quickjs-wasmfile-release-sync | 0.32.0 | MIT |
 | pg | 8.23.1 | MIT |
 | openid-client | 6.8.4 | MIT |
-| tsx | 4.20.6 | MIT |
 | yaml | 2.9.1 | ISC |
 | yauzl | 3.4.0 | MIT |
 | csv-parse | 7.0.3 | MIT |
@@ -25,12 +27,13 @@ Direct package metadata at the packaged lockfile versions. Preserve original not
 | react-dom | 19.3.1 | MIT |
 | @types/react | 19.3.0 | MIT |
 | @types/react-dom | 19.3.0 | MIT |
-| @vitejs/plugin-react | 6.1.2 | MIT |
 | prettier | 3.9.10 | MIT |
 | sharp | 0.35.5 | Apache-2.0 |
 | typescript | 7.0.2 | Apache-2.0 |
-| vite | 8.3.5 | MIT |
-| vitest | 5.0.5 | MIT |
+| @types/bun | 1.4.5 | MIT |
+| @sinonjs/fake-timers | 15.5.0 | BSD-3-Clause |
+| jsdom | 30.1.3 | MIT |
+| @types/jsdom | 30.0.0 | MIT |
 
 parse5 8.0.1 was promoted from an existing pinned transitive dependency to a direct runtime dependency for internal-link HTML parsing; its version and transitive entities 8.1.0 remain unchanged. Its original MIT license is retained in third-party-licenses/parse5-LICENSE.
 

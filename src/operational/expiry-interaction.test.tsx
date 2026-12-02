@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "bun:test";
 import { WorkflowPanel } from "./workflows";
 import type { OperationalApi } from "./api";
 test("document expiry settings retain the base revision and require a change reason", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const posts: any[] = [];
   const api = {
     get: async (path: string) =>
@@ -74,5 +75,5 @@ test("document expiry settings retain the base revision and require a change rea
   });
   await act(async () => root.unmount());
   el.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });

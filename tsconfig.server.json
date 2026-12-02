@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "types": ["node"], "lib": ["ES2022", "DOM"] },
+  "compilerOptions": { "types": ["node", "bun-types/test"], "lib": ["ES2022", "DOM"] },
   "include": ["server", "src/domain"]
 }

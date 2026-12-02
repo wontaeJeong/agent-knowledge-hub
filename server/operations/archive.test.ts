@@ -1,4 +1,4 @@
-import { test, expect, afterAll } from "vitest";
+import { test, expect, afterAll } from "bun:test";
 import { Pool } from "pg";
 import { fixture, adoptFixture } from "../test-support";
 import { OperationsService, appendOperationalAudit } from "./service";

@@ -155,4 +155,4 @@
 
 결과 JSON과 판정표는 승인된 내부 저장소에 보관한다. 판정표 최상위에 `runHash`(실행 JSON을 파싱한 값의 `pilotDigest`), `judge`, `reviewedAt`, `rows`를 적는다. 각 완료 과제의 taskId·stage·repeat·condition을 복사한다. 판정자는 답변 결론·조건에 대한 이유(reason), 후속 실제 작업 기록(evidenceRef), 의미 지지(supported/unsupported/uncertain/appropriate-abstention), 실제 작업 결과(success/failure/unmeasured)를 각각 support와 downstream에 기록한다. citations에는 답변에서 판정의 근거로 삼은 정확한 sourceId·version·quote를 적는다. 적절한 보류는 예상 보류와 대조한다. 더 세밀한 주장별 판단과 이견은 연결된 작업 기록에 남긴다.
 
-`node scripts/evaluation/pilot.mjs RUN.json BALLOT.json`은 로컬에서 세 조건의 전체 배정·완료·판정·후속 성공·안전 실패와 비용을 대조한다. 누락된 작업, 안전 실패, 미측정 비용은 기준 통과를 막는다. 다른 호스트 결과는 같은 과제·권한·버전·예산인지 확인한 뒤 호스트별로 병기한다. 이 도구는 외부 전송과 조직 인증을 수행하지 않는다. 정답, 원본, 판정표와 내부 업무 기록을 공개 PR에 첨부하지 않는다. 합성 HTTP·커넥터 시험 및 수치 기준 통과만으로 실제 업무 효과를 승인하지 않는다.
+`bun scripts/evaluation/pilot.mjs RUN.json BALLOT.json`은 로컬에서 세 조건의 전체 배정·완료·판정·후속 성공·안전 실패와 비용을 대조한다. 누락된 작업, 안전 실패, 미측정 비용은 기준 통과를 막는다. 다른 호스트 결과는 같은 과제·권한·버전·예산인지 확인한 뒤 호스트별로 병기한다. 이 도구는 외부 전송과 조직 인증을 수행하지 않는다. 정답, 원본, 판정표와 내부 업무 기록을 공개 PR에 첨부하지 않는다. 합성 HTTP·커넥터 시험 및 수치 기준 통과만으로 실제 업무 효과를 승인하지 않는다.

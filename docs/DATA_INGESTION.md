@@ -75,7 +75,17 @@ flowchart TD
 
 `uploading → queued/running(preflight) → parsed → queued/running(model) → review_ready/no_changes → proposed`가 기본 경로다. `failed / cancelled / authorization_required`는 성공과 구별한다. 선택 의미 변경은 revision을 올리고 분석/확인을 무효화한다.
 
-worker는 DB에서 SKIP LOCKED로 claim하고 120초 lease/20초 heartbeat·세대 fencing을 사용한다. 원본 분석은 별도 자식 프로세스에서 256 MiB V8 heap/30초 제한으로 수행한다. checkpoint는 파싱·선택·실행/모델 호출 시도 상태이며 개별 청크 모델 출력 재사용이나 외부 호출 exactly-once 과금을 보장하지 않는다.
+워커는 DB에서 SKIP LOCKED로 작업을 가져와 120초 lease, 20초 heartbeat와 세대 fencing을 사용한다. Linux·Windows·macOS 모두 호스트의 Bun 자식에서 편입할 수 있다. 부모는 IPC로 원본을 전달하고 기본 30초를 넘기면 자식을 강제 종료한다. 자식에는 서버 자격증명을 상속하지 않으며 작업 디렉터리의 `.env`도 로드하지 않는다.
+
+| 호스트 | 파서별 256 MiB 상한 |
+| --- | --- |
+| Linux | 실행 전 `/usr/bin/prlimit`으로 데이터 세그먼트와 비공개 쓰기 가능 매핑의 soft/hard RLIMIT_DATA를 설정한다. |
+| Windows | 부모가 자식을 Windows Job Object에 등록한 뒤 원본을 보낸다. 커널이 프로세스의 private committed memory를 제한한다. |
+| macOS | Bun 자식이 동일한 파서를 QuickJS/WebAssembly 안에서 실행한다. ZIP 해제와 레코드 파싱이 사용하는 Wasm 선형 메모리는 최대 4,096페이지(256 MiB)이며 게스트 JS 할당에도 256 MiB 한도를 적용한다. 문자 디코딩·SHA-256은 최대 25 MiB 단위로 호스트에 전달한다. Bun 호스트와 IPC 버퍼는 게스트 한도에서 제외된다. |
+
+25 MiB/파일·20,000레코드는 입력 형식의 상한이다. 파서 메모리 또는 30초 실행 한도에 먼저 도달할 수 있다. 이 경우 워커가 실패를 기록하고 원본을 부분 편입하지 않는다.
+
+checkpoint는 파싱·선택·실행과 모델 호출 시도 상태를 저장한다. 개별 청크 모델 출력 재사용과 외부 호출의 exactly-once 과금은 보장하지 않는다.
 
 작업 위임은 originating session·주체·공간·role·선택 revision·정책·모델 설정·최대 1시간에 고정한다. 탭 닫기는 세션/작업 철회가 아니지만 자연 세션 만료·명시 로그아웃·IdP 실패·역할 회수는 다음 단계/결과 저장을 막는다. 모델 응답 후에도 원본/전체 입력 ACL·기준/정책을 재검사한다. 취소 요청과 취소 완료는 구분하며 이미 전송한 입력의 공급자 측 회수를 약속하지 않는다.
 

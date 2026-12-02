@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "vitest";
+import { afterAll, expect, test } from "bun:test";
 import { type Pool } from "pg";
 import { fixture, adoptFixture, source, page } from "../test-support";
 import { authorizeInTransaction } from "../access/index";

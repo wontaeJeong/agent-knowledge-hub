@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { parseImport, zipEntries, hash, type ParserFile } from "./parser";
 import { defaultSelection } from "../../src/domain/imports";
 

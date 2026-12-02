@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, onTestFinished } from "bun:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -8,7 +8,7 @@ import os from "node:os";
 import { startDevServer } from "./dev-server.mjs";
 const exec = promisify(execFile);
 
-test("CLI persists private work, exposes a frozen review, and publishes only with reviewer credentials", async (t) => {
+test("CLI persists private work, exposes a frozen review, and publishes only with reviewer credentials", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wiki-cli-"));
   const page = {
     id: "guide",
@@ -28,7 +28,7 @@ test("CLI persists private work, exposes a frozen review, and publishes only wit
     },
     pages: [page],
   });
-  t.after(async () => {
+  onTestFinished(async () => {
     await remote.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -81,9 +81,9 @@ test("CLI persists private work, exposes a frozen review, and publishes only wit
   );
 });
 
-test("CLI refuses non-synthetic service configuration", async (t) => {
+test("CLI refuses non-synthetic service configuration", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wiki-cli-config-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, "config.json");
   await writeFile(file, "{}");
   await assert.rejects(

@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { fixture, adoptFixture } from "../test-support";
 import { authorizeInTransaction } from "../access";
 import { CollaborationService, resolveGovernanceResponsibility } from "./index";
