@@ -220,7 +220,7 @@ try {
     console.log(k(["logs", "deployment/knowledge-app", "--tail=100"]));
   else
     throw Error(
-      "Use: node scripts/k8s/local.mjs up [--model-env /absolute/path] | status | logs",
+      "Use: bun scripts/k8s/local.mjs up [--model-env /absolute/path] | status | logs",
     );
 } catch (error) {
   // A child process may have received secrets via stdin. Never echo its command,

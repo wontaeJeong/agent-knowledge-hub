@@ -75,7 +75,7 @@ flowchart TD
 
 `uploading → queued/running(preflight) → parsed → queued/running(model) → review_ready/no_changes → proposed`가 기본 경로다. `failed / cancelled / authorization_required`는 성공과 구별한다. 선택 의미 변경은 revision을 올리고 분석/확인을 무효화한다.
 
-worker는 DB에서 SKIP LOCKED로 claim하고 120초 lease/20초 heartbeat·세대 fencing을 사용한다. 원본 분석은 별도 자식 프로세스에서 256 MiB V8 heap/30초 제한으로 수행한다. checkpoint는 파싱·선택·실행/모델 호출 시도 상태이며 개별 청크 모델 출력 재사용이나 외부 호출 exactly-once 과금을 보장하지 않는다.
+worker는 DB에서 SKIP LOCKED로 claim하고 120초 lease/20초 heartbeat·세대 fencing을 사용한다. Linux Bun 파서 자식은 시작 전에 `prlimit`으로 데이터 세그먼트(힙·private writable mmap 포함)의 soft/hard 한도를 각각 256 MiB로 설정한다. 부모는 30초가 지나면 SIGKILL로 종료한다. 파서는 IPC로 입력을 받으며 서버 환경변수와 작업 디렉터리의 `.env`를 읽지 않는다. macOS·Windows에서 자료 편입을 실행할 때는 [로컬 Linux 서버 이미지](OPERATIONAL_SETUP.md)를 사용한다. checkpoint는 파싱·선택·실행/모델 호출 시도 상태이며 개별 청크 모델 출력 재사용이나 외부 호출 exactly-once 과금을 보장하지 않는다.
 
 작업 위임은 originating session·주체·공간·role·선택 revision·정책·모델 설정·최대 1시간에 고정한다. 탭 닫기는 세션/작업 철회가 아니지만 자연 세션 만료·명시 로그아웃·IdP 실패·역할 회수는 다음 단계/결과 저장을 막는다. 모델 응답 후에도 원본/전체 입력 ACL·기준/정책을 재검사한다. 취소 요청과 취소 완료는 구분하며 이미 전송한 입력의 공급자 측 회수를 약속하지 않는다.
 

@@ -14,7 +14,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   console.log("NOT EXECUTED: native Kind backup/restore acceptance (operations-backup-db.test.mjs); requires dedicated DB + Kind context.");
   const files = staticSuites(readdirSync(new URL("./", import.meta.url)))
     .map((name) => fileURLToPath(new URL(name, import.meta.url)));
-  const result = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit" });
+  const result = spawnSync(process.execPath, ["test", "--isolate", ...files], { stdio: "inherit" });
   if (result.error) console.error("K8S_TEST_RUNNER_FAILED");
   process.exitCode = result.status ?? 1;
 }

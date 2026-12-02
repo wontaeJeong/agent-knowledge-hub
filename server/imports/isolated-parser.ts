@@ -1,24 +1,43 @@
-import { fork } from "node:child_process";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type { ParserFile } from "./parser";
 import type { ImportSelection, ParsedImport } from "../../src/domain/imports";
+// Linux RLIMIT_DATA covers the child's data segment and private writable
+// allocations. Keep Bun's up-front allocator reservations inside that budget.
+export function spawnParser(entry: string, cwd = process.cwd()) {
+  if (process.platform !== "linux") throw Error("PARSER_REQUIRES_LINUX");
+  const dataLimit = 256 * 1024 * 1024;
+  return spawn("/usr/bin/prlimit", [
+    `--data=${dataLimit}:${dataLimit}`, "--",
+    process.execPath, "--no-env-file", entry,
+  ], {
+    cwd,
+    env: {
+      LANG: "C.UTF-8",
+      NODE_ENV: "production",
+      BUN_JSC_useJIT: "false",
+      BUN_JSC_structureHeapSizeInKB: "65536",
+      MIMALLOC_ARENA_RESERVE: "8192",
+      MALLOC_ARENA_MAX: "1",
+    },
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    serialization: "advanced",
+  });
+}
+
 export async function isolatedParse(
   files: ParserFile[],
   selection: ImportSelection,
   timeout = 30_000,
 ): Promise<ParsedImport> {
   return new Promise((resolve, reject) => {
-    const child = fork(new URL("./parser-child.ts", import.meta.url), [], {
-      execArgv: ["--import", "tsx", "--max-old-space-size=256"],
-      env: { NODE_ENV: process.env.NODE_ENV || "production", LANG: "C.UTF-8" },
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
-      serialization: "advanced",
-    });
+    const child = spawnParser(fileURLToPath(new URL("./parser-child.ts", import.meta.url)));
     let settled = false;
     const done = (error: Error | null, result?: ParsedImport) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      child.kill();
+      child.kill("SIGKILL");
       if (error) reject(error);
       else resolve(result!);
     };

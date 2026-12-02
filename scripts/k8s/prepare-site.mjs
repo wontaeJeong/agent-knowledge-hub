@@ -264,7 +264,7 @@ export function writeSite(config, outputRoot) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [configPath, outputRoot = "deploy/sites"] = process.argv.slice(2);
-    if (!configPath) throw Error("Usage: node scripts/k8s/prepare-site.mjs SITE.json [OUTPUT_ROOT]");
+    if (!configPath) throw Error("Usage: bun scripts/k8s/prepare-site.mjs SITE.json [OUTPUT_ROOT]");
     const config = JSON.parse(readFileSync(configPath, "utf8"));
     const target = writeSite(config, outputRoot);
     console.log("Non-secret overlay created: " + target);

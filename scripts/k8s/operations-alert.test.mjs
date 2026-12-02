@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtemp, readFile, realpath } from "node:fs/promises";
@@ -65,7 +65,7 @@ test("real approved TLS webhook/email delivery, rejection and timeout without ex
  console.log('VERIFIED');`;
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "--input-type=module", "-e", script],
+      ["-e", script],
       {
         env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
         stdio: ["ignore", "pipe", "pipe"],

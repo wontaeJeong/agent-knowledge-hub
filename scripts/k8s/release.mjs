@@ -49,7 +49,7 @@ export function migrationJob(deployment, name) {
               name: "migrate",
               image: app.image,
               imagePullPolicy: app.imagePullPolicy ?? "IfNotPresent",
-              command: ["npm", "run", "migrate:server"],
+              command: ["bun", "run", "migrate:server"],
               env: [
                 {
                   name: "DATABASE_URL",
