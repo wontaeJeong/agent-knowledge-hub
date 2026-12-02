@@ -6,8 +6,8 @@
 |---|---|---|---|
 |1|questions/feedback의 고정 버전 신고와 배정 후보 조회|PostgreSQL에서 두 담당자의 인수 경쟁, 사유 기각, 수정 제안 연결, 실제 발행 재전달, 신고자의 권한별 결과 열기. 웹 재검토함 확인|MERGED · [#95](https://github.com/wontaeJeong/agent-knowledge-hub/pull/95) · 15319c47e2527d295b9dbebae9d4e6f8d6bf2dfb · CI 및 PostgreSQL 72건 통과|
 |2|convenience/SearchPage의 빈 결과|성공한 0건에만 요청. 공유 문구·팀 명시 확인, 기존 문서 연결·신규 발행으로 답하기. 개인 검색어 비전송, 타 팀 제한, 신청자 결과 시험|MERGED · [#105](https://github.com/wontaeJeong/agent-knowledge-hub/pull/105) · b11ca85c40360409f77d6fc67d83d5ec27cc9bc7 · Bun 표준 검사, PostgreSQL 119건, 운영 UI·CI 통과|
-|3|agents/service의 결과 보고와 자격증명|REST 및 MCP에서 기존 호출, 보고 전용, 읽기 전용 거절, 사용 버전 0개 및 선택한 문서 요청의 원자적 재시도 시험|진행 / 운영 REST·MCP·자격증명 인수|
-|4|imports/parser의 파일 내부 중복과 정리 대상|사용자·출처·이전 처리 이력 기준으로 ID 및 TXT를 비교. 신규·수정·처리됨·중복 의심과 선택 처리, 동일 문장 다른 작성자·누락·재업로드 시험|대기 / 3 병합 후 시작|
+|3|agents/service의 결과 보고와 자격증명|REST 및 MCP에서 기존 호출, 보고 전용, 읽기 전용 거절, 사용 버전 0개 및 선택한 문서 요청의 원자적 재시도 시험|MERGED · [#109](https://github.com/wontaeJeong/agent-knowledge-hub/pull/109) · 07a25c021c0ddebab6b9f0fc1712de0845defe08 · Bun 및 PostgreSQL 147건, 실제 REST·MCP·CI 통과|
+|4|imports/parser의 파일 내부 중복과 정리 대상|사용자·출처·이전 처리 이력 기준으로 ID 및 TXT를 비교. 신규·수정·처리됨·중복 의심과 선택 처리, 동일 문장 다른 작성자·누락·재업로드 시험|진행 / 2만 행 이관·비교, UI 처리 범위 검증|
 |5|workflows의 원본 정정, agent_outcomes와 collaboration 알림|중요 정정 발행과 정확한 사용 버전 연결. 단순 열람·다른 버전·권한 철회 제외, 재전달 중복 방지, 확인 대기·완료 조회 시험|대기 / 4 병합 후 시작|
 |6|convenience/home의 개인 활동과 작업함|온전한 빈 활동 응답과 현재 권한에서 다음 행동 선택. 부분 실패·로딩·권한 부족·기존 활동을 구별하고 1440/390px에서 도착 화면 확인|대기 / 5 병합 후 시작|
 

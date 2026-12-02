@@ -683,6 +683,19 @@ export default function ImportWorkbench({
                     </label>
                   </details>
                 )}
+                {view.parsed.comparisonCounts && (
+                  <section aria-label="이전 회차 비교">
+                    <h4>이전 회차 비교</h4>
+                    <p>신규 {view.parsed.comparisonCounts.new}건 · 수정 {view.parsed.comparisonCounts.modified}건 · 이미 처리됨 {view.parsed.comparisonCounts.processed}건 · 중복 의심 {view.parsed.comparisonCounts.suspected}건</p>
+                    <p>같은 출처에서 내가 정리한 입력과 비교합니다. 메시지 ID가 없는 다른 파일의 유사 발언은 원문에서 확인하세요.</p>
+                    {view.parsed.records.some(r => r.comparison === "processed" && !selection.excludedIds.includes(r.id)) && (
+                      <Button disabled={busy || !!pending}
+                        onClick={() => update("excludedIds", [...new Set([...selection.excludedIds, ...view.parsed!.records.filter(r=>r.comparison==="processed").map(r=>r.id)])])}>
+                        이 페이지의 이미 처리된 항목 제외
+                      </Button>
+                    )}
+                  </section>
+                )}
                 <details>
                   <summary>
                     원문 확인 · {offset + 1}~
@@ -705,7 +718,7 @@ export default function ImportWorkbench({
                             )
                           }
                         />
-                        정리에 포함
+                        {r.comparison && ({new:"신규",modified:"수정",processed:"이미 처리됨",suspected:"중복 의심"}[r.comparison] + " · ")}정리에 포함
                       </label>
                       <p>
                         {r.author} · {r.occurredRaw || "시각 미상"} · {r.event}{" "}

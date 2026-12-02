@@ -168,6 +168,7 @@ export async function parseImport(
     value: {
       id?: string;
       conversation?: string;
+      scopedConversation?: boolean;
       author?: string;
       text: string;
       time?: string;
@@ -200,6 +201,7 @@ export async function parseImport(
     all.push({
       id: "r-" + hash(sourceKey + contentHash).slice(0, 48),
       externalId,
+      scopedMessageId: Boolean(value.id && value.scopedConversation),
       conversationId,
       author: value.author || "알 수 없음",
       text: value.text,
@@ -314,6 +316,7 @@ export async function parseImport(
             typeof v === "string" ? v : undefined;
           add(file, entry.name, normalized ? `/records/${i}` : `/${i}`, {
             id: string(normalized ? r.id : deleted ? r.deleted_ts : edited.ts),
+            scopedConversation: Boolean(string(r.conversationId)) || (!normalized && entry.name.includes("/")),
             conversation:
               string(r.conversationId) ||
               entry.name.replace(/\/[^/]+\.json$/, ""),
@@ -369,6 +372,7 @@ export async function parseImport(
             author: r[selection.csv.author],
             time: r[selection.csv.time],
             conversation: r[selection.csv.conversation],
+            scopedConversation: Boolean(r[selection.csv.conversation]),
           });
       } else {
         const lines = text.split(/\r?\n/);
