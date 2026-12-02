@@ -37,7 +37,7 @@ Triage의 현재 읽을 수 있는 변경안 분류와 지정 지식 검토자�
 
 | 환경 변수 | 기본값 / 의미 |
 | --- | --- |
-| `IMPORT_WORKER_ENABLED` | true. API 안의 서버 worker 실행. false이면 별도 `npm run start:import-worker` 프로세스가 필요 |
+| `IMPORT_WORKER_ENABLED` | true. API 안의 서버 worker 실행. false이면 별도 `bun run start:import-worker` 프로세스가 필요 |
 | `IMPORT_DISCLOSURE_REVIEWERS` | 빈 값. 원본 공개 판단 권한을 운영 정책으로 지정한 내부 principal ID의 쉼표 목록. 현재 reviewer/Maintain/Admin도 필요. 빈 값이어도 개인 분석은 가능하나 팀 공개는 차단 |
 | `ACCESS_BOOTSTRAP_OWNERS` | 빈 값. 기존 workspace를 조직 관리로 전환할 검증된 내부 principal ID. `/me`의 ID를 운영자가 확인해 명시. reviewer를 자동 Admin/Owner로 승격하지 않음 |
 | `ACCESS_ALLOW_ORG_CREATE` | false. true이면 OIDC 입장 정책을 통과한 인간이 Organization 생성 가능. 생성한 조직의 Owner만 됨 |
@@ -61,8 +61,8 @@ Triage의 현재 읽을 수 있는 변경안 분류와 지정 지식 검토자�
 
 ## 검증
 
-- `npm run check`: 기존 도메인/커넥터 테스트, 편입 순수 테스트 15개, 요구사항 검사, 서버 타입 검사, 빌드, 정적 HTTP smoke.
-- `npm run test:server` + 실제 PostgreSQL: 편입 서비스/HTTP/SDK MCP 및 접근 관리를 포함한 서버 회귀. GitHub Actions의 PostgreSQL job이 기본 증거다.
+- `bun run check`: 기존 도메인/커넥터 테스트, 편입 순수 테스트 15개, 요구사항 검사, 서버 타입 검사, 빌드, 정적 HTTP smoke.
+- `bun run test:server` + 실제 PostgreSQL: 편입 서비스/HTTP/SDK MCP 및 접근 관리를 포함한 서버 회귀. GitHub Actions의 PostgreSQL job이 기본 증거다.
 - 로컬 보조 DB 검증에는 WASM PostgreSQL(PGlite)을 사용했다. 네이티브 PG와 세션 시작 옵션/동시 연결 동작이 동일하지 않으므로 네이티브 PG CI를 대체하지 않는다.
 - 브라우저 검증은 합성 한글 대화 + loopback OIDC UserInfo + 결정적 모델 계약 fixture를 사용한다. 실제 외부 LLM 의미 품질/사내 SSO 인수·실제 고객 내보내기 호환/장애·복원·부하 수용은 별도 검증이다.
 

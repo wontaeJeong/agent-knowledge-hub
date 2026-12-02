@@ -16,7 +16,7 @@ def git(*args):
 if git("status", "--porcelain"):
     raise SystemExit("Commit the reviewed source before packaging.")
 if not (root / "dist/index.html").is_file():
-    raise SystemExit("Run npm run build first.")
+    raise SystemExit("Run bun run build first.")
 bundle = out / "agent-knowledge-hub.bundle"
 subprocess.run(["git", "-C", str(root), "bundle", "create", str(bundle), "--all"], check=True)
 subprocess.run(["git", "-C", str(root), "bundle", "verify", str(bundle)], check=True)
@@ -38,11 +38,11 @@ entries["START_HERE.md"] = """# agent-knowledge-hub 0.2 실행 데모
 
 ## 바로 실행
 
-Node.js 22.12 이상에서:
+Bun 1.4.5에서:
 
 ```bash
 cd agent-knowledge-hub
-npm run demo
+bun run demo
 ```
 
 http://127.0.0.1:8080/#/compile 을 엽니다. 패키지는 의존성 설치 없이 실행됩니다.
@@ -54,11 +54,11 @@ http://127.0.0.1:8080/#/compile 을 엽니다. 패키지는 의존성 설치 없
 ```bash
 git clone agent-knowledge-hub.bundle agent-knowledge-hub-from-git
 cd agent-knowledge-hub-from-git
-npm ci
-npm run dev
+bun install --frozen-lockfile
+bun run dev
 ```
 
-Git 번들은 main 이력을 보존합니다. 원격 푸시 상태와는 별개입니다. 소스에서 모델 연결로 실행하려면 npm run build 후 npm run demo를 사용하세요.
+Git 번들은 main 이력을 보존합니다. 원격 푸시 상태와는 별개입니다. 소스에서 모델 연결로 실행하려면 bun run build 후 bun run demo를 사용하세요.
 
 ## 지침과 요구사항
 
