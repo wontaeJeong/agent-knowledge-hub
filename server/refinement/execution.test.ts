@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterAll, beforeAll, expect, it } from "bun:test";
 import { approveLocalTransmissionFixture } from "../policy/test-fixture";
 import { registerTrustedDestinations } from "../policy/model";
 import { createServer, request } from "node:https";
@@ -285,7 +286,7 @@ it("actual PostgreSQL + authenticated HTTPS receipt + distinct human reviewer co
     await adoptFixture(f.pool, f.workspaceId);
     allowedWorkspace = f.workspaceId;
     behavior = "valid";
-    vi.stubEnv(
+    stubEnv(
       "AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_DESTINATION_ID",
       "explicit-local-fixture",
     );
@@ -341,7 +342,7 @@ it("actual PostgreSQL + authenticated HTTPS receipt + distinct human reviewer co
     ).toBe("trusted-fixture-runner");
   } finally {
     allowedWorkspace = "fixture";
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
     await f.pool.end();
   }
 });
@@ -359,7 +360,7 @@ it("actual HTTPS execution verifier receives zero protected requests without per
         active: true,
       },
     ]);
-    vi.stubEnv(
+    stubEnv(
       "AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_DESTINATION_ID",
       "denied-execution-fixture",
     );
@@ -398,7 +399,7 @@ it("actual HTTPS execution verifier receives zero protected requests without per
     ).rejects.toThrow("MODEL_TRANSMISSION_DENIED");
     expect(calls).toBe(before);
   } finally {
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
     await f.pool.end();
   }
 });
@@ -408,7 +409,7 @@ it("actual HTTPS in-flight ACL revocation acquires the workspace lock and preven
     await adoptFixture(f.pool, f.workspaceId);
     allowedWorkspace = f.workspaceId;
     behavior = "valid";
-    vi.stubEnv(
+    stubEnv(
       "AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_DESTINATION_ID",
       "explicit-local-fixture",
     );
@@ -476,7 +477,7 @@ it("actual HTTPS in-flight ACL revocation acquires the workspace lock and preven
     expect(calls).toBe(before);
   } finally {
     beforeReceipt = undefined;
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
     allowedWorkspace = "fixture";
     await f.pool.end();
   }

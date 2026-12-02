@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, it } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
@@ -34,7 +35,7 @@ async function approveModelFixture(pool: Pool, workspaceId: string) {
     process.env.AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION !== "true"
   )
     return;
-  vi.stubEnv(
+  stubEnv(
     "AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID",
     "jobs-local-model-fixture",
   );
@@ -58,7 +59,7 @@ afterEach(async () => {
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
   }
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
   if (pools[0])
     await pools[0].query(
       "TRUNCATE durable_jobs,durable_schedules,durable_job_stops,durable_budget_days,durable_budget_limits,durable_job_fairness CASCADE",
@@ -77,13 +78,13 @@ async function modelServer(
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address() as { port: number };
-  vi.stubEnv(
+  stubEnv(
     "AGENT_KNOWLEDGE_HUB_LLM_BASE_URL",
     `http://127.0.0.1:${address.port}/v1`,
   );
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "fixture-request");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "fixture-http");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "fixture-request");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "fixture-http");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
   for (const f of fixtureSpaces)
     await approveModelFixture(f.pool, f.workspaceId);
 }
@@ -545,7 +546,7 @@ it("model configuration/provider changes invalidate already accepted calls befor
     { question: "기존", mode: "model" },
     "change-provider",
   );
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "other-provider");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "other-provider");
   await f.bridge.workers[0].tick();
   expect(calls).toBe(0);
   expect(
@@ -670,7 +671,7 @@ it.each(["query", "ingest", "lint"] as const)(
     );
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "server/jobs/fixtures/runtime-crash-worker.ts"],
+      ["server/jobs/fixtures/runtime-crash-worker.ts"],
       {
         env: { ...process.env, JOB_TEST_CLOCK: now.toISOString() },
         stdio: ["ignore", "ignore", "pipe", "ipc"],
@@ -829,7 +830,7 @@ it("SIGKILL after model checkpoint reuses real HTTP output and charges its actua
   );
   const child = spawn(
     process.execPath,
-    ["--import", "tsx", "server/jobs/fixtures/runtime-crash-worker.ts"],
+    ["server/jobs/fixtures/runtime-crash-worker.ts"],
     {
       env: {
         ...process.env,
@@ -2551,7 +2552,7 @@ it("a process killed after private answer commit replays its fenced checkpoint e
   });
   const child = spawn(
     process.execPath,
-    ["--import", "tsx", "server/jobs/fixtures/question-crash-worker.ts"],
+    ["server/jobs/fixtures/question-crash-worker.ts"],
     {
       env: { ...process.env, JOB_TEST_CLOCK: now.toISOString() },
       stdio: ["ignore", "ignore", "pipe", "ipc"],

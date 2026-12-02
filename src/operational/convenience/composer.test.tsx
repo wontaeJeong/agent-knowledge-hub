@@ -1,14 +1,15 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { OperationalApi } from "../api";
 test("exact new draft resume loads the requested private ID and preserves it for editing", async () => {
   const module = await import(
-    /* @vite-ignore */ String("./DocumentComposer")
+    String("./DocumentComposer")
   ).catch(() => ({ DocumentComposer: undefined }));
   expect(module.DocumentComposer, "new document composer").toBeDefined();
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
@@ -71,13 +72,13 @@ test("exact new draft resume loads the requested private ID and preserves it for
   expect(element.textContent).not.toContain("열지 않음");
   await act(async () => root.unmount());
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 test("development StrictMode remount does not erase a permitted restart cache before online validation", async () => {
   const { StrictMode } = await import("react");
   const { RecoveryCache } = await import("../draft-recovery");
   const { DocumentComposer } = await import("./DocumentComposer");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
   const draft = {
     id: "restart",
@@ -146,13 +147,13 @@ test("development StrictMode remount does not erase a permitted restart cache be
   } finally {
     await act(async () => root.unmount());
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
     localStorage.clear();
   }
 });
 test("saved template body enters the composer only after canonical lineage-bound save succeeds", async () => {
   const { DocumentComposer } = await import("./DocumentComposer");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const api = new OperationalApi();
   const d = {
     id: "template-target",
@@ -256,13 +257,13 @@ test("saved template body enters the composer only after canonical lineage-bound
   } finally {
     await act(async () => root.unmount());
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   }
 });
 test("a requested draft removed by current ACL clears its restart cache before rendering", async () => {
   const { DocumentComposer } = await import("./DocumentComposer");
   const { RecoveryCache } = await import("../draft-recovery");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   localStorage.clear();
   const d = {
     id: "revoked",
@@ -320,7 +321,7 @@ test("a requested draft removed by current ACL clears its restart cache before r
   } finally {
     await act(async () => root.unmount());
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
     localStorage.clear();
   }
 });
@@ -330,7 +331,7 @@ async function disclosureComposer(
   omitQueue = false,
 ) {
   const { DocumentComposer } = await import("./DocumentComposer");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const api = new OperationalApi();
   const draft = {
     id: "approved-draft",
@@ -355,7 +356,7 @@ async function disclosureComposer(
   };
   let requests = [disclosure];
   const posted: any[] = [];
-  vi.spyOn(api, "get").mockImplementation(async (path) =>
+  const get = vi.spyOn(api, "get").mockImplementation(async (path) =>
     path === "/workflows/drafts"
       ? { items: principalId === "editor" ? [draft] : [] }
       : path === "/imports/config"
@@ -412,10 +413,11 @@ async function disclosureComposer(
     await act(async () => root.unmount());
     el.remove();
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   };
   return {
     api,
+    get,
     el,
     root,
     draft,
@@ -508,7 +510,7 @@ test("a late disclosure refresh cannot restore an invalidated audience or cross 
   const t = await disclosureComposer();
   let release: (r: any) => void = () => {};
   try {
-    vi.mocked(t.api.get).mockImplementationOnce(
+    t.get.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           release = resolve;
@@ -523,7 +525,7 @@ test("a late disclosure refresh cannot restore an invalidated audience or cross 
         ) as HTMLSelectElement
       ).disabled,
     ).toBe(true);
-    vi.mocked(t.api.get).mockImplementation(async (path) =>
+    t.get.mockImplementation(async (path) =>
       path === "/imports/config"
         ? { personal: false, reviewers: [] }
         : ({ items: [] } as any),
@@ -585,7 +587,7 @@ test("exact approved resume is independent of the first review queue page", asyn
 test("review queue next page replaces rows and moves keyboard focus without losing author approval", async () => {
   const t = await disclosureComposer("pending", "reviewer");
   try {
-    vi.mocked(t.api.get).mockImplementation(async (path) =>
+    t.get.mockImplementation(async (path) =>
       path.includes("draft-disclosures")
         ? {
             items: [
@@ -617,7 +619,7 @@ test("late review page cannot cross identity and page focus respects a newer out
   const t = await disclosureComposer("pending", "reviewer");
   try {
     let release!: (value: any) => void;
-    vi.mocked(t.api.get).mockImplementationOnce(
+    t.get.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           release = resolve;
@@ -630,7 +632,7 @@ test("late review page cannot cross identity and page focus respects a newer out
     outside.focus();
     await act(async () => release({ items: [t.disclosure], nextCursor: null }));
     expect(document.activeElement).toBe(outside);
-    vi.mocked(t.api.get).mockImplementationOnce(
+    t.get.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           release = resolve;
@@ -638,7 +640,7 @@ test("late review page cannot cross identity and page focus respects a newer out
     );
     await act(async () => t.button("검토함 새로고침")!.click());
     const { DocumentComposer } = await import("./DocumentComposer");
-    vi.mocked(t.api.get).mockResolvedValue({
+    t.get.mockResolvedValue({
       items: [],
       personal: false,
       reviewers: [],
@@ -672,7 +674,7 @@ test("native disabled-button blur during queue load still restores intended keyb
   const t = await disclosureComposer("pending", "reviewer");
   try {
     let release!: (v: any) => void;
-    vi.mocked(t.api.get).mockImplementationOnce(
+    t.get.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           release = resolve;
@@ -700,7 +702,7 @@ test.each(["pointerdown", "blur"])(
     const t = await disclosureComposer("pending", "reviewer");
     try {
       let release!: (v: any) => void;
-      vi.mocked(t.api.get).mockImplementationOnce(
+      t.get.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             release = resolve;
@@ -730,7 +732,7 @@ test.each(["empty", "error"])(
     const t = await disclosureComposer("pending", "reviewer");
     try {
       let release!: (v: any) => void, reject!: (v: any) => void;
-      vi.mocked(t.api.get).mockImplementationOnce(
+      t.get.mockImplementationOnce(
         () =>
           new Promise((yes, no) => {
             release = yes;

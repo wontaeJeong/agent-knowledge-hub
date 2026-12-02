@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { fixture } from "../test-support";
 import { migrate, assertSchemaCurrent } from "../database";
 /** test-server gives this file its own disposable DB; reconstruct only the

@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { createServer, type Server, type IncomingMessage } from "node:http";
 import { generateKeyPairSync, sign, randomUUID, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";

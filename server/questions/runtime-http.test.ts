@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "bun:test";
 import { createServer, type Server } from "node:http";
 import * as oidc from "openid-client";
 import { fixture, adoptFixture } from "../test-support";

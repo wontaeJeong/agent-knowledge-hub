@@ -4,7 +4,7 @@
 
 ## 사용자 경험과 현재 범위
 
-목표는 기존 에이전트 앱에 위키 연결을 한 번 추가한 뒤 자연어로 개인 지식을 읽고 수정하는 것이다. 개발자에게는 CLI도 제공한다. 비개발자에게 Node 설치·환경변수·CLI 관리를 요구하는 상태를 완성된 배포 UX로 간주하지 않는다. 아래는 **개발자 통합/시험 절차**다.
+목표는 기존 에이전트 앱에 위키 연결을 한 번 추가한 뒤 자연어로 개인 지식을 읽고 수정하는 것이다. 개발자에게는 CLI도 제공한다. 비개발자에게 Bun 설치·환경변수·CLI 관리를 요구하는 상태를 완성된 배포 UX로 간주하지 않는다. 아래는 **개발자 통합/시험 절차**다.
 
 - 공통 엔진이 로컬 JSON 작업본을 보존한다. 하네스에 동기화 기능을 기대하지 않는다.
 - 호스트에 연결된 동안 자동 동기화하고, 종료 후에는 실행하지 않는다. 다음 연결 시 재개한다.
@@ -27,11 +27,11 @@ See [knowledge integration](KNOWLEDGE_INTEGRATION.md) and [ADR 004](adr/004-unif
 
 ## 합성 원격 서비스 실행
 
-지원되는 Node.js 22.12+ LTS와 의존성이 필요하다.
+지원되는 Bun 1.4.5와 의존성이 필요하다.
 
 ```sh
-npm ci
-npm run wiki -- serve scripts/wiki-connector/example-config.json
+bun install --frozen-lockfile
+bun run wiki serve scripts/wiki-connector/example-config.json
 ```
 
 `127.0.0.1:8091`에서만 대기한다. example-config.json의 토큰은 공개된 합성 예시이며 비밀이 아니다. 실제 자격증명으로 재사용하지 않는다. `syntheticOnly: true` 없는 CLI 설정은 거부한다. 서비스 저장은 `.local-wiki-demo/remote.store/`에 남으며 Ctrl+C로 종료한다. 이 파일 서비스는 ADR 003의 운영 PostgreSQL 요구를 대체하지 않는다.
@@ -44,8 +44,8 @@ macOS/Linux 개발 셸 예시:
 export AGENT_KNOWLEDGE_HUB_WIKI_URL=http://127.0.0.1:8091/sync
 export AGENT_KNOWLEDGE_HUB_WIKI_TOKEN=synthetic-alice-not-a-secret
 export AGENT_KNOWLEDGE_HUB_WIKI_DIR="$HOME/.agent-knowledge-hub/synthetic-device-a"
-npm run wiki -- sync
-npm run wiki -- read demo-guide team-demo
+bun run wiki sync
+bun run wiki read demo-guide team-demo
 ```
 
 Windows PowerShell 대응 설정(Windows에서 실기 검증하지 않음):
@@ -54,10 +54,10 @@ Windows PowerShell 대응 설정(Windows에서 실기 검증하지 않음):
 $env:AGENT_KNOWLEDGE_HUB_WIKI_URL = 'http://127.0.0.1:8091/sync'
 $env:AGENT_KNOWLEDGE_HUB_WIKI_TOKEN = 'synthetic-alice-not-a-secret'
 $env:AGENT_KNOWLEDGE_HUB_WIKI_DIR = "$env:USERPROFILE\.agent-knowledge-hub\synthetic-device-a"
-npm run wiki -- sync
+bun run wiki sync
 ```
 
-MCP는 `node <절대경로>/scripts/wiki-connector/mcp.mjs`로 실행한다. MCP STDOUT은 프로토콜 전용이다. CLI stdout과 npm의 안내 출력을 MCP transport에 섞지 않도록 직접 node 엔트리를 연결한다.
+MCP는 `bun <절대경로>/scripts/wiki-connector/mcp.mjs`로 실행한다. MCP STDOUT은 프로토콜 전용이다. CLI stdout과 스크립트 실행 안내 출력을 MCP transport에 섞지 않도록 직접 bun 엔트리를 연결한다.
 
 ### OpenCode V2 설정 예시
 
@@ -70,7 +70,7 @@ MCP는 `node <절대경로>/scripts/wiki-connector/mcp.mjs`로 실행한다. MCP
     "servers": {
       "personal-wiki": {
         "type": "local",
-        "command": ["node", "/ABSOLUTE/PATH/agent-knowledge-hub/scripts/wiki-connector/mcp.mjs"],
+        "command": ["bun", "/ABSOLUTE/PATH/agent-knowledge-hub/scripts/wiki-connector/mcp.mjs"],
         "environment": {
           "AGENT_KNOWLEDGE_HUB_WIKI_URL": "{env:AGENT_KNOWLEDGE_HUB_WIKI_URL}",
           "AGENT_KNOWLEDGE_HUB_WIKI_TOKEN": "{env:AGENT_KNOWLEDGE_HUB_WIKI_TOKEN}",
@@ -86,7 +86,7 @@ MCP는 `node <절대경로>/scripts/wiki-connector/mcp.mjs`로 실행한다. MCP
 
 ```toml
 [mcp_servers.personal_wiki]
-command = "node"
+command = "bun"
 args = ["/ABSOLUTE/PATH/agent-knowledge-hub/scripts/wiki-connector/mcp.mjs"]
 env_vars = ["AGENT_KNOWLEDGE_HUB_WIKI_URL", "AGENT_KNOWLEDGE_HUB_WIKI_TOKEN", "AGENT_KNOWLEDGE_HUB_WIKI_DIR"]
 ```
@@ -106,12 +106,12 @@ The native server enforces adopted space roles, current source copy policy and e
 충돌이 생기면 MCP로 양쪽 내용을 읽고 `wiki_prepare_merge`로 병합안을 만든다. CLI로 `conflicts`를 열어 본문·제안·해시를 검토한 뒤:
 
 ```sh
-npm run wiki -- confirm-merge demo-guide <검토한-제안-해시> --human-reviewed
+bun run wiki confirm-merge demo-guide <검토한-제안-해시> --human-reviewed
 ```
 
 새 원격 편집은 해시 확인을 무효화한다. 서버의 기준 버전 검사도 적용해 확인과 전송 사이의 경쟁에서도 조용히 덮어쓰지 않는다. 같은 로컬 디렉토리를 MCP가 열고 있으면 CLI를 병행할 수 없으므로 호스트 연결을 끊고 CLI로 검토한 뒤 재연결한다. 이 제한을 없애는 네이티브 확인 UX는 후속 작업이다.
 
-공유 제안 입력은 `{id: 'pr-one', pageId: 'demo-guide', targetSpaceId: 'team-demo', baseVersion: 1, personalVersion: 1}`이며 먼저 개인 변경이 동기화돼 있어야 한다. `personalVersion`은 읽고 제출하기로 선택한 개인본 revision이고 `baseVersion`은 공유 기준 revision이다. JSON 파일로 저장해 `npm run wiki -- propose <파일>` 또는 MCP로 제출한다. 제출 시 개인본이 다른 기기에서 바뀌었으면 `STALE_PERSONAL_VERSION`으로 거부하며 최신 내용을 확인한 뒤 다시 선택한다. 제출 이후 개인 편집도 기존 제안 내용을 바꾸지 않는다.
+공유 제안 입력은 `{id: 'pr-one', pageId: 'demo-guide', targetSpaceId: 'team-demo', baseVersion: 1, personalVersion: 1}`이며 먼저 개인 변경이 동기화돼 있어야 한다. `personalVersion`은 읽고 제출하기로 선택한 개인본 revision이고 `baseVersion`은 공유 기준 revision이다. JSON 파일로 저장해 `bun run wiki propose <파일>` 또는 MCP로 제출한다. 제출 시 개인본이 다른 기기에서 바뀌었으면 `STALE_PERSONAL_VERSION`으로 거부하며 최신 내용을 확인한 뒤 다시 선택한다. 제출 이후 개인 편집도 기존 제안 내용을 바꾸지 않는다.
 
 검토자는 별도 셸에서 합성 reviewer 토큰을 설정하고 `show-proposal <id>`, `approve <id>`, `publish <id>`를 사용한다. reviewer 자격은 서버 설정에서만 해석하며 MCP에 승인/발행 도구는 없다. 승인 후 공유 기준이 바뀌면 발행을 거부한다. 기존 공유본에 대한 개인 fork가 오래되면 새 공유 기준을 검토해 갱신하는 rebase 도구는 아직 없으므로 기존 fork의 제안을 강제로 발행하지 않는다.
 
@@ -132,10 +132,10 @@ npm run wiki -- confirm-merge demo-guide <검토한-제안-해시> --human-revie
 ## 검증
 
 ```sh
-node --test scripts/wiki-connector/*.test.mjs
-npm test
-npm run check:requirements
-npm run build
+bun test --isolate ./scripts/wiki-connector/*.test.mjs
+bun run test
+bun run check:requirements
+bun run build
 ```
 
 실제 파일, loopback HTTP, 두 작업 디렉토리, 공식 SDK가 실행하는 MCP 자식 프로세스로 시험한다. 이 결과를 Windows·호스트 제품·프로덕션 권한·PostgreSQL·지식 품질 검증으로 확대하지 않는다.

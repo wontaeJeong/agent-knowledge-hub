@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { OperationalApi } from "./api";
 import { OperationsPanel, erasureRequest, retentionBody, erasureAllowed } from "./operations";

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { sealBackup, openBackup } from "./backup-format.mjs";
 test("authenticated backup encryption round trips and rejects tampering/wrong key", () => {

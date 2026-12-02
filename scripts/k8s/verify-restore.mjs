@@ -14,7 +14,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { openBundle, restoreFiles } from "./operations-backup.mjs";
-import { tsImport } from "tsx/esm/api";
 import {
   verifyArchive,
   promoteVerifiedArchive,
@@ -31,7 +30,7 @@ if (
   !env.AUDIT_SIGNING_KEY
 ) {
   console.error(
-    "Usage: DATABASE_URL=local-forward RECOVERY_LEDGER_FILE=... AUDIT_EXPORT_KEY=... AUDIT_SIGNING_KEY=... BACKUP_KEYS_JSON=... node scripts/k8s/verify-restore.mjs FILE",
+    "Usage: DATABASE_URL=local-forward RECOVERY_LEDGER_FILE=... AUDIT_EXPORT_KEY=... AUDIT_SIGNING_KEY=... BACKUP_KEYS_JSON=... bun scripts/k8s/verify-restore.mjs FILE",
   );
   process.exit(1);
 }
@@ -61,10 +60,7 @@ let created = false,
   recoveryRoot,
   successful = false;
 try {
-  const { readRecoveryLedger, secureRestoredDatabase } = await tsImport(
-    "../../server/operations/recovery.ts",
-    import.meta.url,
-  );
+  const { readRecoveryLedger, secureRestoredDatabase } = await import("../../server/operations/recovery.ts");
   const ledger = readRecoveryLedger(
     await readFile(env.RECOVERY_LEDGER_FILE, "utf8"),
     env.AUDIT_EXPORT_KEY,

@@ -1,6 +1,6 @@
 # 1차 릴리즈 기반: 영속 발행 서비스와 사용량
 
-**상태: 내부 서버 서비스/인증 어댑터 주입형 집계 API를 구현하고 로컬 PostgreSQL에서 검증했다. 1차 실사용 릴리즈 완료가 아니다.** 기본 앱과 `npm run demo`는 계속 브라우저 로컬 데모다. 업무 UI의 편입/발행/조회는 아직 서버 서비스로 전환하지 않았다. 사용량 화면만 같은 origin의 인증된 집계 API를 요청하며, 정적 데모에서는 명확한 미연결 상태를 표시한다.
+**상태: 내부 서버 서비스/인증 어댑터 주입형 집계 API를 구현하고 로컬 PostgreSQL에서 검증했다. 1차 실사용 릴리즈 완료가 아니다.** 기본 앱과 `bun run demo`는 계속 브라우저 로컬 데모다. 업무 UI의 편입/발행/조회는 아직 서버 서비스로 전환하지 않았다. 사용량 화면만 같은 origin의 인증된 집계 API를 요청하며, 정적 데모에서는 명확한 미연결 상태를 표시한다.
 
 ## 목표와 제품 불변식
 
@@ -30,16 +30,18 @@ North Star의 원본 보존 → 여러 페이지 변경 제안 → 검토·발�
 
 ## 로컬 검증과 마이그레이션
 
-Node.js 22.12 이상(검증: Node 24.22.2), Docker가 필요하다. 아래 자격증명/포트는 합성 시험 전용이며 실사용 배포에 재사용하지 않는다.
+Bun 1.4.5, Docker가 필요하다. 아래 자격증명/포트는 합성 시험 전용이며 실사용 배포에 재사용하지 않는다.
 
 ```sh
-npm ci
+bun install --frozen-lockfile
 docker compose -p akh-publication-test -f compose.test.yaml up -d --wait
 export TEST_DATABASE_URL='postgres://knowledge_test:test-only-not-for-deployment@127.0.0.1:55439/knowledge_test'
-npm run test:server
-npm run check:server
-DATABASE_URL="$TEST_DATABASE_URL" npm run db:migrate
+docker compose -p akh-publication-test -f compose.test.yaml run --build --rm server-tests
+bun run check:server
+DATABASE_URL="$TEST_DATABASE_URL" bun run db:migrate
 ```
+
+전체 서버 회귀는 PostgreSQL 17 클라이언트를 포함한 Linux 시험 이미지에서 실행한다. macOS·Windows·Linux에서 호스트 편입 경로만 검사하려면 데이터베이스 생성 권한이 있는 폐기 가능한 PostgreSQL의 `TEST_DATABASE_URL`을 설정하고 `bun scripts/test-server.mjs server/imports/service.test.ts`를 실행한다. 이 명령은 파일 전용 DB와 호스트의 Bun 파서 자식을 사용한다.
 
 시험은 고유 workspace fixture를 만들며 외부 DB에 자동 fallback하지 않는다. **폐기 가능한 시험 DB에서만 실행한다.** rollback 시험은 테이블 constraint를 일시 추가하므로 운영 DB/공유 개발 DB에서 실행하면 안 된다. 시험 compose는 localhost 포트와 tmpfs를 사용한다. 컨테이너 제거 시 시험 데이터는 사라진다.
 

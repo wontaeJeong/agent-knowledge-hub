@@ -1,10 +1,10 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { jest, afterEach, expect, test } from "bun:test";
 import type { Server } from "node:http";
 import { fixture, adoptLegacyFixture } from "../test-support";
 import { RuntimeService } from "../runtime/knowledge";
 import { createRuntimeJobs } from "../jobs/runtime";
 import { browserIdentity } from "../jobs/fixtures/session";
-vi.setConfig({ testTimeout: 30000 });
+jest.setTimeout(30000);
 const pools: Awaited<ReturnType<typeof fixture>>[] = [],
   servers: Server[] = [];
 afterEach(async () => {

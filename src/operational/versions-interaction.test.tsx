@@ -1,17 +1,18 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { VersionsPanel } from "./versions";
 import { ApiError, type OperationalApi } from "./api";
 import { readConsoleTab } from "./console";
 const clean: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const f of clean.splice(0)) await f();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 async function render(api: OperationalApi) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);

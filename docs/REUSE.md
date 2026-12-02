@@ -2,7 +2,7 @@
 
 ## 이번 코드에 실제 사용한 구성요소
 
-React·React DOM, Vite·TypeScript, Lucide React, marked·DOMPurify, Vitest를 npm 패키지로 사용한다. 아이콘 팩의 PNG 생성은 sharp를 사용한다. 정확한 버전은 package-lock.json, 라이선스 개요는 THIRD_PARTY_NOTICES.md에 있다.
+React·React DOM, Bun·TypeScript, Lucide React, marked·DOMPurify를 사용하며 테스트는 Bun으로 실행한다. 아이콘 팩의 PNG 생성은 sharp를 사용한다. 정확한 버전은 bun.lock, 라이선스 개요는 THIRD_PARTY_NOTICES.md에 있다.
 
 기존 agent-admission-gate 브랜드 팩에서 확인한 plum 팔레트 4개를 재사용했다. 심볼은 같은 제품군의 인상을 유지한 새 SVG이며 Gate 로고 원본을 포함하지 않는다. 웹·기능 컴포넌트는 원본 코드가 없어 실제로 복사하지 않았고 UI_INTEGRATION.md에 교체 지점을 명시했다.
 

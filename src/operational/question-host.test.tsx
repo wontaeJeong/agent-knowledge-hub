@@ -1,16 +1,17 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import OperationalApp from "./App";
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   document.body.innerHTML = "";
 });
 test("authenticated question tab mounts private conversation workbench", async () => {
   window.history.replaceState(null, "", "/?app=1#query");
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       const path = String(url).split("/api/v1")[1];
@@ -28,7 +29,7 @@ test("authenticated question tab mounts private conversation workbench", async (
       return new Response(JSON.stringify(data), { status: 200 });
     }),
   );
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);

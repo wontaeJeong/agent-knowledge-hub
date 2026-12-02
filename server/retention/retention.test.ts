@@ -1,4 +1,5 @@
-import { beforeEach, afterEach, expect, test } from "vitest";
+import assert from "node:assert/strict";
+import { beforeEach, afterEach, expect, test } from "bun:test";
 import { fixture, adoptFixture } from "../test-support";
 import { AccessService, authorizeInTransaction, authorizeActionDb } from "../access/index";
 import { createRuntimeJobs } from "../jobs/runtime";
@@ -425,7 +426,7 @@ test("concurrent late version insertion waits for committed retirement and is re
   await gate.query("INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,'published-version','topic/2','[]',$2,'fixture-owner')",[f.workspaceId,'a'.repeat(64)]);
   await writer.query('BEGIN');
   pending=writer.query("INSERT INTO versions VALUES($1,'topic',2,$2)",[f.workspaceId,{...pageVersion(),number:2}]);
-  const rejected=expect(pending).rejects.toThrow('RETENTION_VERSION_RETIRED');
+  const rejected= assert.rejects(pending, /RETENTION_VERSION_RETIRED/);
   let waiting=0;for(let i=0;i<1000&&!waiting;i++) waiting=(await gate.query("SELECT count(*)::int n FROM pg_locks WHERE locktype='advisory' AND objid=822025 AND mode='ShareLock' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")).rows[0].n;
   expect(waiting).toBeGreaterThan(0);await gate.query('COMMIT');await rejected;
  } finally {await gate.query('ROLLBACK');await writer.query('ROLLBACK');gate.release();writer.release();if(pending)await pending.catch(()=>{});}

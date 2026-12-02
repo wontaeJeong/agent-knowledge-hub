@@ -1,4 +1,5 @@
-import { afterAll, expect, test } from "vitest";
+import assert from "node:assert/strict";
+import { afterAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { fixture, adoptFixture } from "../test-support";
@@ -147,7 +148,7 @@ test("version writer waits at shared gate and cannot write after page erasure co
     await gate.query('SELECT pg_advisory_xact_lock(822025)');
     await gate.query("INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) VALUES($1,$2,'page','topic','[]','[]',true,'fixture-owner')",[f.workspaceId,randomUUID()]);
     pending=transaction(f.pool,f.workspaceId,db=>beginVersionMetadataChange(db,f.editor,'topic'));
-    const denied=expect(pending).rejects.toThrow('ERASURE_PRODUCT_WRITES_FENCED');
+    const denied= assert.rejects(pending, /ERASURE_PRODUCT_WRITES_FENCED/);
     let waiting=0;
     for(let i=0;i<1000&&!waiting;i++) waiting=(await gate.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND objid=822025 AND mode='ShareLock' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")).rows[0].n;
     expect(waiting).toBeGreaterThan(0);

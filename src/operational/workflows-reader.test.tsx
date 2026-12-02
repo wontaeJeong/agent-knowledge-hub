@@ -1,10 +1,11 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal } from "../../tests/support/stubs";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { WorkflowPanel } from "./workflows";
 import { ApiError } from "./api";
-vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 let root: ReturnType<typeof createRoot>;
 afterEach(async () => {
   if (root) await act(async () => root.unmount());

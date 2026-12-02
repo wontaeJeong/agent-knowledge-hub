@@ -6,7 +6,7 @@ const root = fs.existsSync("dist/index.html")
   ? path.resolve("dist")
   : path.resolve("demo-dist");
 if (!fs.existsSync(path.join(root, "index.html"))) {
-  console.error("Packaged build not found. Run npm ci && npm run build first.");
+  console.error("Packaged build not found. Run bun install --frozen-lockfile && bun run build first.");
   process.exit(1);
 }
 const port = Number(process.env.AGENT_KNOWLEDGE_HUB_DEMO_PORT || 8080);

@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import {
   DocumentBody,
   LinkCompletion,
@@ -9,7 +10,7 @@ import {
   RelatedDocuments,
 } from "./document-navigation";
 import { OperationalApi } from "./api";
-vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
@@ -43,7 +44,7 @@ test("outline jumps to distinct repeated headings and find navigates code and ta
   await act(async () => {
     (node.querySelector("nav button") as HTMLButtonElement).click();
   });
-  expect(focus.mock.instances.at(-1)).toBe(headings[0]);
+  expect(focus.mock.contexts.at(-1)).toBe(headings[0]);
   await input(node.querySelector("input")!, "needle");
   expect(node.querySelectorAll("mark")).toHaveLength(2);
   await act(async () => {
@@ -60,7 +61,7 @@ test("outline jumps to distinct repeated headings and find navigates code and ta
   await act(async () => root.unmount());
 });
 test("personal lists and lazy neighborhood open authorized document links without whole graph", async () => {
-  vi.spyOn(OperationalApi.prototype, "get").mockImplementation(async (path) =>
+  vi.spyOn(OperationalApi.prototype, "get").mockImplementation(async <T,>(path: string) => (
     path.endsWith("/navigation")
       ? {
           pageId: "topic",
@@ -70,7 +71,8 @@ test("personal lists and lazy neighborhood open authorized document links withou
           related: [],
           truncated: { links: false, backlinks: false, related: false },
         }
-      : path.endsWith("/backlinks") ? {pageId:"topic",version:1,items:[{id:"back",title:"역참조",version:1}],nextCursor:null} : { items: [{ id: "topic", title: "즐겨 문서", version: 1 }] },
+      : path.endsWith("/backlinks") ? {pageId:"topic",version:1,items:[{id:"back",title:"역참조",version:1}],nextCursor:null} : { items: [{ id: "topic", title: "즐겨 문서", version: 1 }] }
+    ) as T,
   );
   const node = document.createElement("div");
   document.body.append(node);
@@ -195,9 +197,9 @@ test("link insertion revalidates a displayed candidate and refuses a revoked tar
 });
 test("personal lists clear titles when current-ACL refresh fails", async () => {
   let revoked = false;
-  vi.spyOn(OperationalApi.prototype, "get").mockImplementation(async () => {
+  vi.spyOn(OperationalApi.prototype, "get").mockImplementation(async <T,>() => {
     if (revoked) throw Error("NOT_FOUND");
-    return { items: [{ id: "secret", title: "목록의 이전 제목", version: 1 }] };
+    return { items: [{ id: "secret", title: "목록의 이전 제목", version: 1 }] } as T;
   });
   const node = document.createElement("div");
   document.body.append(node);

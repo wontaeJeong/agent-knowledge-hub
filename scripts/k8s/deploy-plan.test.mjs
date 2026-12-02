@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { stringify } from "yaml";
 import { deploySite } from "./deploy-site.mjs";
@@ -149,7 +149,7 @@ test("STG deploy waits for successful migration before applying application", ()
   assert.ok(migrate < wait && wait < applyIndices[1]);
   const container = jobs[0].spec.template.spec.containers[0];
   assert.equal(container.image, appImage);
-  assert.deepEqual(container.command, ["npm", "run", "migrate:server"]);
+  assert.deepEqual(container.command, ["bun", "run", "migrate:server"]);
   assert.equal(container.envFrom, undefined);
   assert.equal(container.readinessProbe, undefined);
   assert.deepEqual(container.env.map((e) => e.name), ["DATABASE_URL", "ACCESS_BOOTSTRAP_JSON"]);

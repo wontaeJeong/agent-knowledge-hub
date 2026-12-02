@@ -1,43 +1,42 @@
-// Isolated database per invocation: never shares mutable migration state with other workers.
-import { randomUUID } from "node:crypto";
+// Convenience entry point for the local compose fixture and optional web tests.
 import { readFile } from "node:fs/promises";
-import { spawn } from "node:child_process";
-import pg from "pg";
+import { relative, resolve, sep } from "node:path";
 import YAML from "yaml";
-const compose = YAML.parse(
-  await readFile(new URL("../../compose.test.yaml", import.meta.url), "utf8"),
-);
-const e = compose.services["postgres-test"].environment;
-const root = new pg.Client({
-  host: "127.0.0.1",
-  port: 55439,
-  user: e.POSTGRES_USER,
-  password: e.POSTGRES_PASSWORD,
-  database: e.POSTGRES_DB,
-});
-await root.connect();
-const name = "questions_" + randomUUID().replaceAll("-", "");
-await root.query(`CREATE DATABASE "${name}"`);
-try {
-  const url = new URL(`postgresql://127.0.0.1:55439/${name}`);
-  url.username = e.POSTGRES_USER;
-  url.password = e.POSTGRES_PASSWORD;
-  const child = spawn(
-    process.execPath,
-    [
-      "node_modules/vitest/vitest.mjs",
-      "run",
-      ...(process.argv.slice(2).length
-        ? process.argv.slice(2)
-        : ["server/questions/service.test.ts"]),
-      "--maxWorkers=1",
-    ],
-    { stdio: "inherit", env: { ...process.env, TEST_DATABASE_URL: url.href } },
-  );
-  process.exitCode = await new Promise((resolve) =>
-    child.on("exit", (code) => resolve(code ?? 1)),
-  );
-} finally {
-  await root.query(`DROP DATABASE "${name}" WITH (FORCE)`);
-  await root.end();
+import { repositoryRoot, runServerTests } from "../../scripts/test-server.mjs";
+
+const filters =
+  process.argv.length > 2
+    ? process.argv.slice(2)
+    : ["server/questions/service.test.ts"];
+const web = [],
+  server = [];
+for (const filter of filters) {
+  const path = relative(repositoryRoot, resolve(repositoryRoot, filter))
+    .split(sep)
+    .join("/");
+  if (path === "src" || path.startsWith("src/")) web.push("./" + path);
+  else server.push(filter);
 }
+let status = 0;
+if (server.length) {
+  const compose = YAML.parse(
+    await readFile(new URL("../../compose.test.yaml", import.meta.url), "utf8"),
+  );
+  const env = compose.services["postgres-test"].environment;
+  const url = new URL(`postgresql://127.0.0.1:55439/${env.POSTGRES_DB}`);
+  url.username = env.POSTGRES_USER;
+  url.password = env.POSTGRES_PASSWORD;
+  status = await runServerTests({
+    filters: server,
+    env: { ...process.env, TEST_DATABASE_URL: url.href },
+  });
+}
+if (web.length) {
+  const child = Bun.spawn([process.execPath, "test", "--isolate", ...web], {
+    cwd: repositoryRoot,
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  if (await child.exited) status = 1;
+}
+process.exitCode = status;

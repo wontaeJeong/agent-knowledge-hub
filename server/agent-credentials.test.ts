@@ -1,4 +1,4 @@
-import {afterEach,beforeEach,expect,test} from "vitest";
+import {afterEach,beforeEach,expect,test} from "bun:test";
 import {fixture,adoptFixture} from "./test-support";
 import {authenticateAgentKey,handleCredentialRequest,startDevice,pollDevice,verifyDevice,decideDevice,permittedAgentRoute} from "./agent-credentials";
 let f:Awaited<ReturnType<typeof fixture>>;

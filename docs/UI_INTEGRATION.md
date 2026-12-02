@@ -27,4 +27,4 @@
 - 두 색상은 `--brand-mark-primary: var(--color-accent)`, `--brand-mark-secondary: var(--color-accent-strong)`에 연결되어 라이트/다크와 같은 요소의 palette override를 따라간다. `BrandIcon` 및 Lucide 아이콘은 기존 `currentColor`를 유지한다.
 - 외부 `<img src="...svg">`는 페이지 CSS 변수를 상속하지 못한다. 앱 로고만 inline으로 변경했고, 파비콘은 활성 루트 토큰을 사용해 data SVG를 갱신한다. `/brand/favicon.svg`과 ICO는 JS 미사용 환경의 폴백이며, 서버 CSP는 `img-src data:`를 허용한다.
 - 새로운 팔레트는 `[data-palette="ocean"]` 또는 `[data-theme="dark"][data-palette="ocean"]` 같은 선택자에서 `--color-accent`, `--color-accent-strong` 및 필요한 대비 토큰을 재정의하면 된다. 최상위 `document.documentElement.dataset.palette`를 변경하면 로고와 파비콘이 함께 반영된다. 새 팔레트 선택 UI는 아직 제공하지 않는다.
-- `brand-kit` 배너, OG/소셜 이미지, PNG/ICO와 설치 아이콘은 고정 브랜드 산출물이다. 브라우저 런타임 팔레트 변경으로 이 파일들까지 재생성하지 않으며, 인쇄·공유용 변형이 필요할 때에만 `npm run brand`를 실행한다. 색상 변경이 상태(성공·경고·위험) 색상을 덮어쓰거나 명암 대비를 떨어뜨리지 않는지 검증한다.
+- `brand-kit` 배너, OG/소셜 이미지, PNG/ICO와 설치 아이콘은 고정 브랜드 산출물이다. 브라우저 런타임 팔레트 변경으로 이 파일들까지 재생성하지 않으며, 인쇄·공유용 변형이 필요할 때에만 `bun run brand`를 실행한다. 색상 변경이 상태(성공·경고·위험) 색상을 덮어쓰거나 명암 대비를 떨어뜨리지 않는지 검증한다.

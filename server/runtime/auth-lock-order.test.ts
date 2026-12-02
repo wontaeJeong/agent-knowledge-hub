@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { createServer, type IncomingMessage } from "node:http";
 import { once } from "node:events";
 import * as oidc from "openid-client";

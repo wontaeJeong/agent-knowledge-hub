@@ -14,7 +14,7 @@
 
 ## 로컬 준비
 
-Node24 LTS, npm10+, Docker, kubectl, kind가 필요하다. Docker에는 최소4GiB 메모리와 디스크 여유를 확보한다. 여러 프로젝트가 같은 VM을 쓰면 추가 여유가 필요하다. 다른 프로젝트를 중지하거나 기존 Docker VM을 임의 재시작하지 않는다.
+Bun 1.4.5, Docker, kubectl, kind가 필요하다. Docker에는 최소4GiB 메모리와 디스크 여유를 확보한다. 여러 프로젝트가 같은 VM을 쓰면 추가 여유가 필요하다. 다른 프로젝트를 중지하거나 기존 Docker VM을 임의 재시작하지 않는다.
 
 macOS Colima에서 별도 VM이 필요하다면 기존 profile을 바꾸지 않고 다음처럼 분리할 수 있다.
 
@@ -26,10 +26,10 @@ export DOCKER_CONTEXT=colima-knowledge-hub-dev
 전용 cluster 이름은 `knowledge-hub-dev`, kubectl context는 `kind-knowledge-hub-dev`다. 스크립트의 kubectl 작업은 context/namespace를 명시한다. kind 자체는 생성 시 기본 kubecontext를 바꿀 수 있으므로 필요하면 기존 context로 복귀한다.
 
 ```sh
-npm ci
-node scripts/k8s/local.mjs up
-node scripts/k8s/local.mjs status
-node scripts/k8s/local.mjs logs
+bun install --frozen-lockfile
+bun scripts/k8s/local.mjs up
+bun scripts/k8s/local.mjs status
+bun scripts/k8s/local.mjs logs
 ```
 
 앱 `http://localhost:28080`, IdP `http://localhost:28081`을 사용한다. 다른 프로젝트가 쓰던18080은 점유하지 않는다. 로컬 합성 계정은 `reviewer`, `writer`, `reader`이고 비밀번호는 모두 `local-test-only`다. `disabled`는 로그인 거부 사례다. 이 계정·HTTP·Keycloak `start-dev`는 **로컬 overlay에만** 존재한다. 운영에 복사하지 않는다.
@@ -37,7 +37,7 @@ node scripts/k8s/local.mjs logs
 기본 모델은 미연결이다. 서버 설정 파일에서 필요한 세 값만 읽어 Kubernetes Secret에 넣을 수 있다. 파일을 shell로 실행하거나 전체 환경을 복사하지 않는다.
 
 ```sh
-node scripts/k8s/local.mjs up --model-env /absolute/path/to/private.env --allow-model-transmission --model-thinking disabled
+bun scripts/k8s/local.mjs up --model-env /absolute/path/to/private.env --allow-model-transmission --model-thinking disabled
 ```
 
 인식하는 키는 `AGENT_KNOWLEDGE_HUB_LLM_BASE_URL`, `_MODEL`, `_API_KEY`이며 개발 설정의 `AGENT_OPT_MODEL_BASE_URL`, `AGENT_OPT_MODEL_ID`, `AGENT_OPT_MODEL_API_KEY`도 입력 어댑터로 읽는다. `--allow-model-transmission` 또는 명시적인 `AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION=true` 없이는 모델 전송을 허용하지 않는다. 외부 DeepSeek 시험에는 합성 자료만 사용한다. 사내 자료를 외부로 보낼 권한으로 해석하지 않는다. Secret·키·설정 파일은 Git/프런트/PR에 넣지 않는다.
@@ -51,10 +51,12 @@ Keycloak fixture 사용자 UUID를 고정하여 개발 IdP Pod 재생성 시 DB�
 ## 개발·회귀
 
 ```sh
-npm run check
-node --test scripts/k8s/*.test.mjs
+bun run check
+bun scripts/k8s/test.mjs
 kubectl kustomize deploy/overlays/local
 ```
+
+자료 편입 워커는 Linux·macOS·Windows 호스트에서 Bun으로 직접 실행할 수 있다. 마이그레이션을 적용한 PostgreSQL과 서버 설정을 준비한 뒤 `bun run start:import-worker`로 실행한다. 운영체제별 메모리 제한과 시간 제한은 [자료 편입 가이드](DATA_INGESTION.md)를 따른다.
 
 운영 이미지는 `Dockerfile.server`이고 정적 데모 `Dockerfile`과 구분한다. 단일 앱8080에서 UI/업무 API/인증을 제공한다. migration과 업무 시작은 별도 명령이다. 빠른 로컬 서버 개발은 kind DB/IdP를 명시적으로 port-forward하고 환경을 공급하여 수행할 수 있다. 최종 배포 시험은 실제 이미지로 다시 한다.
 
@@ -73,7 +75,7 @@ kubectl kustomize deploy/overlays/local
 7. 사내 SSO 비활성화/철회, 모델 장애, DB 재시작, 백업복원, 10개 인증 세션 혼합 부하의 인수 기록.
 
 ```sh
-node scripts/k8s/validate-production.mjs /path/to/reviewed/site-overlay
+bun scripts/k8s/validate-production.mjs /path/to/reviewed/site-overlay
 ```
 
 이 검사는 리소스별 immutable image/개발 placeholder/평문 Secret/HTTPS·TLS/기본 거부 정책을 정적으로 검사한다. 통과가 실제 인증·네트워크·복원·지식 품질을 보장하지는 않는다. 기본 템플릿이 검사에 실패하는 것은 의도된 배포 차단이다.
@@ -96,14 +98,14 @@ node scripts/k8s/validate-production.mjs /path/to/reviewed/site-overlay
 cp deploy/examples/site-stg.example.json /secure/path/site-stg.json
 cp deploy/examples/site-prod.example.json /secure/path/site-prod.json
 # 두 JSON을 수정: 실제 호스트/IDP/이미지 digest/네트워크/자원으로 교체
-node scripts/k8s/prepare-site.mjs /secure/path/site-stg.json
-node scripts/k8s/prepare-site.mjs /secure/path/site-prod.json
+bun scripts/k8s/prepare-site.mjs /secure/path/site-stg.json
+bun scripts/k8s/prepare-site.mjs /secure/path/site-prod.json
 
 # 변경 내용을 사람이 리뷰한 다음, 실제 클러스터 적용 전 정적 검증
-node scripts/k8s/validate-production.mjs deploy/sites/stg
-node scripts/k8s/validate-production.mjs deploy/sites/prod
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
+bun scripts/k8s/validate-production.mjs deploy/sites/stg
+bun scripts/k8s/validate-production.mjs deploy/sites/prod
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
 ```
 
 생성기는 기존 `deploy/sites/stg` 또는 `deploy/sites/prod` 디렉터리를 **덮어쓰지 않는다**. 설정 갱신 시 승인된 원본 JSON을 수정하고 기존 생성 폴더를 보관/이동 후 다시 생성·검토한다. 출력은 Kustomize 설정, 이미지 digest, HTTPS/OIDC 공개 설정, Ingress·IdP/모델 egress NetworkPolicy, ResourceQuota다. DB 비밀번호, OIDC client secret, TLS 개인키 같은 **Secret은 절대 생성하지 않는다.**
@@ -116,10 +118,10 @@ node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod
 
 ```bash
 # 별도 승인 후에만 적용한다. 컨텍스트를 명시하며 기본 kubectl context에 의존하지 않는다.
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg --apply
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME stg deploy/sites/stg --apply
 
 # STG의 실사용 SSO 로그인/권한/모델/Ingress/CNI/백업·복원/합성 부하 인수 후
-node scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod --apply --approve-prod
+bun scripts/k8s/deploy-site.mjs CONTEXT_NAME prod deploy/sites/prod --apply --approve-prod
 ```
 
 운영 스크립트는 리소스가 실제 네임스페이스 1곳을 가리키는지, 기본 격리·허용 네트워크 정책·리소스 제한·TLS·이미지 digest/앱 1·DB 1 상태인지 정적으로 확인한다. `--apply` 때 **대상 컨텍스트/네임스페이스의 Secret 존재와 DB URL↔DB 비밀번호 일치**를 먼저 확인한다. PROD는 같은 컨텍스트의 STG Deployment App 이미지 digest와 다르면 차단한다. 이후 인프라 적용→DB StatefulSet 준비→**별도 migration Job 성공**→App 배포/rollout 순서로 실행한다. Migration Job은 서버와 같은 이미지·네트워크 경계에서 `migrate:server`를 실행하되 DATABASE_URL과 선택적 ACCESS_BOOTSTRAP_JSON만 참조한다. 전체 앱 Secret/envFrom·모델/감사 키·운영 PVC·probe는 상속하지 않는다. 실패하면 새 App 배포를 진행하지 않는다.
@@ -134,14 +136,14 @@ CI에서는 비밀 없이 `deploy/fixtures/site-ci-*.json`만 렌더링하여 �
 - 추가 allowlist는 `AKH_ALERT_RELAY_TOKEN`, `AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_HMAC_KEY_BASE64`와 기존 LLM 연결/자격증명 키, `NODE_EXTRA_CA_CERTS`뿐이다. NODE_ENV, APP_ORIGIN, issuer/역할, ACCESS_BOOTSTRAP_JSON, 기능 기본값, 목적지 registry 정책은 Secret에서 금지한다. bootstrap은 별도 리뷰한 ConfigMap 설정으로만 전달한다.
 - base의 `/data/blobs`, `/data/audit`, `/data/backups`는 서로 다른 환경 내 PVC다. DB 5Gi + backup staging 5Gi + blob 10Gi + audit 5Gi + backup 20Gi의 총 요청 45Gi/5 PVC를 반영해 synthetic 예제 quota는 60Gi로 둔다. 실제 용량·외부 백업·감사 보호 인수는 별도다.
 - `modelEgress`는 네트워크 허용일 뿐 원본 반출 승인이 아니다. 선택적 `modelTransmissionDestinations`는 신뢰된 운영자가 리뷰한 전체 registry 배열(`id`, 정확한 최종 `url`, `purposes`, 명시적 `classifications`, `active`)이며 기본값은 `[]`다. 선택적 `modelDestinationId`는 그중 활성 항목을 선택한다. URL에는 자격증명/query/fragment를 넣지 않는다. 원본별 인간 Admin 승인·현재 권한/원본 상한·정확한 목적지/입력 계보 검사는 별도로 필요하며 업로드나 전역 모델 연결이 이를 승인하지 않는다.
-- `node scripts/k8s/test.mjs`는 native Kind + 전용 DB가 필요한 `operations-backup-db.test.mjs`만 명시적으로 미실행 처리하고 나머지 K8s/operations 단위를 모두 실행한다. 이 CI job은 native Kind 백업/복원 인수 근거가 아니다.
+- `bun scripts/k8s/test.mjs`는 native Kind + 전용 DB가 필요한 `operations-backup-db.test.mjs`만 명시적으로 미실행 처리하고 나머지 K8s/operations 단위를 모두 실행한다. 이 CI job은 native Kind 백업/복원 인수 근거가 아니다.
 
 ## DB 백업과 폐기용 복원 검증
 
 ```sh
 # 키는 운영 비밀 저장소에서 환경으로 공급한다. 키와 백업은 분리 보관한다.
-node scripts/k8s/backup.mjs kind-knowledge-hub-dev agent-knowledge-hub-local /external/private-backups
-node scripts/k8s/verify-restore.mjs /external/private-backups/knowledge-TIMESTAMP.akh-backup
+bun scripts/k8s/backup.mjs kind-knowledge-hub-dev agent-knowledge-hub-local /external/private-backups
+bun scripts/k8s/verify-restore.mjs /external/private-backups/knowledge-TIMESTAMP.akh-backup
 ```
 
 환경 `AGENT_KNOWLEDGE_HUB_BACKUP_KEY`는32자 이상이어야 한다. AES-256-GCM+scrypt로 pg_dump를 암호화하고 SHA-256 manifest를 별도로 저장한다. 잘못된 키/변조는 거부한다. 파일·폴더는0600/0700이며 키를 명령행 인자로 받지 않는다. 복원 검증은 로컬 cluster에 직접 생성한 임시 DB에만 복원하고 그것만 정리한다. 기존 운영 DB를 덮어쓰지 않는다.

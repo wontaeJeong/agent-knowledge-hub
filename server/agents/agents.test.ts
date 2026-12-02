@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, test, expect } from "vitest";
+import { beforeEach, afterEach, test, expect } from "bun:test";
 import { fixture, adoptFixture, source } from "../test-support";
 import { membership } from "../repository";
 import { RuntimeService } from "../runtime/knowledge";

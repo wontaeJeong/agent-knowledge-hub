@@ -1,7 +1,7 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import type { OperationalApi } from "../api";
 import { LinkAutocomplete } from "./LinkAutocomplete";
 import { Backlinks } from "./Backlinks";

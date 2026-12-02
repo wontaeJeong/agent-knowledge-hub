@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { unstubAllEnvs } from "../../tests/support/stubs";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { approveInProcessModelFixture } from "../policy/test-fixture";
 import { createServer, type Server } from "node:http";
 import { fixture, source, adoptFixture } from "../test-support";
@@ -360,7 +361,7 @@ test("delayed model cannot propose after ACL revocation and receives only server
     expect(await runtime.changesets(fresh.ctx)).toEqual([]);
     expect((await runtime.jobs(fresh.editor)).at(-1)?.status).toBe("failed");
   } finally {
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
     await fresh.pool.end();
   }
 });

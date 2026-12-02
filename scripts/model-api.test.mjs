@@ -1,4 +1,4 @@
-import { test, after, before } from "node:test";
+import { test, afterAll, beforeAll } from "bun:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { handleModel } from "./model-api.mjs";
@@ -13,7 +13,7 @@ const listen = (server) =>
   new Promise((resolve) =>
     server.listen(0, "127.0.0.1", () => resolve(server.address().port)),
   );
-before(async () => {
+beforeAll(async () => {
   provider = http.createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -36,7 +36,7 @@ before(async () => {
   });
   base = `http://127.0.0.1:${await listen(api)}`;
 });
-after(() => {
+afterAll(() => {
   api.close();
   provider.close();
   delete process.env.AGENT_KNOWLEDGE_HUB_LLM_BASE_URL;

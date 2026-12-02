@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../tests/support/stubs";
+import { afterEach, expect, test } from "bun:test";
 import { fixture, source, adoptLegacyFixture } from "./test-support";
 import { AccessService, registerPrincipal } from "./access";
 import { syncIdentity } from "./access/index";
@@ -10,7 +11,7 @@ import { usageSummary } from "./usage";
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 
 test("Triage classifies only currently readable proposals and Maintain has no organization usage aggregate", async () => {
@@ -68,7 +69,7 @@ test("adoption requires explicit operator binding; legacy reviewer is Maintain, 
   const f = await fixture();
   cleanup.push(() => f.pool.end());
   const a = new AccessService(f.pool);
-  vi.stubEnv("ACCESS_BOOTSTRAP_OWNERS", "");
+  stubEnv("ACCESS_BOOTSTRAP_OWNERS", "");
   await expect(a.bootstrap(f.ctx, "Org")).rejects.toThrow("FORBIDDEN");
   expect((await a.state(f.ctx)).managed).toBe(false);
   await adoptLegacyFixture(f.pool, f.workspaceId);
@@ -83,8 +84,8 @@ test("released bootstrap accepts a verified explicit adoption policy without res
     subject = randomUUID();
   const principalId = await syncIdentity(f.pool, { issuer, subject }),
     ctx = { workspaceId: f.workspaceId, principalId };
-  vi.stubEnv("ACCESS_BOOTSTRAP_OWNERS", principalId);
-  vi.stubEnv(
+  stubEnv("ACCESS_BOOTSTRAP_OWNERS", principalId);
+  stubEnv(
     "ACCESS_LEGACY_ADOPTION_JSON",
     JSON.stringify({
       spaces: [

@@ -1,14 +1,15 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import OperationalApp from "./App";
 
 let root: ReturnType<typeof createRoot>;
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
   document.body.replaceChildren();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 const citation = {
@@ -29,8 +30,8 @@ async function open(
   issues: { id: string; kind: string; detail: string }[] = [],
 ) {
   window.history.replaceState(null, "", "/?app=1#" + tab);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal(
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       const path = String(url).split("/api/v1")[1];

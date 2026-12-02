@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import OperationalApp from "../App";
 import type { Identity } from "../api";
 import * as navigation from "./Navigation";
@@ -9,7 +10,7 @@ let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   vi.restoreAllMocks();
   sessionStorage.clear();
   document.body.innerHTML = "";
@@ -72,12 +73,12 @@ async function mount(
   preview = false,
 ) {
   window.history.replaceState(null, "", href);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
     setTimeout(() => fn(0), 0),
   );
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+  stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubGlobal("fetch", async (url: string, options?: RequestInit) => {
     const path = String(url).split("/api/v1")[1];
     if (path === "/me" && !authenticated)
       return new Response(JSON.stringify({ code: "UNAUTHENTICATED" }), {
@@ -303,7 +304,7 @@ test("navigation respects a cancelled unsaved-input departure event", async () =
 
 test("unsaved document navigation can be cancelled and guard releases after input is saved", async () => {
   expect(navigation.NavigationProtection).toBeTypeOf("function");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const container = document.createElement("div");
   document.body.append(container);
@@ -391,12 +392,12 @@ test("Back and Forward bind colliding task IDs to the restored API space and fen
     "",
     "/?app=1&space=one&section=tasks&targetKind=job&targetId=collision",
   );
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
     setTimeout(() => fn(0), 0),
   );
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-  vi.stubGlobal("confirm", () => true);
+  stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubGlobal("confirm", () => true);
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   let releaseOld!: (response: Response) => void;
   let pendingOld = true;
@@ -415,7 +416,7 @@ test("Back and Forward bind colliding task IDs to the restored API space and fen
     result: {},
     heartbeatAt: null,
   });
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = String(url).split("/api/v1")[1];
     const space = new Headers(init.headers).get("X-Space-Id")!;
     if (path === "/jobs-v2/collision") {
@@ -602,11 +603,11 @@ test("a share URL produced by AccessPanel survives unauthenticated login return 
 
 test("preview menu URL and cancelled history restoration remain preview when reopened", async () => {
   window.history.replaceState(null, "", "/?preview=1#overview");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
     setTimeout(() => fn(0), 0),
   );
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubGlobal("cancelAnimationFrame", clearTimeout);
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const container = document.createElement("div");
   document.body.append(container);

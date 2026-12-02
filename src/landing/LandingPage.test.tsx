@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import LandingPage from "./LandingPage";
 import { entryMode } from "../entry";
 

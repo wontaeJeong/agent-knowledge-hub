@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { createUsageReader } from "./usage.mjs";
 test("actual usage separates maintenance, query and unknown cost", async () => {

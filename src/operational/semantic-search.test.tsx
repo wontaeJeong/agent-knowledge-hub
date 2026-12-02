@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { QuestionsWorkbench } from "./questions";
 import { OperationalApi } from "./api";
 test("semantic search waits for the durable result and displays the actual provider and model with relevance proposals", async () => {
@@ -9,7 +10,7 @@ test("semantic search waits for the durable result and displays the actual provi
   const post = vi
     .spyOn(api, "post")
     .mockResolvedValue({ id: "semantic-job", status: "queued" });
-  vi.spyOn(api, "get").mockImplementation(async (path) =>
+  vi.spyOn(api, "get").mockImplementation(async <T,>(path: string) => (
     path === "/jobs-v2/semantic-job"
       ? {
           id: "semantic-job",
@@ -41,8 +42,8 @@ test("semantic search waits for the durable result and displays the actual provi
             },
           },
         }
-      : ({ items: [] } as never),
-  );
+      : { items: [] }
+  ) as T);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -101,7 +102,7 @@ async function withSemanticForm(
   api: OperationalApi,
   run: (submit: () => Promise<void>, host: HTMLDivElement) => Promise<void>,
 ) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -139,7 +140,7 @@ async function withSemanticForm(
     await act(async () => root.unmount());
     host.remove();
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   }
 }
 const emptySemanticResult = {
@@ -163,7 +164,7 @@ test.each(["dead", "cancelled"])(
         async () =>
           ({ id: "semantic-job-" + ++admissions, status: "queued" }) as never,
       );
-    vi.spyOn(api, "get").mockImplementation(async (path) =>
+    vi.spyOn(api, "get").mockImplementation(async <T,>(path: string) => (
       path === "/jobs-v2/semantic-job-1"
         ? { id: "semantic-job-1", status, error: "MODEL_UNAVAILABLE" }
         : path === "/jobs-v2/semantic-job-2"
@@ -172,8 +173,8 @@ test.each(["dead", "cancelled"])(
               status: "succeeded",
               result: emptySemanticResult,
             }
-          : ({ items: [] } as never),
-    );
+          : { items: [] }
+    ) as T);
     await withSemanticForm(api, async (submit, host) => {
       await submit();
       expect(host.textContent).toContain(

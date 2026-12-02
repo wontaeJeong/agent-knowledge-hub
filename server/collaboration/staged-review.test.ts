@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { fixture, adoptFixture, page } from "../test-support";
 import { KnowledgeService } from "../service";
@@ -40,7 +41,7 @@ async function setup() {
 }
 type Fixture = Awaited<ReturnType<typeof setup>>;
 afterEach(async () => {
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
   await Promise.all(pools.splice(0).map((pool) => pool.end()));
 });
 async function staged(f: Fixture) {

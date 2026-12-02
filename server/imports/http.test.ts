@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import * as oidc from "openid-client";

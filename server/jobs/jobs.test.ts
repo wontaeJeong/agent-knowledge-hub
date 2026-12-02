@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "bun:test";
 import type { Pool } from "pg";
 import { spawn } from "node:child_process";
 import { fixture } from "../test-support";
@@ -568,7 +568,7 @@ describe("durable PostgreSQL queue", () => {
     const j = await f.service.enqueue(f.ctx, f.input);
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "server/jobs/fixtures/crash-worker.ts"],
+      ["server/jobs/fixtures/crash-worker.ts"],
       {
         env: { ...process.env, JOB_TEST_CLOCK: "2026-10-30T09:00:00Z" },
         stdio: ["ignore", "ignore", "pipe", "ipc"],
