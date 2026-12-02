@@ -1,5 +1,9 @@
 # 에이전트 인계
 
+## 2026-12-02 — 2차 릴리즈 15 요구사항 근거
+
+GOV-008~010, CORE-006, EDT-001. release-status와 요구사항 근거·현황 문서를 갱신했다. 합성 승인·미승인·변경된 기준·다른 환경/커밋·중복/불완전 기록 회귀와 Node 24 기본 검사가 통과했다. 지정 환경과 정확한 커밋의 검토된 인수 기록만 집계한다. 251개 중 등록된 부분 근거는 6개, 현재 운영 승인 기록은 0개다. 제품·운영 담당자의 독립 확인과 실제 사내 인수가 필요하다.
+
 ## 2026-12-02 릴리스 04 · DB 역할 분리
 
 OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
@@ -202,6 +206,10 @@ EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·Postgre
 - 새 backend4394/frontend5194, 전체 production fingerprint `2339ac55d3eb86a5d3c9d5a4915d0031fe9143276a59a235acbc729599d43f98`의 실제 Chromium 네 조건44PNG가 exit0. 실제 access 요청 테이블 장애와 개별 재시도, current source ACL, own/other, older page-bound/page-less resume, Tab으로25번째 항목→continuation→위젯 밖 이동을 확인했다. [화면·소스·정리 근거](ui-validation/2026-11-17-personal-home/README.md). 소유 DB/profile0 및 포트 해제, 부모PG 유지.
 - Ruling: C6 공개 요청을 기존 own-request 위젯에 metadata로 포함하고 독립 지식 검토와 구분했다. exact page-bound resume만 기존 editor에 추가했다. 예정 `Overview.tsx`는 무수정 예외다: 기존 컴포넌트/URL을 유지하고 실제 default/운영 chrome 경계는 App/console에 연결했으므로 cosmetic hunk를 만들지 않았다. Home-only native scroll은25개/진짜 cursor를 보존하는 비용으로 nested scroll을 갖는다.
 - North Star: 기존 지식의 수정·검토·실패 작업으로 정확히 복귀하여 사람의 검토→발행 순환을 돕는다. 본문·근거·발행 결정을 Home 읽기로 바꾸지 않고 source/current ACL 상한·독립 승인·현재 버전/CAS를 보존한다. 탐색 편의의 실제 업무/지식 품질 효과는 EVALUATION 대조 실험 전까지 목표이며 측정 결과가 아니다. DB digest scan 비용/10,000 personal cap/process-local cursor/기존 wrapping-label·큰 chunk/실제 IdP·OS 접근성·운영·의미 품질 인수는 후속 한계다. 독립 review/정확 head CI/PR·병합은 controller 소유이며 구현자는 push/PR/merge하지 않았다.
+
+## 2026-12-02 공통 대화상자 키보드 초점과 복귀 (릴리즈 17)
+
+UX-006. 데모 공통 Modal과 운영 PreviewDialog는 네이티브 dialog, 초점 진입과 복귀, 양방향 Tab 순환을 공유한다. 데모 App의 전역 키 처리기를 제거하고 기존 Modal props와 CSS 토큰을 유지했다. 같은 합성 데모 경로를 실제 Chromium 1440px와 390px에서 Enter로 열고 Tab·역Tab·Escape·배경 클릭의 초점 복귀와 접근성 트리 이름을 검사했다. 재현 스크립트와 캡처를 포함한다. npm test, 요구사항 검사, build 통과. 한국어 물리 IME·실제 스크린리더 음성 안내는 별도 인수로 남는다.
 
 ## 2026-11-17 C6 — 병합 완료 기록 정정
 
