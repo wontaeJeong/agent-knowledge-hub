@@ -16,6 +16,8 @@ OPS-003·006·010. 서버는 릴리스 SQL 지문을 프로세스에서 한 번 
 
 OPS-002·004·005. 최신 STG UID·세대·ready replica, digest별 이미지 시험, 인증된 canary 읽기, 백업 ID·체크섬을 대조한 복원 영수증을 수동 PROD 승인에 연결했다. 기존 PROD PVC에도 최신 데이터 사본과 같은 DB·현재 스키마의 복원 훈련 사본을 대조한다. RPO, 복원 시간, 훈련과 smoke 유효 기간을 사이트별로 적용한다. 두 개의 임시 PostgreSQL 16에서 AKH3 DB+첨부 백업, 현재 원장 재적용, 격리 DB 복원 및 평문·DB 정리를 실행했다. 마지막 합성 훈련의 손실 가능 구간은 152ms, 격리 복원과 정리는 634ms였다. 서비스 재개까지의 RTO와 실제 STG/PROD 운영 승인·배포는 미측정이다. [실행 절차](OPERATIONAL_SETUP.md)
 
+OPS-011. Dockerfile.server에 런타임 import를 포함하고 Verify의 필수 서버 이미지 검사를 추가했다. `bash scripts/server-image/smoke.sh`는 동일한 최종 이미지의 기동·이관 명령으로 PostgreSQL 17.6 신규 DB와 v147의 기존 세션을 각각 검증한다. 로컬 Docker에서 두 경우 모두 /readyz 200, /api/v1/me 익명 401과 합성 사용자 200을 확인했고 Node 24.22.2의 `npm run check`가 통과했다. 04 통합 후에는 같은 최종 이미지에서 이관 전용 계정으로 마이그레이션하고 웹 CRUD 계정으로 기동한다. registry digest는 별도 workflow_dispatch로 pull해 같은 검사를 실행할 수 있다. 사내 SSO 로그인, STG/PROD 승격, 실제 지식 품질은 별도 인수가 필요하다.
+
 ## 2026-12-02 릴리스 04 · DB 역할 분리
 
 OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
