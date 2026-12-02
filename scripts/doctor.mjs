@@ -3,12 +3,14 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export function diagnose({ nodeVersion, dependenciesInstalled }) {
-  const [major, minor] = nodeVersion.split(".").map(Number);
-  const supported = (major === 22 && minor >= 12) || major === 24;
+  const [major, minor, patch] = nodeVersion.split(".").map(Number);
+  const supported =
+    (major === 22 && (minor > 22 || (minor === 22 && patch >= 2))) ||
+    (major === 24 && minor >= 15);
   const messages = [
     supported
       ? `PASS Node ${nodeVersion}`
-      : `FAIL Node ${nodeVersion}: Node 22.12+ (22.x) 또는 24.x LTS를 사용하세요 (.nvmrc: 24).`,
+      : `FAIL Node ${nodeVersion}: Node 22.22.2+ (22.x) 또는 24.15.0+ (24.x LTS)를 사용하세요 (.nvmrc: 24).`,
     dependenciesInstalled
       ? "PASS 개발 의존성 설치됨 (잠금 파일 동기화는 npm ci로 확인)"
       : "FAIL 개발 의존성 없음: 저장소 루트에서 npm ci를 실행하세요.",

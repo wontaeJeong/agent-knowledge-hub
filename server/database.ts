@@ -88,6 +88,11 @@ export async function migrate(pool: Pool): Promise<void> {
         ]);
       }
     }
+    const { rows } = await db.query("SELECT current_user AS role");
+    if (rows[0].role === "knowledge_migrator") {
+      const grants = await readFile(new URL("./runtime/database-roles.sql", import.meta.url), "utf8");
+      await db.query(grants);
+    }
     await db.query("COMMIT");
   } catch (error) {
     await db.query("ROLLBACK");
