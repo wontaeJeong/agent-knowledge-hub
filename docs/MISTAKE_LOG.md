@@ -1317,3 +1317,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 검색 응답의 전체 공간 이중 산출
+
+CI의 검색·HTTP 통합 시험 세 건이 기본 5초 안에 끝나지 않았다. 새 회귀에서 인증이 있는 검색은 결과를 버릴 때도 전체 공간을 한 번 더 조회하는 것을 확인했다. 첫 조회에서는 권한만 확인하고 마지막 실시간 세션 검사 뒤에 목록·계보·페이지 경계를 한 번 구성한다. 서버 결과의 철회·커서·순서와 조회 호출 수를 함께 검증한다.
