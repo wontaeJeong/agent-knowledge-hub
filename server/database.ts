@@ -95,6 +95,7 @@ export async function transaction<T>(
   workspaceId: string,
   operation: (client: PoolClient) => Promise<T>,
   usage?: { principalId: string; operation: string },
+  workspaceLock: "exclusive" | "shared" = "exclusive",
 ): Promise<T> {
   const db = await pool.connect();
   const start = performance.now();
@@ -104,7 +105,9 @@ export async function transaction<T>(
     await db.query("SET LOCAL statement_timeout = '15s'");
     await acquireSharedMutationGate(db);
     const workspace = await db.query(
-      "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE",
+      workspaceLock === "shared"
+        ? "SELECT id FROM workspaces WHERE id=$1 FOR SHARE"
+        : "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE",
       [workspaceId],
     );
     if (!workspace.rowCount) throw Error("NOT_FOUND");
