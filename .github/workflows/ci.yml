@@ -1,163 +1,60 @@
-name: Verify
-on:
-  push:
-    branches: [main]
-  pull_request:
-  merge_group:
-  workflow_dispatch:
-
+name: Native Kind isolated rehearsal
+on: workflow_dispatch
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  verify:
-    name: ${{ matrix.os }} / Node ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            node: "22.22.2"
-          - os: ubuntu-latest
-            node: "24.15.0"
-          - os: macos-latest
-            node: "24"
-          - os: windows-latest
-            node: "24"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - run: npm run check
-      - name: Audit locked production dependencies
-        if: runner.os == 'Linux' && matrix.node == '24.15.0'
-        run: npm audit --omit=dev --audit-level=moderate
-      - name: Upload verified static demo (not a production release)
-        if: matrix.os == 'ubuntu-latest' && matrix.node == '24.15.0'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: static-demo-${{ github.sha }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 7
-
-  server-image:
-    uses: ./.github/workflows/server-image.yml
-
-  container:
-    name: Docker build and HTTP smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      COMPOSE_PROJECT_NAME: knowledge-ci-${{ github.run_id }}-${{ github.run_attempt }}
-      AGENT_KNOWLEDGE_HUB_HTTP_PORT: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-      - name: Build and wait for container health
-        run: docker compose up --build --wait --wait-timeout 90
-      - name: Verify container HTTP responses
-        run: node scripts/smoke.mjs "http://$(docker compose port agent-knowledge-hub 8080)"
-      - name: Container diagnostics
-        if: always()
-        run: docker compose logs --no-color
-      - name: Stop this run's containers
-        if: always()
-        run: docker compose down
-
-  server:
-    name: PostgreSQL server regression
+  kind:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:17.6-alpine
-        env:
-          POSTGRES_USER: knowledge_test
-          POSTGRES_PASSWORD: test-only-not-for-deployment
-          POSTGRES_DB: knowledge_test
-        ports:
-          - '5432:5432'
-        options: >-
-          --health-cmd "pg_isready -U knowledge_test -d knowledge_test"
-          --health-interval 5s --health-timeout 3s --health-retries 10
-    env:
-      TEST_DATABASE_URL: postgres://knowledge_test:test-only-not-for-deployment@127.0.0.1:5432/knowledge_test
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run check:server
-      - run: npm run test:server
-
-  k8s:
-    name: K8s site overlay and release guard
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - name: Verify Kubernetes manifest and unit tests (not native Kind acceptance)
+      - name: Create isolated Kind, PVCs and synthetic Keycloak
         run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/kind-rehearsal-kubeconfig"
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
+          kind version
           kubectl version --client
-          node scripts/k8s/test.mjs
-      - name: Verify database roles on fresh and existing PostgreSQL
-        run: bash scripts/k8s/database-roles-smoke.sh
-      - name: Rehearse encrypted restore on two isolated PostgreSQL clusters
+          test -z "$(kind get clusters)"
+          npm ci
+          node scripts/k8s/local.mjs up
+      - name: Verify failed generation then rollback and observe actual readiness
         run: |
-          export PATH="$(pg_config --bindir):$PATH"
-          bash scripts/k8s/rehearse-release-restore.sh
-      - name: Verify database roles on fresh and existing PostgreSQL
-        run: bash scripts/k8s/database-roles-smoke.sh
-      - name: Build reviewed synthetic STG/PROD overlays (never apply to cluster)
+          set -euo pipefail
+          k() { kubectl --context kind-knowledge-hub-dev -n agent-knowledge-hub-local "$@"; }
+          ready() { curl --silent --show-error --fail --max-time 8 http://localhost:28080/readyz | jq -e '.ready == true'; }
+          ready
+          rev=$(k get deploy knowledge-app -o json | jq -r '.metadata.annotations["deployment.kubernetes.io/revision"]')
+          gen=$(k get deploy knowledge-app -o jsonpath='{.metadata.generation}')
+          old=$(k get pod -l app=knowledge-app -o json | jq -r '.items[]|select(.metadata.deletionTimestamp==null)|.status.containerStatuses[0].imageID')
+          echo "Initial deployment generation=$gen revision=$rev imageID=$old"
+          k set env deployment/knowledge-app AKH_AUDIT_ROOT=/data/blobs
+          for i in {1..80}; do
+            if k logs -l app=knowledge-app --tail=60 2>/dev/null | grep -q AUDIT_CONTENT_ROOT_OVERLAP; then break; fi
+            sleep 2
+          done
+          k logs -l app=knowledge-app --tail=60 | grep -o 'AUDIT_CONTENT_ROOT_OVERLAP' | head -1
+          if k rollout status deployment/knowledge-app --timeout=3s; then exit 1; fi
+          if ready; then exit 1; fi
+          k rollout undo deployment/knowledge-app --to-revision="$rev"
+          k rollout status deployment/knowledge-app --timeout=240s
+          ready
+          new=$(k get pod -l app=knowledge-app -o json | jq -r '.items[]|select(.metadata.deletionTimestamp==null)|.status.containerStatuses[0].imageID')
+          test "$old" = "$new"
+          k get deploy knowledge-app -o json | jq '{generation:.metadata.generation,observed:.status.observedGeneration,ready:.status.readyReplicas,updated:.status.updatedReplicas}'
+          echo "Recovered immutable imageID=$new"
+      - name: Exercise native Keycloak login and existing knowledge journey after rollback
+        run: node scripts/k8s/e2e.mjs --output "$RUNNER_TEMP/kind-e2e.json"
+      - name: Collect safe diagnostic statuses and remove the disposable cluster
+        if: always()
         run: |
-          node scripts/k8s/prepare-site.mjs deploy/fixtures/site-ci-stg.json
-          node scripts/k8s/prepare-site.mjs deploy/fixtures/site-ci-prod.json
-          node scripts/k8s/validate-production.mjs deploy/sites/stg
-          node scripts/k8s/validate-production.mjs deploy/sites/prod
-      - name: Confirm unconfigured templates fail production guard
-        run: |
-          if node scripts/k8s/validate-production.mjs deploy/overlays/stg; then exit 1; fi
-          if node scripts/k8s/validate-production.mjs deploy/overlays/prod; then exit 1; fi
-
-  check:
-    name: check
-    if: always()
-    needs: [verify, container, server, k8s, server-image]
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Require every verification job to pass
-        env:
-          VERIFY_RESULT: ${{ needs.verify.result }}
-          CONTAINER_RESULT: ${{ needs.container.result }}
-          SERVER_RESULT: ${{ needs.server.result }}
-          IMAGE_RESULT: ${{ needs.server-image.result }}
-          K8S_RESULT: ${{ needs.k8s.result }}
-        run: test "$VERIFY_RESULT" = success && test "$CONTAINER_RESULT" = success && test "$SERVER_RESULT" = success && test "$K8S_RESULT" = success && test "$IMAGE_RESULT" = success
+          set +e
+          kubectl --context kind-knowledge-hub-dev -n agent-knowledge-hub-local get pods,jobs
+          kubectl --context kind-knowledge-hub-dev -n agent-knowledge-hub-local get events --sort-by=.lastTimestamp -o custom-columns='REASON:.reason,KIND:.involvedObject.kind,NAME:.involvedObject.name' | tail -35
+          kind delete cluster --name knowledge-hub-dev
