@@ -90,6 +90,7 @@ async function setup(call: ModelCall = model) {
 async function upload(
   f: Awaited<ReturnType<typeof setup>>,
   content = "[2026-10-19 09:00] A: 운영은 60초입니다\n[2026-10-21 10:00] B: 300초로 변경할까요?",
+  options: {name?:string;namespace?:string} = {},
 ) {
   const bytes = Buffer.from(content),
     input = {
@@ -97,7 +98,7 @@ async function upload(
       files: [
         {
           id: "text",
-          name: "chat.txt",
+          name: options.name ?? "chat.txt",
           size: bytes.length,
           sha256: hash(bytes),
         },
@@ -115,6 +116,7 @@ async function upload(
       sha256: hash(data),
     });
   }
+  if(options.namespace) await f.runtime.imports.select(f.editor,created.id,1,{...defaultSelection,namespace:options.namespace});
   const run = await f.runtime.imports.finalize(
     f.editor,
     created.id,
@@ -511,6 +513,138 @@ test("owner withdrawal erases raw input and revokes published derivatives and ap
     f.runtime.core.publish(f.ctx, batch.id, batch.hash, "withdraw-test"),
   ).rejects.toThrow();
 });
+
+test("weekly inputs compare completed selections by owner and source; ID-less overlaps stay tentative", async () => {
+  let f = await setup();
+  async function preview(content: string, name: string, namespace = "팀 채널") {
+    const entry = await upload(f, content, { name, namespace });
+    await f.runtime.imports.tick();
+    return f.runtime.imports.view(f.editor, entry.id);
+  }
+  const organize = async (
+    view: Awaited<ReturnType<typeof preview>>,
+    mode: "offline" | "model" = "model",
+  ) => {
+    await f.runtime.imports.select(f.editor, view.id, view.revision, {
+      ...view.selection,
+      acknowledgeWarnings: true,
+    });
+    const run = await f.runtime.imports.start(
+      f.editor,
+      view.id,
+      { revision: view.revision, mode },
+      randomUUID(),
+    );
+    await f.runtime.imports.tick();
+    const receipt = await f.runtime.imports.runViewFor(f.editor, run.id);
+    expect(receipt.errorCode).toBeNull();
+    expect(["review_ready", "no_changes"]).toContain(receipt.status);
+    return receipt;
+  };
+  const json = (rows: string[][]) =>
+    JSON.stringify({
+      schemaVersion: 1,
+      records: rows.map(([id, text]) => ({
+        id,
+        text,
+        author: "A",
+        conversationId: "engineering",
+      })),
+    });
+  const first = json([
+    ["m1", "유지"],
+    ["m2", "수정 전"],
+    ["omitted", "이전 주 발언"],
+  ]);
+  const v1 = await preview(first, "week1.json");
+  expect(v1.parsed?.records.map((r) => r.comparison)).toEqual([
+    "new",
+    "new",
+    "new",
+  ]);
+  const second = json([
+    ["m1", "유지"],
+    ["m2", "수정 후"],
+    ["m3", "신규"],
+  ]);
+  expect(
+    (await preview(second, "preview-only.json")).parsed?.records.every(
+      (r) => r.comparison === "new",
+    ),
+  ).toBe(true);
+  await organize(v1, "offline");
+  expect(
+    (await preview(first, "after-structure.json")).parsed?.records.every(
+      (r) => r.comparison === "new",
+    ),
+  ).toBe(true);
+  await organize(v1);
+  const v2 = await preview(second, "week2.json");
+  expect(v2.parsed?.records.map((r) => r.comparison)).toEqual([
+    "processed",
+    "modified",
+    "new",
+  ]);
+  const restricted = await f.runtime.imports.select(
+    f.editor,
+    v2.id,
+    v2.revision,
+    { ...v2.selection, excludedIds: [v2.parsed!.records[0].id] },
+  );
+  await f.runtime.imports.finalize(f.editor, v2.id, randomUUID());
+  await f.runtime.imports.tick();
+  const chosen = await f.runtime.imports.view(f.editor, v2.id);
+  expect(chosen.revision).toBe(restricted.revision);
+  expect(chosen.parsed?.records.map((r) => r.externalId)).toEqual(["m2", "m3"]);
+  expect((await organize(chosen)).result?.coverage.selected).toBe(2);
+  expect(
+    (await preview(second, "again.json")).parsed?.records.map(
+      (r) => r.comparison,
+    ),
+  ).toEqual(["processed", "processed", "processed"]);
+  expect(
+    (
+      await preview(second, "elsewhere.json", "다른 출처")
+    ).parsed?.records.every((r) => r.comparison === "new"),
+  ).toBe(true);
+  expect(
+    (await preview(first, "week1-again.json")).parsed?.records.every(
+      (r) => r.comparison === "processed",
+    ),
+  ).toBe(true);
+  const csvBase = "id,text,author\n1,첫 채널의 발언,A";
+  await organize(await preview(csvBase, "channel-a.csv"));
+  expect(
+    (await preview("id,text,author\n1,두 번째 채널의 발언,B", "channel-b.csv"))
+      .parsed?.records[0].comparison,
+  ).toBe("new");
+  const other = await upload({ ...f, editor: f.ctx }, second, {
+    name: "other.json",
+    namespace: "팀 채널",
+  });
+  await f.runtime.imports.tick();
+  expect(
+    (await f.runtime.imports.view(f.ctx, other.id)).parsed?.records.every(
+      (r) => r.comparison === "new",
+    ),
+  ).toBe(true);
+  f = await setup();
+  const txt = "[2026-10-19 09:00] A: 동일 문장";
+  await organize(await preview(txt, "original.txt"));
+  expect(
+    (await preview(txt, "renamed.txt")).parsed?.records[0].comparison,
+  ).toBe("processed");
+  const overlap = await preview(
+    txt + "\n[2026-10-19 09:00] B: 동일 문장",
+    "next.txt",
+  );
+  expect(overlap.parsed?.records.map((r) => r.comparison)).toEqual([
+    "suspected",
+    "new",
+  ]);
+  expect(overlap.parsed?.counts.deleted).toBe(0);
+});
+
 
 test("a deferred preflight checks its grant again before parsing", async () => {
   const f = await setup();
