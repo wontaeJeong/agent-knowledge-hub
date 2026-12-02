@@ -597,7 +597,7 @@ export class CollaborationService {
       >();
     const fingerprints: unknown[] = [];
     for (const n of events) {
-      if (n.kind.startsWith("feedback-")) continue; // Personal inbox only.
+      if (n.kind.startsWith("feedback-") || n.kind==="document-request-answered") continue; // Personal inbox only.
       try {
         if (n.data.eventId) {
           if (
@@ -779,6 +779,17 @@ export class CollaborationService {
     ctx: Context,
     row: Row,
   ): Promise<InboxContent | null> {
+    if(row.kind==="document-request-answered"){
+      const record=(await db.query(`SELECT e.data FROM workflow_events e JOIN access_spaces s ON s.workspace_id=e.workspace_id AND s.active AND s.namespace_id=e.data->>'teamId'
+        JOIN access_team_members m ON m.team_id=s.namespace_id AND m.active AND m.principal_id=e.principal_id
+        WHERE e.workspace_id=$1 AND e.principal_id=$2 AND e.id=$3 AND e.kind='document-request.created'`,[ctx.workspaceId,ctx.principalId,row.data.requestId])).rows[0];
+      const answer=record?.data.answer;
+      if(!answer || answer.pageId!==row.page_id || answer.version!==row.version)return null;
+      let target:InboxContent["target"]={kind:"document-requests"};
+      try{await new VersionService(this.pool,this.hooks.authorize).versionDb(db,ctx,answer.pageId,answer.version);target={kind:"document",...answer};}
+      catch(e){if(!(e instanceof Error && ["NOT_FOUND","FORBIDDEN","STALE_VERSION"].includes(e.message)))throw e;}
+      return {authorizationHash:fingerprint(target),type:"document-request-answered",title:"요청한 주제에 문서 답변이 도착했습니다.",target,actionState:"answered"};
+    }
     if (row.kind.startsWith("feedback-")) {
       const result = (await db.query(`SELECT w.batch_id,w.reason,(p.result->'versions'->>w.page_id)::integer AS published
         FROM question_feedback f JOIN question_feedback_work w ON w.workspace_id=f.workspace_id AND w.feedback_id=f.id

@@ -846,3 +846,37 @@ test("published document list remains searchable when job services fail", async 
   expect(host.textContent).toContain("발행 목록 문서");
   expect(calls).not.toContain("/jobs-v2");
 });
+
+test.each(["team", "personal"] as const)(
+  "the %s task route only fetches team document requests when opened",
+  async namespaceKind => {
+    const calls: string[] = [];
+    const host = await mount("/?app=1&space=team&section=tasks", path => {
+      calls.push(path);
+      if (path === "/convenience/home") {
+        return Response.json({ code: "UNAVAILABLE" }, { status: 503 });
+      }
+      if (path === "/questions/document-requests") return {
+        items: [{
+          id: "request", message: "공유한 요청", status: "answered",
+          canAnswer: false, answer: { pageId: "guide", version: 2 },
+        }],
+        nextCursor: null,
+      };
+      return { items: [] };
+    }, true, () => ({ ...person, space: { id: "team", namespaceKind, owner: false } }));
+
+    const open = [...host.querySelectorAll("button")].find(button => button.textContent === "문서 요청 조회");
+    expect(calls).not.toContain("/questions/document-requests");
+    if (namespaceKind === "team") {
+      expect(open).toBeDefined();
+      await act(async () => open!.click());
+      const answer = [...host.querySelectorAll("a")].find(link => link.textContent === "답변 문서 v2 열기");
+      expect(answer?.getAttribute("href")).toBe("/?app=1&space=team&document=guide&version=2");
+      expect(calls.filter(path => path === "/questions/document-requests")).toHaveLength(1);
+    } else {
+      expect(open).toBeUndefined();
+    }
+    for (const unrelated of ["/pages", "/jobs-v2", "/changesets"]) expect(calls).not.toContain(unrelated);
+  },
+);

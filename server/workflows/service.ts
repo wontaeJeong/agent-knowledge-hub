@@ -1691,7 +1691,7 @@ export class WorkflowService {
   async notifications(ctx: Context) {
     return this.run(ctx, "knowledge.read", undefined, async (db) => {
       const rows = await db.query(
-        "SELECT id,page_id,version,kind,data,read_at,created_at FROM workflow_notifications WHERE workspace_id=$1 AND principal_id=$2 AND page_id IS NOT NULL AND NOT(data ? 'eventId') ORDER BY created_at DESC LIMIT 500",
+        "SELECT id,page_id,version,kind,data,read_at,created_at FROM workflow_notifications WHERE workspace_id=$1 AND principal_id=$2 AND page_id IS NOT NULL AND kind <> 'document-request-answered' AND NOT(data ? 'eventId') ORDER BY created_at DESC LIMIT 500",
         [ctx.workspaceId, ctx.principalId],
       );
       const items = [];
@@ -1710,7 +1710,7 @@ export class WorkflowService {
   async readNotification(ctx: Context, notificationId: string) {
     return this.run(ctx, "knowledge.read", undefined, async (db) => {
       const row = await db.query(
-        "SELECT page_id,version FROM workflow_notifications WHERE workspace_id=$1 AND id=$2 AND principal_id=$3",
+        "SELECT page_id,version FROM workflow_notifications WHERE workspace_id=$1 AND id=$2 AND principal_id=$3 AND kind <> 'document-request-answered'",
         [ctx.workspaceId, id.parse(notificationId), ctx.principalId],
       );
       if (!row.rowCount) throw Error("NOT_FOUND");
