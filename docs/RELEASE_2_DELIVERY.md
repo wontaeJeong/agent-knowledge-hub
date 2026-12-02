@@ -8,11 +8,11 @@
 | 02 검색 권한 | 마지막 세션 확인 후 현재 원본 계보와 교체 대상 권한으로 검색·페이지 경계를 한 번 산출한다. 철회와 삭제 차단도 검사한다. | [81](https://github.com/wontaeJeong/agent-knowledge-hub/pull/81) · [101](https://github.com/wontaeJeong/agent-knowledge-hub/pull/101) |
 | 03 공개 독자 | 검토자 변경과 독자 선택을 분리하고 최종 승인 때 원본 범위와 독자 후보를 재확인한다. | [87](https://github.com/wontaeJeong/agent-knowledge-hub/pull/87) |
 | 04 DB 계정 | 실행·마이그레이션·백업 역할과 기존 소유권 이관을 도입했다. 권한이 낮은 런타임의 발행·읽기 및 DDL 거절을 실행했다. | [90](https://github.com/wontaeJeong/agent-knowledge-hub/pull/90) |
-| 05 승격·복구 | 배포 세대와 이미지 digest, 인증 canary, 복구 영수증과 최신 백업을 대조한다. 격리 DB에서 첨부·원장을 복구했다. | [100](https://github.com/wontaeJeong/agent-knowledge-hub/pull/100) |
-| 06 인증 장애 | IdP·네트워크의 일시 장애에서 세션과 실행 권한을 보존하고 예약 재시도 순서를 보장한다. | [86](https://github.com/wontaeJeong/agent-knowledge-hub/pull/86) |
+| 05 승격·복구 | 배포 세대와 이미지 digest, 인증 canary, 복구 영수증과 최신 백업을 대조한다. 격리 DB에서 첨부·원장을 복구했다. | [100](https://github.com/wontaeJeong/agent-knowledge-hub/pull/100) · [106](https://github.com/wontaeJeong/agent-knowledge-hub/pull/106) |
+| 06 인증 장애 | IdP·네트워크의 일시 장애에서 세션과 실행 권한을 보존하고 예약 재시도 순서를 보장한다. | [86](https://github.com/wontaeJeong/agent-knowledge-hub/pull/86) · [107](https://github.com/wontaeJeong/agent-knowledge-hub/pull/107) |
 | 07 질문·점검 결과 | 질문의 고정 인용과 Lint 완료 결과를 화면에 보존한다. 결과와 맞지 않는 늦은 응답을 버린다. | [80](https://github.com/wontaeJeong/agent-knowledge-hub/pull/80) |
 | 08 준비 상태·알림 | 준비 검사에서 통계 수집을 분리하고 PostgreSQL 중단·재시작 중 DB 외부 수신기에서 장애와 복구를 관찰했다. | [97](https://github.com/wontaeJeong/agent-knowledge-hub/pull/97) |
-| 09 운영 의존성 · 14 개발환경 | 전이 의존성 3개를 갱신했다. Node 22.22.2·24.15.0에서 잠금 파일 설치와 전체 검사를 수행하고 운영 의존성 감사를 CI에 연결했다. | [82](https://github.com/wontaeJeong/agent-knowledge-hub/pull/82) |
+| 09 운영 의존성 · 14 개발환경 | 초기 Node 22.22.2·24.15.0 검사 후 최신 main의 Bun 1.4.5로 이관했다. Bun 잠금 파일의 전이 모듈 3개를 수정하고 운영 의존성 260개의 감사와 재현 설치를 CI에 연결했다. | [82](https://github.com/wontaeJeong/agent-knowledge-hub/pull/82) · [92](https://github.com/wontaeJeong/agent-knowledge-hub/pull/92) |
 | 10 문서 읽기 비용 | 목록 요약과 권한이 있는 고정·현재 본문 조회를 분리했다. 조회별 SQL·p95와 실제 브라우저 요청을 측정했다. | [98](https://github.com/wontaeJeong/agent-knowledge-hub/pull/98) |
 | 11 편입 충돌 | 입력 계보·대상 버전·권한 변경을 확인하고 무관한 편입이 완료 결과를 무효화하지 않도록 했다. | [89](https://github.com/wontaeJeong/agent-knowledge-hub/pull/89) |
 | 12 업무 평가 | 세 대조 조건의 과제·예산과 판정자를 사전 등록하고 실험 해시·인용·판정 시각·후속 결과를 확인한다. 실패와 미실행은 전체 분모에 남긴다. | [93](https://github.com/wontaeJeong/agent-knowledge-hub/pull/93) |
@@ -42,6 +42,16 @@
 혼합 부하의 표본 수, 대기, 응답 크기와 구간별 p95는 실행별 JSON에 남겼다. [기본](ui-validation/2026-12-02-release-integration/combined-capacity-sample.json) · [피크](ui-validation/2026-12-02-release-integration/combined-capacity-peak.json) · [지속](ui-validation/2026-12-02-release-integration/combined-capacity-soak.json)
 
 릴리즈 근거 색인은 요구사항 251개 중 부분 근거가 있는 29개와 실제 운영 승인 0개를 구별한다. 22개 개선 항목과 요구사항 ID는 여러 항목이 서로 같은 수용 기준을 공유할 수 있다. [요구사항별 근거](requirements/operational-evidence.json)
+
+## 최종 Bun 환경에서의 재검증
+
+| 경로 | 실제 관찰 |
+|---|---|
+| 최종 서버 이미지와 권한 | 비루트·읽기 전용·네트워크 차단 환경에서 격리 파서를 실행했다. 최소 권한 계정을 사용해 신규 DB, v147 DB, 최신 main의 v150 DB를 각각 기동했다. 세 경우 모두 준비 응답 200, 익명 요청 401, 인증 요청 200이었다. |
+| 강제 배포 실패와 복구 | 독립된 Ubuntu Kind 클러스터 세 곳에서 정상 배포 후 새 배포를 실패시켰다. 롤백 후 관찰된 세대 4, 준비된 복제본 1개, 기존 이미지 복귀를 확인했다. 세 곳 모두 Keycloak 로그인, 원본 권한, 승인·멱등 발행, 고정 인용, 질문 재편입과 Lint를 통과했다. [Kind 실행](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46879051916) |
+| 동시 인증 | 원래 정상 사용자의 세션이 폐기되는 현상을 재현했다. 늦게 도착한 디렉터리 증명은 새 트랜잭션에서 다시 확인한다. 최종 Bun의 클러스터별 10개 세션에서 50건씩 총 150건의 읽기가 성공했다. p95는 446·391·508ms였다. [수정 전 진단](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46875598297) · [수정 후 실행](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46879051916) |
+| 브라우저·호스트 | Bun 서버·Chrome·PostgreSQL 17.6에서 작성부터 철회까지의 12단계와 시험 실패 시 정리 회귀 4건이 통과했다. Bun UI 시험 585건, 1440px·390px 네트워크 조회와 세 실제 CLI의 연결 단계를 확인했다. [브라우저 실행](ui-validation/2026-12-02-release-integration/bun-journey.json) · [화면 요청](ui-validation/2026-12-02-release-integration/bun-browser-requests.txt) · [CLI 실행](ui-validation/2026-12-02-release-integration/bun-hosts.json) |
+| 혼합 부하 | 로컬 PostgreSQL 16의 2분 동안 5,040건이 확정됐고 목록·현재 문서 p95는 63.5·24.4ms였다. 같은 Mac에서 포트 포워딩한 Docker PostgreSQL 17.6은 1,012건, 316.3·124.9ms였다. 두 환경 모두 단건 SQL 64개와 목록 9,266바이트를 유지했다. 호스트 자원을 공유한 합성 측정이므로 사이트 수용치는 사내 표본에서 정한다. [로컬 DB](ui-validation/2026-12-02-release-integration/bun-native-capacity-soak.json) · [컨테이너 DB](ui-validation/2026-12-02-release-integration/bun-capacity-soak.json) |
 
 ## 운영 인수에서 확인할 조건
 

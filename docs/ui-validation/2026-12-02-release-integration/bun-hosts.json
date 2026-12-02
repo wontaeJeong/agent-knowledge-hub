@@ -1,0 +1,89 @@
+{
+  "versions": {
+    "bun": "1.4.5",
+    "codex": "codex-cli 0.173.0",
+    "claude": "2.1.261 (Claude Code)",
+    "opencode": "opencode v2.3.0"
+  },
+  "entry": "scripts/wiki-connector/mcp.mjs",
+  "gitBlob": "fcf1c2379bfde88dc34f276b0631bdf091e8c9aa",
+  "connectorSourcesSHA256": {
+    "mcp.mjs": "e6b7856d01cae2ed3b118ccba863187c765285f59953340140c4c636c22788aa",
+    "client.mjs": "ebe37f7e259f7aaad6ac483658cd138b10c637e11e4ebf4e437dd25e52f484fa",
+    "store.mjs": "2990b10d2a301be228152d633390e02a5c0fe27e115ac2b7faad12ed2f049ff0",
+    "protocol.mjs": "6e908d50b2160e87583e269c1ed8e64ea6ca154999cc92467a7e66b9c3e52fe6",
+    "cli.mjs": "066eda2c65ea774933285ea33ff147c164c12b30ecd7459ce947af6121601f89",
+    "service.mjs": "88c380ba5d8b80eb8d46cb38bdb5891a12f0aed867f1d0cbf476fdb46da1e9a0"
+  },
+  "codex": {
+    "tools": 9,
+    "sharedVersion": 1,
+    "sharedUnmodified": true,
+    "privateRereadMatches": true,
+    "proposal": "pending",
+    "proposalBase": 1
+  },
+  "claude": {
+    "connected": true,
+    "lastSync": "2026-12-02T12:10:08.429Z",
+    "sharedPages": 1,
+    "error": null
+  },
+  "opencode": {
+    "opencode": "2.3.0",
+    "connector": {
+      "name": "agent-knowledge-hub-local",
+      "version": "0.1.0"
+    },
+    "samples": [
+      {
+        "ms": 0,
+        "code": 200,
+        "state": []
+      },
+      {
+        "ms": 163,
+        "code": 200,
+        "state": []
+      },
+      {
+        "ms": 280,
+        "code": 200,
+        "state": [
+          {
+            "name": "release2-fixture",
+            "status": {
+              "status": "pending"
+            }
+          }
+        ]
+      },
+      {
+        "ms": 384,
+        "code": 200,
+        "state": [
+          {
+            "name": "release2-fixture",
+            "status": {
+              "status": "connected"
+            }
+          }
+        ]
+      }
+    ],
+    "toolCount": 9,
+    "tools": [
+      "wiki_status",
+      "wiki_search",
+      "wiki_read",
+      "wiki_write",
+      "wiki_sync",
+      "wiki_conflicts",
+      "wiki_prepare_merge",
+      "wiki_propose_change",
+      "wiki_propose_batch"
+    ],
+    "runtimeMutations": 0
+  },
+  "transport": "stdio, Bun child, isolated profiles, synthetic localhost HTTP; no model"
+}

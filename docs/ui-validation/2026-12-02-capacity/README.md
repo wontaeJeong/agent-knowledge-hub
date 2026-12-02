@@ -13,9 +13,9 @@
 로컬의 전용 빈 PostgreSQL 시험 DB를 만들고 이름에 test가 들어가는 루프백 연결 주소를 TEST_DATABASE_URL에 지정한다. 각 실행은 새 공간을 만든다.
 
 ```sh
-AKH_BENCH_PROFILE=sample npx --no-install tsx scripts/bench/page-reads.ts
-AKH_BENCH_PROFILE=peak npx --no-install tsx scripts/bench/page-reads.ts
-AKH_BENCH_PROFILE=soak AKH_SOAK_SECONDS=120 npx --no-install tsx scripts/bench/page-reads.ts
+AKH_BENCH_PROFILE=sample bun scripts/bench/page-reads.ts
+AKH_BENCH_PROFILE=peak bun scripts/bench/page-reads.ts
+AKH_BENCH_PROFILE=soak AKH_SOAK_SECONDS=120 bun scripts/bench/page-reads.ts
 ```
 
 장시간 측정 시 AKH_SOAK_SECONDS에 60~3600초를 지정한다. 각 JSON의 samples와 lockedSamples는 폴링 수와 대기 관측 수이며 시간 비율과 다르다. 권한 철회와 중복 발행은 별도의 PostgreSQL 제품 회귀에서도 확인한다. [기본](sample.json) · [피크](peak.json) · [지속](soak.json) · [이전 구현과 비교](../2026-12-02-page-reads/README.md)
