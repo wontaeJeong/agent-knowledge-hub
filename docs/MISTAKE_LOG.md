@@ -16,6 +16,12 @@
 - 실제 시딩 SQL 오류, 첫 PNG 뒤 중단, 사용 중인 자기 DB의 DROP 거절 및 정리 단계 오류, 이미 게시한 세트의 UUID 충돌을 검사했다. 실패를 주입한 시험 4개와 정상 390px 여정 12단계가 통과했다. [실패 경로와 정상 캡처](ui-validation/2026-11-18-convenience-acceptance/README.md)
 
 
+### 2026-12-02 — 검색 반환 직전의 접근 변경
+
+- 릴리즈 02의 합성 DB 회귀에서 마지막 세션 확인 중 원본 접근을 철회하면 이전 결과가 반환됐으며, 보이지 않는 교체 식별자도 목록에 남았다. 운영 계정·자료 노출은 확인되지 않았다.
+- 최종 검색 트랜잭션에서 현재 계보로 응답과 페이지 경계를 다시 만들고 교체 대상도 별도로 검사한다. 처음 작성한 시험은 fixture 열과 검색 입력 누락으로 계약 검사에서 멈췄으며 이를 수정한 뒤 실제 RED를 확인했다. 타입 검사에서 발견한 nullable 메타데이터 캡처도 수정했다.
+- 현재·과거 검색과 교체 식별자 회귀 3개 포함 DB 76건과 전체 정적 검사를 통과했다.
+
 ### 2026-12-02 — 최소 Node 설치 실패와 운영 의존성 경보
 
 문서에 허용된 Node 22.12.0에서 잠금 의존성의 엔진 하한으로 npm ci가 실패했다. CI는 메이저 최신 패치만 시험했다. doctor 경계 회귀의 실패를 확인하고 실제 지원 하한을 두 계열에서 검증했다. 이번에 운영 감사로 확인한 전이 패키지 세 개를 갱신하고 CI에서 잠금 파일을 다시 감사하도록 했다. 공지 변화와 제품별 도달성은 계속 확인한다.
@@ -1344,6 +1350,10 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 검색 응답의 전체 공간 이중 산출
+
+CI의 검색·HTTP 통합 시험 세 건이 기본 5초 안에 끝나지 않았다. 새 회귀에서 인증이 있는 검색은 결과를 버릴 때도 전체 공간을 한 번 더 조회하는 것을 확인했다. 첫 조회에서는 권한만 확인하고 마지막 실시간 세션 검사 뒤에 목록·계보·페이지 경계를 한 번 구성한다. 서버 결과의 철회·커서·순서와 조회 호출 수를 함께 검증한다.
 
 ### 2026-12-02 PostgreSQL HTTP 회귀의 실행 시간
 
