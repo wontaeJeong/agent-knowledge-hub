@@ -68,6 +68,7 @@ export function buildReleaseStatus(requirements, evidence = {}, target) {
       title: r.title,
       priority: r.priority,
       acceptance: r.acceptance,
+      ownerRole: r.owner_role ?? null,
       baselineStatus: r.status,
       hasPartialEvidence: partial,
       implementationStatus: partial
