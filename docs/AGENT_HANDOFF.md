@@ -1,12 +1,16 @@
 # 에이전트 인계
 
-## 2026-12-02 릴리스 05 · STG 승격과 격리 복구
+## 2026-12-02 — 2차 릴리즈 15 요구사항 근거
 
-OPS-002·004·005. 최신 STG UID·세대·ready replica, digest별 이미지 시험, 인증된 canary 읽기, 백업 ID·체크섬을 대조한 복원 영수증을 수동 PROD 승인에 연결했다. 기존 PROD PVC에도 최신 데이터 사본과 같은 DB·현재 스키마의 복원 훈련 사본을 대조한다. RPO, 복원 시간, 훈련과 smoke 유효 기간을 사이트별로 적용한다. 두 개의 임시 PostgreSQL 16에서 AKH3 DB+첨부 백업, 현재 원장 재적용, 격리 DB 복원 및 평문·DB 정리를 실행했다. 마지막 합성 훈련의 손실 가능 구간은 152ms, 격리 복원과 정리는 634ms였다. 서비스 재개까지의 RTO와 실제 STG/PROD 운영 승인·배포는 미측정이다. [실행 절차](OPERATIONAL_SETUP.md)
+GOV-008~010, CORE-006, EDT-001. release-status와 요구사항 근거·현황 문서를 갱신했다. 합성 승인·미승인·변경된 기준·다른 환경/커밋·중복/불완전 기록 회귀와 Node 24 기본 검사가 통과했다. 지정 환경과 정확한 커밋의 검토된 인수 기록만 집계한다. 251개 중 등록된 부분 근거는 6개, 현재 운영 승인 기록은 0개다. 제품·운영 담당자의 독립 확인과 실제 사내 인수가 필요하다.
 
 ## 2026-12-02 릴리스 04 · DB 역할 분리
 
 OPS-001·002와 백업 복원. site 배포의 Secret 사전 검사, migration Job, 신규·기존 DB의 소유권 이관 SQL, 역할별 권한과 백업 도구를 변경했다. 웹에서 백업 키와 backup PVC를 제거했다. PostgreSQL 17.6 두 임시 인스턴스에서 신규 및 기존 DBA 소유 DB 각각 이관·런타임 역할 발행·버전 읽기·DDL 거부·백업 덤프·격리된 역할 복원을 실행했다. CI에서 같은 검사를 실행한다. 실제 PVC·DBA 자격 회전·복구 원장 재적용과 사내 인수는 운영자가 수행해야 한다. [실행 절차](OPERATIONAL_SETUP.md)
+
+## 2026-12-02 릴리즈 검토 07 · 고정 인용과 위키 점검
+
+CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료된 Lint 0건·복수 건을 표시한다. `src/operational/App.tsx`의 쓰기 후 갱신과 결과 읽기를 분리하고 React StrictMode에서도 작업 대기가 동작하게 했다. `read-results.test.tsx`가 인증된 두 경로와 지속 작업 응답을 검증한다. Node 24에서 npm test(575+48), 요구사항 251개 검사, build를 통과했다. [1440px·390px Chromium 합성 자료](ui-validation/2026-12-02-release-read-results). 모델 품질과 운영 인수는 별도다.
 
 ## 2026-11-18 C12 연결 인수
 
@@ -88,6 +92,10 @@ UXC-10 / SRH-002·009, UX-001·004, ACL-008. 검색 조건을 사용자가 명�
 - 공식 기준의 정책 거부는 해당 항목에서 종료하고 독립 문서는 검토를 요청한다. 원래 사용자·세션·입력·영속 작업을 확인해야 영수증이 존재한다. 다른 사용자의 작업은 관리자 목록에서 제외한다. 임시 읽기 실패 뒤 현재 권한으로 확인한 체크박스를 복구하고, 일반 속성과 고급 JSON은 같은 사용자 입력 값을 검증·전송한다.
 - 수정 경로는 server/convenience/{properties,bulk}, server/workflows/bulk, server/jobs/{runtime,service}, server/runtime/main, BulkEditor와 PropertiesForm이다. 실제 PostgreSQL 33파일 403건, 추가 격리 bulk 파일 30건과 전체 프로젝트 검사를 실행했다. 1440×1000·390×844 및 light/dark에서 최종 제품 지문으로 다시 촬영했다. 앞선 두 단계 검증은 이력으로 남는다. [실행 기록](../.superpowers/sdd/2026-11-16-essential-convenience/task-10-report.md) · [18장과 실제 브라우저 조건](ui-validation/2026-11-18-properties-bulk/README.md)
 - 구버전 화면은 실제 needs-review를 ‘실패’로 표시한다. 새 자산을 준비하고 새 서버와 함께 활성화한다. 스키마 145 및 접수된 작업·검토 상태를 유지한다. 새 검증 범위에 비해 오래된 미리보기의 연결 의존성이 달라지면 해당 문서에 새 동의가 필요하다. 운영 인수·지속 데이터 스키마 다운그레이드·지식 품질 효과는 미검증이다.
+
+## 2026-12-02 릴리스 05 · STG 승격과 격리 복구
+
+OPS-002·004·005. 최신 STG UID·세대·ready replica, digest별 이미지 시험, 인증된 canary 읽기, 백업 ID·체크섬을 대조한 복원 영수증을 수동 PROD 승인에 연결했다. 기존 PROD PVC에도 최신 데이터 사본과 같은 DB·현재 스키마의 복원 훈련 사본을 대조한다. RPO, 복원 시간, 훈련과 smoke 유효 기간을 사이트별로 적용한다. 두 개의 임시 PostgreSQL 16에서 AKH3 DB+첨부 백업, 현재 원장 재적용, 격리 DB 복원 및 평문·DB 정리를 실행했다. 마지막 합성 훈련의 손실 가능 구간은 152ms, 격리 복원과 정리는 634ms였다. 서비스 재개까지의 RTO와 실제 STG/PROD 운영 승인·배포는 미측정이다. [실행 절차](OPERATIONAL_SETUP.md)
 
 ## 2026-11-18 C10 리뷰 수정 2차
 
@@ -176,6 +184,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 새 backend/frontend의 actual 네 조건52PNG exit0. bare preview Overview와 native API0, 실제 기본 Home 공간 선택 후 Home 유지/운영 aggregate 요청0, 기존25항목·continuation·정확한 resume·ACL·위젯 outage·keyboard를 확인했다. 새 production fingerprint `ec5dfbbab8d29cc2e4bdb90e12960f1da6442451c264440cd116279ff071eb76`, source-manifest SHA `ba2756b38dcf59f1dd2353c411b0eae6569516da010c46dfebf7ed53b331e7fd`; [현재 증거](ui-validation/2026-11-17-personal-home/README.md).
 - 소유 DB/profile/orphan0·4394/5194 해제·parentPG 생존을 다시 확인했다. 기존 실패 증거와 이전 manifest는 보존한다. I1 수정 local 검증이며 controller re-review/PR72 exact-head CI/병합은 대기다. North Star/251기준/기존 운영·모델·접근성·digest 비용 한계는 그대로다.
 
+## 2026-12-02 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
+
+EDT-001, 릴리즈 16의 문서 왕복 인수. 기존 네이티브 HTTP·PostgreSQL 16 시험 호스트를 재사용했다. 동일한 문서에 반복 제목, 표, 코드, 내부 문서 링크, 합성 PNG를 넣고 두 번씩 편집·독립 승인·발행·내보내기·가져오기·재승인·재발행했다. 각 회차에 저장 본문, Markdown 구문, 실제 링크 대상, 첨부 바이트, 고정 버전과 작성 제안자·발행자를 대조했다. 저장소 왕복 시험 11개, npm test 572+48, 요구사항 251개, 서버 타입 검사와 build를 통과했다. 서버 제품·UI 변경은 없다. 실제 조직 자료·브라우저 보조기기·운영 배포는 이 시험 범위 밖이다.
+
 ## 2026-11-17 #49 C4 — 개인 홈·내 작업
 
 - 로컬 feature commit `cb0d42f2e8ffcd7a115db3b3e3b505a9efa94fdb`; 독립 review/CI/merge는 대기다.
@@ -186,6 +198,10 @@ Final self-review closed actual-PG async identity-refresh races in restore previ
 - 새 backend4394/frontend5194, 전체 production fingerprint `2339ac55d3eb86a5d3c9d5a4915d0031fe9143276a59a235acbc729599d43f98`의 실제 Chromium 네 조건44PNG가 exit0. 실제 access 요청 테이블 장애와 개별 재시도, current source ACL, own/other, older page-bound/page-less resume, Tab으로25번째 항목→continuation→위젯 밖 이동을 확인했다. [화면·소스·정리 근거](ui-validation/2026-11-17-personal-home/README.md). 소유 DB/profile0 및 포트 해제, 부모PG 유지.
 - Ruling: C6 공개 요청을 기존 own-request 위젯에 metadata로 포함하고 독립 지식 검토와 구분했다. exact page-bound resume만 기존 editor에 추가했다. 예정 `Overview.tsx`는 무수정 예외다: 기존 컴포넌트/URL을 유지하고 실제 default/운영 chrome 경계는 App/console에 연결했으므로 cosmetic hunk를 만들지 않았다. Home-only native scroll은25개/진짜 cursor를 보존하는 비용으로 nested scroll을 갖는다.
 - North Star: 기존 지식의 수정·검토·실패 작업으로 정확히 복귀하여 사람의 검토→발행 순환을 돕는다. 본문·근거·발행 결정을 Home 읽기로 바꾸지 않고 source/current ACL 상한·독립 승인·현재 버전/CAS를 보존한다. 탐색 편의의 실제 업무/지식 품질 효과는 EVALUATION 대조 실험 전까지 목표이며 측정 결과가 아니다. DB digest scan 비용/10,000 personal cap/process-local cursor/기존 wrapping-label·큰 chunk/실제 IdP·OS 접근성·운영·의미 품질 인수는 후속 한계다. 독립 review/정확 head CI/PR·병합은 controller 소유이며 구현자는 push/PR/merge하지 않았다.
+
+## 2026-12-02 공통 대화상자 키보드 초점과 복귀 (릴리즈 17)
+
+UX-006. 데모 공통 Modal과 운영 PreviewDialog는 네이티브 dialog, 초점 진입과 복귀, 양방향 Tab 순환을 공유한다. 데모 App의 전역 키 처리기를 제거하고 기존 Modal props와 CSS 토큰을 유지했다. 같은 합성 데모 경로를 실제 Chromium 1440px와 390px에서 Enter로 열고 Tab·역Tab·Escape·배경 클릭의 초점 복귀와 접근성 트리 이름을 검사했다. 재현 스크립트와 캡처를 포함한다. npm test, 요구사항 검사, build 통과. 한국어 물리 IME·실제 스크린리더 음성 안내는 별도 인수로 남는다.
 
 ## 2026-11-17 C6 — 병합 완료 기록 정정
 

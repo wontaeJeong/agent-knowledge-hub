@@ -1,12 +1,13 @@
 # 실수와 교훈 기록
 
-### 2026-12-02 — STG 희망 이미지와 복원 디렉터리 잔존
-
-릴리스 05. 기존 승격 조건은 STG 희망 이미지만 읽어 실패 세대를 구분하지 못했고 verify-restore는 정상 검증 후 DB만 정리하고 복원 파일을 남겼다. 세대·업무 읽기·독립 복원 근거를 연결하고 평문 전체를 기본 정리한다. 첫 훈련 시 합성 독자의 membership 누락이 FK에 거절됐고, 기본 16GiB 평문 예산은 로컬 여유 용량 가드에 거절됐다. 실제 membership을 먼저 생성하고 작은 fixture에 32MiB 한도를 명시한 후 두 DB 클러스터에서 성공했다. 초기 승격 가드에서 RPO 15분을 복원 훈련에도 적용한 오류는 2시간 복원·별도 새 사본 회귀로 수정했다. 사이트별 담당자 훈련과 독립 보관 경로 검증은 남는다.
-
 ### 2026-12-02 — 배포 가드가 웹 DB 연결에 관리자 비밀번호를 요구함
 
 릴리스 04. 분리된 합성 자격으로 기존 배포 가드의 거부와 Job의 웹 Secret 참조를 재현했다. 임시 DB를 별도 생성하여 기존 앱 소유권과 확장 소유권을 구분해 이관했고, 전용 migration·백업·복구와 웹 CRUD 역할을 시험했다. 웹에서 백업 PVC도 마운트하고 있어 해당 mount를 제외하는 회귀의 실패를 먼저 확인했다. 전체 운영 경로에서의 자격 회전은 미실행이다. [역할별 검증](../scripts/k8s/database-roles-smoke.sh)
+
+### 2026-12-02 — 인용과 Lint 완료 후 결과 소실
+
+- 릴리즈 검토 07의 기존 경로에서 공통 갱신이 인용 본문과 Lint 결과를 지웠다. 새 회귀 3개가 모두 실패했다. 실제 앱과 동일한 StrictMode로 지속 작업을 시험하자 효과 재실행 때 이미 중단된 AbortController를 재사용하는 오류도 재현됐다.
+- 읽기 결과를 보존하고 세션·목록 갱신 뒤 도착한 결과를 버린다. 대기 신호는 효과 실행마다 생성한다. 인증 경로 회귀 3개와 전체 UI 검사가 통과했다. 캡처 도중 실행 방식 선택기가 2개인 화면에서 모호한 선택자가 실패하여 해당 폼의 선택기로 좁혔고 양쪽 폭에서 재실행했다.
 
 ### 2026-11-18 — C12 재실행 실패 시 초기화 연결과 캡처 세트
 
@@ -76,6 +77,10 @@
 - 개인 목록에 저장 보기 링크를 중복해서 추가하면서 기존 문서 링크 순서와 초점 회복 테스트 12개가 실패했다. 개인 목록의 기존 마크업을 복원하고 PersonalLibrary의 섹션 분기로 연결했다. 전체 프런트엔드 회귀 554개가 통과했다.
 - 상위 문서 권한 테스트가 정본 열 대신 메타데이터 JSON에 부모를 넣어 계층을 만들지 못했다. 실제 `workflow_document_state.parent_id`로 부모·자식을 연결한 뒤 권한 회수 전 1건, 회수 후 0건을 확인했다. 초기 DTO 유니언과 테스트 Promise 타입 오류도 명시적 명령 구분과 fixture 응답 타입으로 고쳤다.
 
+### 2026-12-02 — STG 희망 이미지와 복원 디렉터리 잔존
+
+릴리스 05. 기존 승격 조건은 STG 희망 이미지만 읽어 실패 세대를 구분하지 못했고 verify-restore는 정상 검증 후 DB만 정리하고 복원 파일을 남겼다. 세대·업무 읽기·독립 복원 근거를 연결하고 평문 전체를 기본 정리한다. 첫 훈련 시 합성 독자의 membership 누락이 FK에 거절됐고, 기본 16GiB 평문 예산은 로컬 여유 용량 가드에 거절됐다. 실제 membership을 먼저 생성하고 작은 fixture에 32MiB 한도를 명시한 후 두 DB 클러스터에서 성공했다. 초기 승격 가드에서 RPO 15분을 복원 훈련에도 적용한 오류는 2시간 복원·별도 새 사본 회귀로 수정했다. 사이트별 담당자 훈련과 독립 보관 경로 검증은 남는다.
+
 ### 2026-11-18 — PR 76 PostgreSQL 전체 CI의 20분 한도
 
 - 실제 서버 회귀 157개 파일을 순차 실행하는 동안 20분 작업 제한이 만료되어 종합 검사가 실패했다. GitHub의 시간 제한 주석과 149개 개별 파일 통과 로그를 확인했다. 150번째 파일은 완료되지 않았고 7개 파일은 시작하지 않았다. 나머지 테스트의 결과는 미확정이다.
@@ -135,6 +140,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 
 - Final self-review reproduced async identity-refresh revocation returning stale induced-ID metadata in restore preview and exact review detail, each RED2. Only idempotent preview and read-only exact-detail projections now repeat under current canonical authorization after refresh; business mutations are never replayed. Six affected native files49 and final fullcheck494/48/16/41/251/types/build/smoke pass. The preceding eight files134 are carried separately, not claimed as one current183 run. Fresh final four-config capture supersedes earlier round1 screenshots/source hashes; original intermediate evidence remains preserved.
 
+### 2026-12-02 — 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
+
+첫 합성 PNG가 실제 업로드의 이미지 검사에서 415로 거절되어 왕복이 시작되지 않았다. sharp로 유효한 정적 PNG를 생성하고 두 차례 왕복했다. 구문 검사의 heading 타입을 좁힌 뒤 TypeScript 검사와 전체 대상 통합 시험을 재실행했다.
+
 ### 2026-11-18 C8 task review round1: published identity and restore-plan preservation
 
 - I1 review identified a real defect: writing linkReferences into existing versions.data changes domain baseSnapshots and input-envelope fingerprints. The initial report understated this as rereview cost; already approved work can conflict irreparably and prior answers disappear from discovery/refiling. Actual PG RED2 reproduced changed JSON/hash and empty citation rank. Rebuild now changes only derived index entries; GREEN4 proves byte/hash and approval identity preservation, successful pending publication and prior answer refiling/discovery, alongside migration/restart/drift checks.
@@ -143,6 +152,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 - Final c8-r1-final-check and c8-r1-final-native exit0:494/48/16/41/251/types/build/smoke and14files183. Four fresh browser configurations pass20PNG with actual canonical HTTP/PG restore preview/reviewer approval/publication and existing C8 flows. Earlier logs remain historical and are not counted as current. Production/OS IME/quality acceptance and existing chunk warning remain; controller rereview pending.
 
 
+
+### 2026-12-02 — 공통 대화상자 키보드 초점과 복귀 (릴리즈 17)
+
+릴리즈 검토 17의 공통 Modal에는 포커스 관리가 없었지만 데모 App 자체에 전역 키 처리기가 있었다. Chromium에서 기존 모달이 브라우저의 모달 레이어에 진입하지 않는 것을 확인했다. 공통 컴포넌트에서 처리한 뒤 실제 두 화면 폭에서 초점 순환과 복귀를 검증했다. 브라우저 접근성 트리 검사로 물리 보조기기 인수를 대체하지 않았다. 운영 미리보기의 효과를 옮기는 중 이전 정리 코드 일부가 남아 최초 전체 검사에서 파싱 오류가 발생했다. 잔여 코드를 제거한 뒤 전체 검사를 다시 실행했다.
 
 ### 2026-11-18: C8 references, final authorization and answer clock
 
@@ -1335,3 +1348,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 PostgreSQL HTTP 회귀의 실행 시간
+
+서로 다른 PR의 GitHub 회귀에서 영속 작업을 제출하고 실행한 뒤 재조회하는 한 시험이 Vitest 기본 5초 제한을 넘었다. 같은 코드의 로컬 DB 시험은 11건이 통과했다. 시험이 임시 HTTP 서버의 잔여 연결을 명시적으로 해제하고 거절 응답을 끝까지 읽도록 수정했다. 여러 실제 HTTP 요청과 DB 발행을 포함하는 이 시험의 제한은 15초로 설정한다. 2026-12-02의 실패 로그는 Actions 실행 46857842698 및 46859336066에 남아 있다.
