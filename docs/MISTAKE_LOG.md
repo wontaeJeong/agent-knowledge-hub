@@ -119,6 +119,10 @@ The intermediate final-refresh fix repeated an idempotent preview INSERT. Change
 
 - Final self-review reproduced async identity-refresh revocation returning stale induced-ID metadata in restore preview and exact review detail, each RED2. Only idempotent preview and read-only exact-detail projections now repeat under current canonical authorization after refresh; business mutations are never replayed. Six affected native files49 and final fullcheck494/48/16/41/251/types/build/smoke pass. The preceding eight files134 are carried separately, not claimed as one current183 run. Fresh final four-config capture supersedes earlier round1 screenshots/source hashes; original intermediate evidence remains preserved.
 
+### 2026-12-02 — 기술 문서 편집과 내보내기·가져오기 두 차례 검증 (릴리즈 16)
+
+첫 합성 PNG가 실제 업로드의 이미지 검사에서 415로 거절되어 왕복이 시작되지 않았다. sharp로 유효한 정적 PNG를 생성하고 두 차례 왕복했다. 구문 검사의 heading 타입을 좁힌 뒤 TypeScript 검사와 전체 대상 통합 시험을 재실행했다.
+
 ### 2026-11-18 C8 task review round1: published identity and restore-plan preservation
 
 - I1 review identified a real defect: writing linkReferences into existing versions.data changes domain baseSnapshots and input-envelope fingerprints. The initial report understated this as rereview cost; already approved work can conflict irreparably and prior answers disappear from discovery/refiling. Actual PG RED2 reproduced changed JSON/hash and empty citation rank. Rebuild now changes only derived index entries; GREEN4 proves byte/hash and approval identity preservation, successful pending publication and prior answer refiling/discovery, alongside migration/restart/drift checks.
