@@ -7,6 +7,17 @@ import { RuntimeService } from "../../server/runtime/knowledge";
 import { transaction } from "../../server/database";
 
 const legacy = process.argv.includes("--baseline");
+const profile = process.env.AKH_BENCH_PROFILE ?? "sample";
+if (!["sample", "peak", "soak"].includes(profile))
+  throw Error("Unknown capacity profile");
+const lanes = profile === "peak" ? 4 : profile === "soak" ? 2 : 1;
+const soakSeconds = Number(process.env.AKH_SOAK_SECONDS ?? 120);
+if (
+  !Number.isSafeInteger(soakSeconds) ||
+  soakSeconds < 60 ||
+  soakSeconds > 3600
+)
+  throw Error("AKH_SOAK_SECONDS must be between 60 and 3600");
 const target = new URL(process.env.TEST_DATABASE_URL ?? "");
 if (
   !["localhost", "127.0.0.1", "[::1]"].includes(target.hostname) ||
@@ -54,8 +65,10 @@ try {
   let reading = false,
     lockedSamples = 0,
     samples = 0,
-    peakHeap = 0;
+    peakHeap = 0,
+    peakPoolWaiting = 0;
   const timer = setInterval(async () => {
+    peakPoolWaiting = Math.max(peakPoolWaiting, f.pool.waitingCount);
     peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed);
     if (reading || !pids.size) return;
     reading = true;
@@ -84,39 +97,66 @@ try {
     });
     results.set(name, values);
   }
+  const started = performance.now();
+  const runMix = async () => {
+    await Promise.all([
+      measure("list", async () =>
+        legacy
+          ? { items: await runtime.pages(f.reader) }
+          : runtime.pageSummaries(f.reader),
+      ),
+      measure("current", () => runtime.core.readPage(f.reader, "guide-002")),
+      measure("pinned", () => runtime.core.readPage(f.reader, "guide-002", 2)),
+      measure("write", () =>
+        transaction(f.pool, f.workspaceId, async (db) => {
+          await db.query(
+            "UPDATE pages SET data=jsonb_set(data,'{reused}',to_jsonb((data->>'reused')::int+1)) WHERE workspace_id=$1 AND id='guide-047'",
+            [f.workspaceId],
+          );
+          return true;
+        }),
+      ),
+    ]);
+  };
+  let rounds = 0;
   try {
-    for (let round = 0; round < 20; round++) {
-      await Promise.all([
-        measure("list", async () =>
-          legacy
-            ? { items: await runtime.pages(f.reader) }
-            : runtime.pageSummaries(f.reader),
-        ),
-        measure("current", () => runtime.core.readPage(f.reader, "guide-002")),
-        measure("pinned", () =>
-          runtime.core.readPage(f.reader, "guide-002", 2),
-        ),
-        measure("write", () =>
-          transaction(f.pool, f.workspaceId, async (db) => {
-            await db.query(
-              "UPDATE pages SET data=jsonb_set(data,'{reused}',to_jsonb((data->>'reused')::int+1)) WHERE workspace_id=$1 AND id='guide-047'",
-              [f.workspaceId],
-            );
-            return true;
-          }),
-        ),
-      ]);
-    }
+    do {
+      await Promise.all(Array.from({ length: lanes }, runMix));
+      rounds++;
+    } while (
+      profile === "soak"
+        ? performance.now() - started < soakSeconds * 1000
+        : rounds < 20
+    );
   } finally {
     clearInterval(timer);
   }
+  const elapsedMs = performance.now() - started;
+  const writes =
+    Number(
+      (
+        await f.pool.query(
+          "SELECT data->>'reused' AS n FROM pages WHERE workspace_id=$1 AND id='guide-047'",
+          [f.workspaceId],
+        )
+      ).rows[0].n,
+    ) - page.reused;
+  if (writes !== rounds * lanes) throw Error("Concurrent write count mismatch");
   const p95 = (numbers: number[]) =>
     numbers.toSorted((a, b) => a - b)[Math.ceil(numbers.length * 0.95) - 1];
   console.log(
     JSON.stringify(
       {
         mode: legacy ? "baseline" : "scoped",
-        rounds: 20,
+        profile,
+        rounds,
+        lanes,
+        elapsedMs: Math.round(elapsedMs),
+        requestsPerSecond: +((rounds * lanes * 4 * 1000) / elapsedMs).toFixed(
+          1,
+        ),
+        committedWrites: writes,
+        peakPoolWaiting,
         heapPeakMiB: +(peakHeap / 1048576).toFixed(1),
         lockedSamples,
         samples,
@@ -125,6 +165,12 @@ try {
             name,
             {
               p95Ms: +p95(values.map((v) => v.ms)).toFixed(1),
+              firstHalfP95Ms: +p95(
+                values.slice(0, Math.floor(values.length / 2)).map((v) => v.ms),
+              ).toFixed(1),
+              secondHalfP95Ms: +p95(
+                values.slice(Math.floor(values.length / 2)).map((v) => v.ms),
+              ).toFixed(1),
               p95Sql: p95(values.map((v) => v.sql)),
               bytes: values[0].bytes,
             },

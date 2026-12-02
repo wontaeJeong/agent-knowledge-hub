@@ -1319,3 +1319,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 지속 부하의 배정 수와 결과 해석
+
+기존 하네스를 피크 모드로 실행하더라도 일정한 20회만 실행돼 동시성 비교를 할 수 없었다. 시작 시 허용 프로필과 시간을 확인하고 실제 쓰기 누계와 요청 수를 대조한다. 기본 20건·피크 80건·120초 지속 시험 6,584건의 쓰기가 각각 배정과 일치했다. 환경 전체 처리량과 장시간 안정성은 추가 측정이 필요하다.
