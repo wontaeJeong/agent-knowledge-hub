@@ -1,10 +1,14 @@
 # 에이전트 인계
 
+## 2026-12-02 릴리즈 검토 07 · 고정 인용과 위키 점검
+
+CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료된 Lint 0건·복수 건을 표시한다. `src/operational/App.tsx`의 쓰기 후 갱신과 결과 읽기를 분리하고 React StrictMode에서도 작업 대기가 동작하게 했다. `read-results.test.tsx`가 인증된 두 경로와 지속 작업 응답을 검증한다. Node 24에서 npm test(575+48), 요구사항 251개 검사, build를 통과했다. [1440px·390px Chromium 합성 자료](ui-validation/2026-12-02-release-read-results). 모델 품질과 운영 인수는 별도다.
+
 ## 2026-12-02 전체 Bun 전환 · PR #92
 
 - 제품 요구사항 ID와 DB 스키마는 기존 계약을 유지한다. 239개 기준과 CORE-001~012의 매핑 251개를 검사했다. Ingest·Query·Lint, 권한과 발행 규칙은 기존 도메인·서버 회귀로 확인한다. 지식 품질과 성능 효과는 측정하지 않았다.
 - 설치와 실행은 Bun 1.4.5, 의존성은 `bun.lock`에 고정한다. 주요 변경은 `package.json`, `scripts/{build-web,serve-web,test-server}.mjs`, `tests/support/`, `src/`·`server/`의 시험, `server/imports/isolated-parser.ts`, 세 Dockerfile, `compose.test.yaml`, K8s 작업과 CI다. 실행 명령은 [개발 안내](DEVELOPMENT.md)와 [서버 안내](SERVER_FOUNDATION.md)에 있다.
-- macOS에서 Bun만 PATH에 둔 전체 기본 검사가 통과했다. 웹 75파일 572개, HTTP·도구 48개, 평가 41개, 요구사항 251개, 두 타입 검사·정적 빌드·HTTP smoke를 실행했다. 실제 Chromium으로 초기 화면, 운영 미리보기, 지연 로딩 리소스를 확인했다. Linux arm64 정적 이미지는 UID 1000에서 health와 HTTP 검사를 통과했다.
+- macOS에서 Bun만 PATH에 둔 전체 기본 검사가 통과했다. 웹 75파일 572개, HTTP·도구 48개, 평가 41개, 요구사항 251개, 두 타입 검사·정적 빌드·HTTP smoke를 실행했다. PR #80의 인용·Lint 회귀 3개를 Bun으로 이관한 뒤 웹 76파일 575개와 전체 기본 검사를 다시 통과했다. 실제 Chromium으로 초기 화면, 운영 미리보기, 지연 로딩 리소스를 확인했다. Linux arm64 정적 이미지는 UID 1000에서 health와 HTTP 검사를 통과했다.
 - `server/usage.ts`의 조회·CSV 내보내기는 PostgreSQL 이벤트 상한의 마이크로초를 보존한다. 날짜 경계와 상한 직전·직후를 고정한 회귀에서 기존 집계의 즉시 기록 누락을 재현하고 수정했다.
 - 파일별 PostgreSQL 임시 DB와 별도 Bun 테스트 프로세스를 유지한다. Compose 시험 이미지에는 PostgreSQL 17 클라이언트를 넣어 백업·복구 시험을 실행한다. 서버 이미지의 동일 빌드로 신규·기존 PostgreSQL 17 마이그레이션, readiness, 익명 거부와 인증 조회를 [Ubuntu에서 실행했다](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46863426508/job/143399487868).
 - Linux 파서는 실행 전 데이터 영역 soft/hard 제한을 각각 256 MiB로 고정하고 부모가 30초 초과 시 자식을 종료한다. 로컬 Linux arm64와 CI의 Linux x64에서 자식 IPC, 제한과 최소 환경을 확인했다. macOS·Windows의 전체 편입 경로는 Linux 서버/워커 컨테이너를 사용한다. 네이티브 호스트 워커는 자원 제한을 적용할 수 없어 입력을 거부한다.
