@@ -18,8 +18,7 @@ services:
     profiles: [server-tests]
     build:
       context: .
-      dockerfile: Dockerfile.server
-      target: build
+      dockerfile: Dockerfile.test
     depends_on:
       postgres-test:
         condition: service_healthy

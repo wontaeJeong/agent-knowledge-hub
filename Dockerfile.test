@@ -1,0 +1,10 @@
+FROM oven/bun:1.4.5-slim AS bun-runtime
+FROM postgres:17.6-bookworm
+COPY --from=bun-runtime /usr/local/bin/bun /usr/local/bin/bun
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+ENV AKH_TEST_PG_NATIVE=1
+ENTRYPOINT []
+CMD ["bun", "run", "test:server"]
