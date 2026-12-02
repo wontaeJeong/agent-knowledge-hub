@@ -1,0 +1,33 @@
+name: Server image compatibility
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Registry image with immutable sha256 digest
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  image:
+    name: Fresh and upgraded PostgreSQL with the final server image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise release entry points
+        env:
+          IMAGE: ${{ inputs.image }}
+        shell: bash
+        run: |
+          if [[ -n "$IMAGE" ]]; then
+            [[ "$IMAGE" =~ ^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$ ]]
+            docker pull "$IMAGE"
+            bash scripts/server-image/smoke.sh "$IMAGE"
+            echo "Verified registry image \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            bash scripts/server-image/smoke.sh
+          fi
