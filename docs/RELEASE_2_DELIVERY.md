@@ -53,6 +53,10 @@
 | 브라우저·호스트 | Bun 서버·Chrome·PostgreSQL 17.6에서 작성부터 철회까지의 12단계와 시험 실패 시 정리 회귀 4건이 통과했다. Bun UI 시험 585건, 1440px·390px 네트워크 조회와 세 실제 CLI의 연결 단계를 확인했다. [브라우저 실행](ui-validation/2026-12-02-release-integration/bun-journey.json) · [화면 요청](ui-validation/2026-12-02-release-integration/bun-browser-requests.txt) · [CLI 실행](ui-validation/2026-12-02-release-integration/bun-hosts.json) |
 | 혼합 부하 | 로컬 PostgreSQL 16의 2분 동안 5,040건이 확정됐고 목록·현재 문서 p95는 63.5·24.4ms였다. 같은 Mac에서 포트 포워딩한 Docker PostgreSQL 17.6은 1,012건, 316.3·124.9ms였다. 두 환경 모두 단건 SQL 64개와 목록 9,266바이트를 유지했다. 호스트 자원을 공유한 합성 측정이므로 사이트 수용치는 사내 표본에서 정한다. [로컬 DB](ui-validation/2026-12-02-release-integration/bun-native-capacity-soak.json) · [컨테이너 DB](ui-validation/2026-12-02-release-integration/bun-capacity-soak.json) |
 
+최신 main의 팀 문서 요청을 통합한 뒤 Bun UI 시험 590건과 관련 PostgreSQL 회귀 41건이 통과했다. 실제 브라우저에서 검색 결과 0건에서 팀 요청을 작성하고, 요청 목록을 열고, 답변의 고정 판본으로 이동했다. 1440px와 390px 모두 이동 뒤 늦게 도착한 목록을 폐기했다. [1440px](ui-validation/2026-12-02-release-integration/request-form-1440.png) · [390px](ui-validation/2026-12-02-release-integration/request-form-390.png) · [요청 기록](ui-validation/2026-12-02-release-integration/team-request-browser.txt)
+
+Bun 클러스터의 PostgreSQL을 중지했다가 다시 시작했을 때 클러스터 외부 감시기가 HTTPS 수신기에 장애와 복구를 전달했다. 수신 시각 차이 4.24초는 이 실험의 알림 간격이다. [외부 수신 기록](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46879591301/job/143454777092)
+
 ## 운영 인수에서 확인할 조건
 
 - 운영 팀은 사내 IdP·역할·네트워크·TLS와 실제 사이트의 배포 세대에서 복원 및 재개 시간, 백업 허용 손실 시간을 확인한다. 합성 훈련의 시간은 해당 작업 크기에 한정된다.
