@@ -4,6 +4,11 @@
 
 릴리스 04. 분리된 합성 자격으로 기존 배포 가드의 거부와 Job의 웹 Secret 참조를 재현했다. 임시 DB를 별도 생성하여 기존 앱 소유권과 확장 소유권을 구분해 이관했고, 전용 migration·백업·복구와 웹 CRUD 역할을 시험했다. 웹에서 백업 PVC도 마운트하고 있어 해당 mount를 제외하는 회귀의 실패를 먼저 확인했다. 전체 운영 경로에서의 자격 회전은 미실행이다. [역할별 검증](../scripts/k8s/database-roles-smoke.sh)
 
+### 2026-12-02 — 인용과 Lint 완료 후 결과 소실
+
+- 릴리즈 검토 07의 기존 경로에서 공통 갱신이 인용 본문과 Lint 결과를 지웠다. 새 회귀 3개가 모두 실패했다. 실제 앱과 동일한 StrictMode로 지속 작업을 시험하자 효과 재실행 때 이미 중단된 AbortController를 재사용하는 오류도 재현됐다.
+- 읽기 결과를 보존하고 세션·목록 갱신 뒤 도착한 결과를 버린다. 대기 신호는 효과 실행마다 생성한다. 인증 경로 회귀 3개와 전체 UI 검사가 통과했다. 캡처 도중 실행 방식 선택기가 2개인 화면에서 모호한 선택자가 실패하여 해당 폼의 선택기로 좁혔고 양쪽 폭에서 재실행했다.
+
 ### 2026-11-18 — C12 재실행 실패 시 초기화 연결과 캡처 세트
 
 - 최종 리뷰에서 시딩이 끝나기 전에 예외가 나면 하네스가 내부 풀을 인수하지 못하고, 한 자원의 정리 오류가 뒤 자원 정리를 건너뛸 수 있음을 확인했다. 고정 PNG와 JSON을 단계별로 갱신하던 방식은 중간 실패로 서로 다른 실행이 섞일 수 있었다. 앞선 정상 캡처에서 이 두 문제가 발생한 기록은 없다.
@@ -1335,3 +1340,7 @@ Ruling: update only those four expected names, retaining strict full-list equali
 - 상태/후속: 구현·로컬 증거 완료, controller scoped re-review/정확headCI 대기. inherited chunk warning은 별도 nonblocking debt이며 운영·품질·전체접근성 미검증은 그대로다.
 
 - Round1 포장 후속: `git diff --cached --check`가 raw 시험 로그의 trailing whitespace/EOF blank를 보고했지만 shell에 fail-fast가 없어 `02b020b` commit/push가 계속됐다. 이 검사를 통과로 표시하지 않는다. 해당 commit에 원래 stdout bytes를 보존했고, 후속에서는 `c9-r1-*.log` 줄끝/EOF 공백만 정규화하여 모든 출력/실패 내용을 유지하고 SHA manifest를 갱신했다. `set -e`로 staged check·manifest·tracked-path를 통과한 뒤 evidence-only commit을 만들었다. 제품/테스트/harness/캡처는 변경하지 않는다.
+
+### 2026-12-02 PostgreSQL HTTP 회귀의 실행 시간
+
+서로 다른 PR의 GitHub 회귀에서 영속 작업을 제출하고 실행한 뒤 재조회하는 한 시험이 Vitest 기본 5초 제한을 넘었다. 같은 코드의 로컬 DB 시험은 11건이 통과했다. 시험이 임시 HTTP 서버의 잔여 연결을 명시적으로 해제하고 거절 응답을 끝까지 읽도록 수정했다. 여러 실제 HTTP 요청과 DB 발행을 포함하는 이 시험의 제한은 15초로 설정한다. 2026-12-02의 실패 로그는 Actions 실행 46857842698 및 46859336066에 남아 있다.
