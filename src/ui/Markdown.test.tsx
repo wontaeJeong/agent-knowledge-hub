@@ -1,5 +1,5 @@
-// @vitest-environment jsdom
-import { it, expect } from "vitest";
+/** @jest-environment jsdom */
+import { it, expect } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   Markdown,

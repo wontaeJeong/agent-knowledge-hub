@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { fixture, adoptFixture, source } from "../test-support";
 import { transaction } from "../database";
@@ -28,7 +29,7 @@ import { loadState } from "../repository";
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!();
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 async function setup(
   onRequest?: () => Promise<void>,
@@ -91,10 +92,10 @@ async function setup(
   await new Promise<void>((r) => provider.listen(0, "127.0.0.1", r));
   cleanup.push(() => new Promise<void>((r) => provider.close(() => r())));
   const base = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "fixture");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "fixture");
   await registerTrustedDestinations(f.pool, [
     {
       id: "fixture",

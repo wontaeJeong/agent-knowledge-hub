@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "bun:test";
 import { storageRoutes } from "./routes";
 import { collectorSupport } from "./collectors";
 import type { StorageService } from "./service";

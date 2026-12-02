@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { Pool } from "pg";
 import * as oidc from "openid-client";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { migrate } from "../database";
 import { OidcAuth, sessionHash } from "../runtime/auth";
 import { authorizeAction } from "../access/index";

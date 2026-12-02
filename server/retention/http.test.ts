@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, expect, test } from "vitest";
+import { beforeAll, afterAll, expect, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";

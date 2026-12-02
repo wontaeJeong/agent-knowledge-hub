@@ -1,4 +1,4 @@
-import {test,expect} from 'vitest';
+import {test,expect} from 'bun:test';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {TracePanel,tracePath} from './traces';
 import {OperationalApi} from './api';

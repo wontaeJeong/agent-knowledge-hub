@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createUsageHandler } from "./http";
 import { fixture } from "./test-support";
 import { KnowledgeService } from "./service";

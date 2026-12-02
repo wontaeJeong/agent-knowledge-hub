@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, afterEach, afterAll, it, expect } from "vitest";
+import { beforeAll, beforeEach, afterEach, afterAll, it, expect } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";

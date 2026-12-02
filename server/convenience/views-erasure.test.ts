@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { Pool } from "pg";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { fixture, adoptFixture } from "../test-support";
 import {
   executeErasure,

@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fixture, source } from "./test-support";
 import { KnowledgeService } from "./service";
-import { usageSummary } from "./usage";
+import { exportModelUsageCsv, exportUsageCsv, usageSummary } from "./usage";
+import { Pool } from "pg";
 
 let f: Awaited<ReturnType<typeof fixture>>;
 beforeEach(async () => {
@@ -101,5 +102,57 @@ test("usage persistence failure rolls back successful business changes rather th
     await f.pool.query(
       "ALTER TABLE usage_events DROP CONSTRAINT reject_test_usage",
     );
+  }
+});
+
+test("summary and CSV exports share inclusive microsecond bounds and UTC calendar days", async () => {
+  const until = "2025-02-01T00:00:00.123456Z";
+  await f.pool.query("CREATE SCHEMA usage_test_clock");
+  const reporting = new Pool({
+    connectionString: process.env.TEST_DATABASE_URL,
+    options:
+      "-c search_path=usage_test_clock,pg_catalog,public -c timezone=Pacific/Honolulu",
+  });
+  try {
+    await f.pool.query(`
+      CREATE FUNCTION usage_test_clock.clock_timestamp() RETURNS timestamptz
+      LANGUAGE sql AS $$ SELECT '2025-02-01T00:00:00.123456Z'::timestamptz $$`);
+    const events = [
+      ["too-early", "2025-01-25T23:59:59.999999Z"],
+      ["first", "2025-01-26T00:00:00.000000Z"],
+      ["last", until],
+      ["too-late", "2025-02-01T00:00:00.123457Z"],
+    ];
+    for (const [label, at] of events) {
+      const args = [f.workspaceId, label, at];
+      await f.pool.query(
+        "INSERT INTO usage_events(workspace_id,principal_id,operation,succeeded,duration_ms,at) VALUES($1,'reader',$2,true,1,$3)",
+        args,
+      );
+      await f.pool.query(
+        "INSERT INTO model_usage_events(workspace_id,principal_id,operation,provider,backend,model,succeeded,latency_ms,at) VALUES($1,'reader','query','openai','unknown',$2,true,1,$3)",
+        args,
+      );
+    }
+    const summary = await usageSummary(reporting, f.ctx, 7);
+    expect(summary.total).toBe(2);
+    expect(summary.model.calls).toBe(2);
+    expect(summary.from).toBe("2025-01-26T00:00:00.000Z");
+    expect(summary.to).toBe(until);
+    for (const csv of [
+      await exportUsageCsv(reporting, f.ctx, 7),
+      await exportModelUsageCsv(reporting, f.ctx, 7),
+    ]) {
+      expect(csv).toContain('"first"');
+      expect(csv).toContain('"last"');
+      expect(csv).not.toContain('"too-early"');
+      expect(csv).not.toContain('"too-late"');
+    }
+  } finally {
+    await reporting.end();
+    await f.pool.query(
+      "DROP FUNCTION IF EXISTS usage_test_clock.clock_timestamp()",
+    );
+    await f.pool.query("DROP SCHEMA usage_test_clock");
   }
 });

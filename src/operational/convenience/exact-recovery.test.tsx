@@ -1,7 +1,9 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { useFakeTimers, useRealTimers, setSystemTime, advanceTimersByTimeAsync } from "../../../tests/support/clock";
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { DocumentComposer } from "./DocumentComposer";
 import { OperationalApi } from "../api";
 import {
@@ -16,8 +18,8 @@ afterEach(async () => {
   localStorage.clear();
   document.body.innerHTML = "";
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
+  unstubAllGlobals();
+  useRealTimers();
 });
 const saved: Draft = {
   id: "resume",
@@ -60,13 +62,13 @@ async function setup(
     reloadOnChanged?: boolean;
   } = {},
 ) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers();
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  useFakeTimers();
   localStorage.clear();
   const cache = new RecoveryCache(localStorage);
   const cached = { ...saved, id: options.cacheId ?? saved.id };
   expect(cache.write(grant(cached.id), cached, "UNSENT LOCAL BODY")).toBe(true);
-  if (options.expired) vi.setSystemTime(Date.now() + 300001);
+  if (options.expired) setSystemTime(Date.now() + 300001);
   const api = new OperationalApi(),
     calls: string[] = [],
     saves: any[] = [];
@@ -183,7 +185,7 @@ test.each(["exact", "ordinary"] as const)(
         (x) => x.value === "UNSENT LOCAL BODY",
       ),
     ).toBe(true);
-    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => advanceTimersByTimeAsync(1000));
     expect(t.saves[0]).toMatchObject({
       id: "resume",
       expectedRevision: 1,
@@ -228,7 +230,7 @@ test("changed server revision restores old local CAS only into explicit conflict
     t.el.querySelector('[aria-label="개인 초안 저장 충돌"]'),
   ).not.toBeNull();
   expect(t.el.textContent).toContain("저장 r1");
-  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  await act(async () => advanceTimersByTimeAsync(2000));
   expect(t.saves).toEqual([]);
 });
 test.each(["REVOKED", "FAILED"])(
@@ -315,7 +317,7 @@ test("late exact recovery validation cannot initialize an unmounted editor", asy
 test("local recovery persists its CAS before any parent reload can unmount the editor", async () => {
   const t = await setup({ reloadOnChanged: true });
   await click(t.el, "권한 재확인 후 입력 복구");
-  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  await act(async () => advanceTimersByTimeAsync(1000));
   expect(t.saves[0]).toMatchObject({
     id: "resume",
     expectedRevision: 1,

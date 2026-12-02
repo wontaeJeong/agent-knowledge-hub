@@ -1,7 +1,9 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { useFakeTimers, useRealTimers, advanceTimersByTimeAsync } from "../../../tests/support/clock";
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { SavedViews, SaveViewForm } from "./SavedViews";
 import { normalizeSearchFilters } from "./search-client";
 import { ApiError, OperationalApi } from "../api";
@@ -9,12 +11,12 @@ const roots: ReturnType<typeof createRoot>[] = [];
 afterEach(async () => {
   for (const r of roots.splice(0)) await act(async () => r.unmount());
   document.body.replaceChildren();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
+  useRealTimers();
+  unstubAllGlobals();
 });
 function mount() {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers();
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  useFakeTimers();
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
@@ -60,7 +62,7 @@ const props = {
 };
 const tick = async () =>
   act(async () => {
-    await vi.advanceTimersByTimeAsync(205);
+    await advanceTimersByTimeAsync(205);
   });
 test("reselecting an example preserves cancelled edits and restores defaults on discard", async () => {
   const { element, render } = mount();
@@ -573,7 +575,7 @@ test("the last bound /me must still grant knowledge.read before releasing a prot
   };
   let caps = ["knowledge.read", "draft.write"],
     path = "";
-  vi.stubGlobal("fetch", async (url: string) => {
+  stubGlobal("fetch", async (url: string) => {
     path = String(url).split("/api/v1")[1];
     const data =
       path === "/me"

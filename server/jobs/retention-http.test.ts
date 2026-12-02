@@ -1,4 +1,4 @@
-import { test,expect } from 'vitest';
+import { test,expect } from 'bun:test';
 import { createServer } from 'node:http';
 import * as oidc from 'openid-client';
 import { fixture,adoptFixture } from '../test-support';

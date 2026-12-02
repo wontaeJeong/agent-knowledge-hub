@@ -1,4 +1,4 @@
-import { test, expect, afterAll } from "vitest";
+import { test, expect, afterAll } from "bun:test";
 import { mkdtemp, realpath, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import assert from "node:assert/strict";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import { constants } from "node:fs";
 import {
@@ -24,19 +25,12 @@ import {
   type AuditHead,
 } from "../operations/audit-protocol";
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, open: vi.fn(actual.open), rename: vi.fn(actual.rename) };
-});
-const realFs =
-  await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+const realFs = { open: fs.open, rename: fs.rename };
 const temporary = realpathSync(tmpdir());
 const files: string[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
-  vi.mocked(fs.open).mockImplementation(realFs.open);
-  vi.mocked(fs.rename).mockImplementation(realFs.rename);
   for (const file of files.splice(0).reverse())
     await unlink(file).catch(() => {});
   // Only explicitly tracked fixture directories, never a recursive deletion.
@@ -351,7 +345,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
           f.name(),
           f.body("2", f.head("1")),
         );
-        const assertion = expect(stale).rejects.toThrow(/STALE|CAS/);
+        const assertion = assert.rejects(stale, /STALE|CAS/);
         release();
         await newer;
         await assertion;

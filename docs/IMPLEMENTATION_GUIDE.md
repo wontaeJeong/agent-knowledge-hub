@@ -37,7 +37,7 @@ Triage의 현재 읽을 수 있는 변경안 분류와 지정 지식 검토자�
 
 | 환경 변수 | 기본값 / 의미 |
 | --- | --- |
-| `IMPORT_WORKER_ENABLED` | true. API 안의 서버 worker 실행. false이면 별도 `npm run start:import-worker` 프로세스가 필요 |
+| `IMPORT_WORKER_ENABLED` | true. API 안의 서버 worker 실행. false이면 별도 `bun run start:import-worker` 프로세스가 필요 |
 | `IMPORT_DISCLOSURE_REVIEWERS` | 빈 값. 원본 공개 판단 권한을 운영 정책으로 지정한 내부 principal ID의 쉼표 목록. 현재 reviewer/Maintain/Admin도 필요. 빈 값이어도 개인 분석은 가능하나 팀 공개는 차단 |
 | `ACCESS_BOOTSTRAP_OWNERS` | 빈 값. 기존 workspace를 조직 관리로 전환할 검증된 내부 principal ID. `/me`의 ID를 운영자가 확인해 명시. reviewer를 자동 Admin/Owner로 승격하지 않음 |
 | `ACCESS_ALLOW_ORG_CREATE` | false. true이면 OIDC 입장 정책을 통과한 인간이 Organization 생성 가능. 생성한 조직의 Owner만 됨 |
@@ -52,7 +52,7 @@ Triage의 현재 읽을 수 있는 변경안 분류와 지정 지식 검토자�
 
 - 파일 25 MiB, 묶음 32개/100 MiB, 조각 256 KiB, 사용자 100묶음/예약 250 MiB, 공간 1 GiB.
 - ZIP 항목 2,000개, 해제 합계 200 MiB, 중첩/암호화/심볼릭 링크/경로 탈출/실행·HTML·SVG 파일 거부. CRC/크기 검증. 첨부를 실행하거나 외부 링크를 가져오지 않음.
-- 파서 별도 자식 프로세스 256 MiB V8 heap/30초. 컨테이너 전체 메모리 격리는 별도 운영 자원 정책.
+- Linux·macOS·Windows 호스트에서 편입을 실행할 수 있다. 파서 자식은 30초 후 강제 종료한다. 운영체제별 256 MiB 제한의 적용 범위는 [자료 편입 가이드](DATA_INGESTION.md)에 있다.
 - 최대 20,000 레코드 파싱. 모델 입력 청크 50개 발언/약 100k bytes, 기본 실행 최대 20회(최대 19개 입력 청크와 최종 통합, 크기에 따라 더 적음), 최대 5회 lease 회수, 실행 위임 1시간/현재 세션 상한. 모델 호출 재시도는 추가 비용을 낼 수 있음.
 - 공유/개인 위키 저장 시 원본 스냅샷은 최대 100개(각 90k자, 총 9M자, 기존 근거 포함)다. 큰 입력은 기간/선택을 줄인다. 최종 통합은 검증된 청크 후보 ID를 합치고 서버가 원문 근거를 보존해 긴 입력의 인용 재생성/누락을 막는다.
 - 현재 추적은 작업 상태/모델 호출 횟수다. 공급자 토큰/금액 정산·청크별 모델 결과 재사용·자동 TTL 보존 정리는 아직 없음. 사용자가 수집함을 삭제해 공간을 회수할 수 있음.
@@ -61,8 +61,8 @@ Triage의 현재 읽을 수 있는 변경안 분류와 지정 지식 검토자�
 
 ## 검증
 
-- `npm run check`: 기존 도메인/커넥터 테스트, 편입 순수 테스트 15개, 요구사항 검사, 서버 타입 검사, 빌드, 정적 HTTP smoke.
-- `npm run test:server` + 실제 PostgreSQL: 편입 서비스/HTTP/SDK MCP 및 접근 관리를 포함한 서버 회귀. GitHub Actions의 PostgreSQL job이 기본 증거다.
+- `bun run check`: 기존 도메인/커넥터 테스트, 편입 순수 테스트 15개, 요구사항 검사, 서버 타입 검사, 빌드, 정적 HTTP smoke.
+- `bun run test:server` + 실제 PostgreSQL: 편입 서비스/HTTP/SDK MCP 및 접근 관리를 포함한 서버 회귀. GitHub Actions의 PostgreSQL job이 기본 증거다.
 - 로컬 보조 DB 검증에는 WASM PostgreSQL(PGlite)을 사용했다. 네이티브 PG와 세션 시작 옵션/동시 연결 동작이 동일하지 않으므로 네이티브 PG CI를 대체하지 않는다.
 - 브라우저 검증은 합성 한글 대화 + loopback OIDC UserInfo + 결정적 모델 계약 fixture를 사용한다. 실제 외부 LLM 의미 품질/사내 SSO 인수·실제 고객 내보내기 호환/장애·복원·부하 수용은 별도 검증이다.
 

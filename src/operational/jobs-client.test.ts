@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { OperationalApi } from "./api";

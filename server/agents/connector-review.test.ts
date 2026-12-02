@@ -1,5 +1,5 @@
-import {test,expect,vi} from "vitest";
-vi.setConfig({testTimeout:30000,hookTimeout:30000});
+import { jest, test,expect } from "bun:test";
+jest.setTimeout(30000);
 import {fixture,adoptFixture,page,source} from "../test-support";
 import {AgentService} from "./service";
 import {RuntimeService} from "../runtime/knowledge";

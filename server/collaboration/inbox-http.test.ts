@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { fixture, adoptFixture } from "../test-support";
 import { authorizeInTransaction } from "../access";

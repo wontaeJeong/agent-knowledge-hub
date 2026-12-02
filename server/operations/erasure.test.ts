@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { selectErasureRows, scrubProductValue } from "./erasure";
 test("actual lineage propagates source→page→draft→answer→claim/review; text mentions cannot select unrelated pages", () => {
   const rows = [

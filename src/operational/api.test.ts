@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import {

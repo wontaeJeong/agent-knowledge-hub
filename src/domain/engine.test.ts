@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect } from "bun:test";
 import { seed } from "./seed";
 import { reduce, latest, resolveShare, visiblePages } from "./engine";
 const fresh = () => structuredClone(seed);

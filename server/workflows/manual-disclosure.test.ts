@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, expect, test } from "vitest";
+import { beforeEach, afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { fixture, adoptFixture } from "../test-support";
 import { authorizeInTransaction } from "../access";
@@ -171,7 +171,7 @@ test("revoked snapshots are hidden but unexpected policy and program failures ar
   });
   const { ManualDraftDisclosureService } = await import("./manual-disclosure");
   const service = new ManualDraftDisclosureService(s);
-  const { vi } = await import("vitest");
+  const { vi } = await import("bun:test");
   for (const error of [
     new Error("POLICY_UNAVAILABLE"),
     new Error("database dependency failed"),

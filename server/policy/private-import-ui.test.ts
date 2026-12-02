@@ -1,4 +1,5 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, test, vi } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import * as oidc from "openid-client";
@@ -20,7 +21,7 @@ const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   while (cleanup.length) await cleanup.pop()!();
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 async function listen(server: Server) {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -86,10 +87,10 @@ test("fresh actual HTTP upload → parser → explicit owner UI consent → guar
       );
     }),
   );
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase + "/v1");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-request");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "local-model");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase + "/v1");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-request");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "local-model");
   await registerTrustedDestinations(f.pool, [
     {
       id: "local-model",

@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { organizeRecords } from "./organizer";
 import { parseImport, hash } from "./parser";
 import { defaultSelection } from "../../src/domain/imports";

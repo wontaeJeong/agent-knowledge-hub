@@ -1,16 +1,17 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
+import { afterEach, beforeEach, expect, it } from "bun:test";
 import { demoRepository } from "./repository";
 import { seed } from "../domain/seed";
 
 beforeEach(() => {
   const values = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
+  stubGlobal("localStorage", {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
     removeItem: (key: string) => values.delete(key),
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => unstubAllGlobals());
 
 it("saves and reloads demo state under the project namespace", () => {
   demoRepository.save(seed);

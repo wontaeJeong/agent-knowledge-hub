@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { fixture, adoptFixture, page } from "../test-support";
@@ -1056,7 +1056,7 @@ test.each(["archive", "tags"] as const)(
       });
     const child = spawn(
       process.execPath,
-      ["--import", "tsx", "server/jobs/fixtures/bulk-crash-worker.ts"],
+      ["server/jobs/fixtures/bulk-crash-worker.ts"],
       {
         env: {
           ...process.env,

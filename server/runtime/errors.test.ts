@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { extensionErrorStatuses } from "./errors";
 test("public error catalog never treats prototype properties or dependency messages as safe status codes", () => {
   for (const code of [

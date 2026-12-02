@@ -1,4 +1,5 @@
-import { test, expect, afterAll } from "vitest";
+import assert from "node:assert/strict";
+import { test, expect, afterAll } from "bun:test";
 import { Pool } from "pg";
 import { createHash, randomUUID } from "node:crypto";
 import { fixture, adoptFixture, page } from "../test-support";
@@ -108,7 +109,7 @@ test.each(["resource","workspace"] as const)("%s erasure rechecks metadata commi
     const pid=(await writer.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
     await writer.query("INSERT INTO version_metadata_events(workspace_id,page_id,actor_id,reason,before_snapshot,after_snapshot) VALUES($1,'topic','editor','reason','{}','{}')",[f.workspaceId]);
     attempt=executeErasure(f.s,f.ctx,{...input,previewHash:preview.previewHash,confirm:scope==="resource"?"ERASE_PREVIEWED_RESOURCE_LINEAGE":"ERASE_ENTIRE_WORKSPACE"});
-    const rejected=expect(attempt).rejects.toThrow("ERASURE_PREVIEW_STALE");
+    const rejected= assert.rejects(attempt, /ERASURE_PREVIEW_STALE/);
     let blocked:number[]=[];
     for(let i=0;i<1000&&!blocked.length;i++) blocked=(await writer.query("SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND $1=ANY(pg_blocking_pids(pid))",[pid])).rows.map(r=>r.pid);
     expect(blocked.length).toBeGreaterThan(0);
@@ -199,7 +200,7 @@ test("question writes wait for erasure and fail closed after its tombstone", asy
     await db.query('SELECT pg_advisory_xact_lock(822025)');
     await db.query("INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) VALUES($1,$2,'source','source-a','[]','[]',true,'fixture-owner')",[f.workspaceId,randomUUID()]);
     const pending=service.createThread(ctx);
-    const assertion=expect(pending).rejects.toThrow('ERASURE_QUESTION_WRITES_FENCED');
+    const assertion= assert.rejects(pending, /ERASURE_QUESTION_WRITES_FENCED/);
     let waiting=0;
     for(let i=0;i<1000 && !waiting;i++) waiting=(await db.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND objid=822025 AND mode='ShareLock' AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")).rows[0].n;
     expect(waiting).toBeGreaterThan(0);
@@ -296,8 +297,8 @@ test("exclusive erasure gate fences concurrent key and usage writes after tombst
     const key = handleCredentialRequest(f.pool, f.ctx, "POST", "/api/v1/credentials/keys", {name:"fixture",scope:"read"}, "http://localhost");
     const usage = recordModelUsage({pool:f.pool,workspaceId:f.workspaceId,principalId:"editor"}, {operation:"query",provider:"openai",backend:"external",model:"fixture",deploymentId:null,succeeded:true,latencyMs:1,inputTokens:null,outputTokens:null,cacheReadTokens:null,cacheWriteTokens:null,costUsd:null,errorCode:null});
     const assertions = Promise.all([
-      expect(key).rejects.toThrow("ERASURE_AGENT_WRITES_FENCED"),
-      expect(usage).rejects.toThrow("ERASURE_AGENT_WRITES_FENCED"),
+      assert.rejects(key, /ERASURE_AGENT_WRITES_FENCED/),
+      assert.rejects(usage, /ERASURE_AGENT_WRITES_FENCED/),
     ]);
     let waiting = 0;
     for (let i=0; i<1000 && waiting<2; i++) {

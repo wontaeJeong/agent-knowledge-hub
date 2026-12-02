@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import OperationalApp from "./App";
 test("a legacy reader can load source list without receiving proposal permission", async () => {
   window.history.replaceState(null, "", "/?app=1#sources");
@@ -22,8 +23,8 @@ test("a legacy reader can load source list without receiving proposal permission
           : { items: [] };
     return new Response(JSON.stringify(data), { status: 200 });
   });
-  vi.stubGlobal("fetch", fetcher);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("fetch", fetcher);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -35,5 +36,5 @@ test("a legacy reader can load source list without receiving proposal permission
   ).toBe(true);
   await act(async () => root.unmount());
   el.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });

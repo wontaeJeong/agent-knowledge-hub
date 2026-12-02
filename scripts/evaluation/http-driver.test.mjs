@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { createRuntimeHttpDriver } from "./http-driver.mjs";
 test("driver requires distinct explicit reviewer and exact model identity", async () => {

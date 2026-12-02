@@ -1,5 +1,4 @@
 import { productionFailures } from "./release.mjs";
-import { tsImport } from "tsx/esm/api";
 const immutable = (image) =>
   typeof image === "string" && /^\S+@sha256:[a-f0-9]{64}$/.test(image);
 /** Read-only evidence gate. Deployment still uses the existing release/migration functions; no fake deploy result. */
@@ -22,15 +21,9 @@ export async function releaseGate({
   )
     throw Error("RECENT_VERIFIED_BACKUP_REQUIRED");
   if (!pool) throw Error("SCHEMA_DATABASE_REQUIRED");
-  const { assertSchemaCurrent } = await tsImport(
-    "../../server/database.ts",
-    import.meta.url,
-  );
+  const { assertSchemaCurrent } = await import("../../server/database.ts");
   await assertSchemaCurrent(pool);
-  const { assertOperationalStartup } = await tsImport(
-    "../../server/operations/recovery.ts",
-    import.meta.url,
-  );
+  const { assertOperationalStartup } = await import("../../server/operations/recovery.ts");
   await assertOperationalStartup(pool);
   const app = resources.find(
     (r) => r.kind === "Deployment" && r.metadata?.name === "knowledge-app",

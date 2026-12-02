@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { handleQuestionRoute } from "./http";
 import type { QuestionsService } from "./service";
 test("question route preserves queue acceptance and never accepts another principal from public DTO", async () => {

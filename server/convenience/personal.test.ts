@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import { fixture, adoptFixture, page } from "../test-support";
 import { authorizeInTransaction } from "../access";
 import { RuntimeService } from "../runtime/knowledge";
@@ -16,7 +16,7 @@ async function setup(count = 1) {
     new RuntimeService(f.pool),
     authorizeInTransaction,
   );
-  const module = await import(/* @vite-ignore */ String("./personal")).catch(
+  const module = await import(String("./personal")).catch(
     () => ({ PersonalLibraryService: undefined }),
   );
   expect(

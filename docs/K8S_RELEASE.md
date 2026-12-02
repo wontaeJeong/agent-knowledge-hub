@@ -1,16 +1,16 @@
 # Kubernetes 1차 릴리즈: 배포 구조와 운영 최소 기준
 
-> **상태: 배포 목표/실행 전 체크리스트.** 현재는 로컬 정적 데모와 별개로 Node/PostgreSQL/OIDC 운영 서버·K8s base/overlays, 사이트 설정 생성기, 릴리즈 전 검증·마이그레이션 배포 도구가 구현되어 있다. 그러나 **실제 사내 클러스터/SSO/CNI/보안/복구/부하 인수는 미실행**이다. 이 문서는 완료 보고서가 아니다.
+> **상태: 배포 목표/실행 전 체크리스트.** 현재는 로컬 정적 데모와 별개로 Bun/PostgreSQL/OIDC 운영 서버·K8s base/overlays, 사이트 설정 생성기, 릴리즈 전 검증·마이그레이션 배포 도구가 구현되어 있다. 그러나 **실제 사내 클러스터/SSO/CNI/보안/복구/부하 인수는 미실행**이다. 이 문서는 완료 보고서가 아니다.
 >
 > 결정 근거: [ADR 003](adr/003-single-cluster-initial-release.md) · 장기 규모: [SCALING_PLAN.md](SCALING_PLAN.md) · 기존 요구사항: [ROADMAP.md](ROADMAP.md)
 
-현재 별도 Node 서버에는 PostgreSQL 기반 원자 발행·사용량 기록, OIDC 인증·서버 ACL, 웹 자료 편입·조직/팀 접근 관리가 구현돼 있다. [운영 경로](OPERATIONAL_SETUP.md)와 [실제 구현 범위](IMPLEMENTATION_GUIDE.md)를 참고한다. **사내 SSO/TLS/CNI/PVC·백업·복원/부하의 운영 인수는 미실행**이며 아래 필수 게이트는 별도로 검증해야 한다.
+현재 별도 Bun 서버에는 PostgreSQL 기반 원자 발행·사용량 기록, OIDC 인증·서버 ACL, 웹 자료 편입·조직/팀 접근 관리가 구현돼 있다. [운영 경로](OPERATIONAL_SETUP.md)와 [실제 구현 범위](IMPLEMENTATION_GUIDE.md)를 참고한다. **사내 SSO/TLS/CNI/PVC·백업·복원/부하의 운영 인수는 미실행**이며 아래 필수 게이트는 별도로 검증해야 한다.
 
 ## 1. 범위와 배포 원칙
 
 - **클러스터:** 단일 Kubernetes 클러스터(기존 사내 공용 인프라 사용 가정).
 - **환경:** `agent-knowledge-hub-stg`, `agent-knowledge-hub-prod` 두 네임스페이스. 별도 DB, Secret, 설정, 서비스 계정, PVC, 권한, 백업 대상.
-- **애플리케이션:** 환경별 정상 상태 `replicas: 1`인 Deployment 1개를 목표로 한다. 현재 목표 이미지는 `Dockerfile.server`의 Node 서버(UI/API/OIDC 포함)이며 PostgreSQL은 별도 StatefulSet/Pod로 운영한다.
+- **애플리케이션:** 환경별 정상 상태 `replicas: 1`인 Deployment 1개를 목표로 한다. 현재 목표 이미지는 `Dockerfile.server`의 Bun 서버(UI/API/OIDC 포함)이며 PostgreSQL은 별도 StatefulSet/Pod로 운영한다.
 - **DB:** 각 환경에 독립적인 PostgreSQL **인스턴스 1개**. 현재 구현은 별도 단일 PostgreSQL StatefulSet/PVC다. 클러스터 표준 DB 오퍼레이터(CNPG 등)로 전환할지는 별도 운영 검토 대상이고, 현재 백업/HA가 검증됐다는 뜻이 아니다.
 - **도메인/Ingress/TLS:** STG/PROD에 서로 다른 호스트·라우트·인증 경계 사용. 실제 FQDN은 사내 배포 시 결정한다.
 - **파일/원본:** 첨부·원본은 DB와 구별되는 영속 저장소(승인된 오브젝트 저장소 등)로 분리한다. Pod 임시 파일시스템을 원본 저장소로 사용하지 않는다.
