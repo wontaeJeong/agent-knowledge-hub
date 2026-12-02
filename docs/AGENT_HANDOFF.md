@@ -1,5 +1,14 @@
 # 에이전트 인계
 
+## 2026-12-02 전체 Bun 전환 · PR #92
+
+- 제품 요구사항 ID와 DB 스키마는 기존 계약을 유지한다. 239개 기준과 CORE-001~012의 매핑 251개를 검사했다. Ingest·Query·Lint, 권한과 발행 규칙은 기존 도메인·서버 회귀로 확인한다. 지식 품질과 성능 효과는 측정하지 않았다.
+- 설치와 실행은 Bun 1.4.5, 의존성은 `bun.lock`에 고정한다. 주요 변경은 `package.json`, `scripts/{build-web,serve-web,test-server}.mjs`, `tests/support/`, `src/`·`server/`의 시험, `server/imports/isolated-parser.ts`, 세 Dockerfile, `compose.test.yaml`, K8s 작업과 CI다. 실행 명령은 [개발 안내](DEVELOPMENT.md)와 [서버 안내](SERVER_FOUNDATION.md)에 있다.
+- macOS에서 Bun만 PATH에 둔 전체 기본 검사가 통과했다. 웹 75파일 572개, HTTP·도구 48개, 평가 41개, 요구사항 251개, 두 타입 검사·정적 빌드·HTTP smoke를 실행했다. 실제 Chromium으로 초기 화면, 운영 미리보기, 지연 로딩 리소스를 확인했다. Linux arm64 정적 이미지는 UID 1000에서 health와 HTTP 검사를 통과했다.
+- 파일별 PostgreSQL 임시 DB와 별도 Bun 테스트 프로세스를 유지한다. Compose 시험 이미지에는 PostgreSQL 17 클라이언트를 넣어 백업·복구 시험을 실행한다. 서버 이미지의 동일 빌드로 신규·기존 PostgreSQL 17 마이그레이션, readiness, 익명 거부와 인증 조회를 [Ubuntu에서 실행했다](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/46863426508/job/143399487868).
+- Linux 파서는 실행 전 데이터 영역 soft/hard 제한을 각각 256 MiB로 고정하고 부모가 30초 초과 시 자식을 종료한다. 로컬 Linux arm64와 CI의 Linux x64에서 자식 IPC, 제한과 최소 환경을 확인했다. macOS·Windows의 전체 편입 경로는 Linux 서버/워커 컨테이너를 사용한다. 네이티브 호스트 워커는 자원 제한을 적용할 수 없어 입력을 거부한다.
+- 로컬 Docker 저장장치 I/O 오류로 중단된 전수 실행은 성공 집계에서 제외한다. 최종 커밋별 3개 OS 기본 검사, Linux PostgreSQL 전체 회귀, 정적·운영 이미지와 K8s 검사 결과는 [PR 필수 검사](https://github.com/wontaeJeong/agent-knowledge-hub/pull/92/checks)를 따른다. 실제 모델 또는 운영 클러스터 배포는 수행하지 않았다.
+
 ## 2026-11-18 C12 연결 인수
 
 관련 범위는 UXC-01~10과 공통 탐색, [설계의 기존 요구사항 매핑](superpowers/specs/2026-11-16-essential-convenience-design.md)이다. C12는 사용자에게 노출되는 경로를 수정하지 않았다. 변경 파일은 현재 현황, 이 인계, 실수 기록, 요구사항 README, 편의 기능 계획·설계와 `ui-validation/2026-11-18-convenience-acceptance`의 하네스·결과·화면이다.
