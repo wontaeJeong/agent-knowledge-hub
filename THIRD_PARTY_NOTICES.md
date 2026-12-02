@@ -29,7 +29,6 @@ Direct package metadata at the packaged lockfile versions. Preserve original not
 | typescript | 7.0.2 | Apache-2.0 |
 | @types/bun | 1.4.5 | MIT |
 | @sinonjs/fake-timers | 15.5.0 | BSD-3-Clause |
-| @types/sinonjs__fake-timers | 15.0.1 | MIT |
 | jsdom | 30.1.3 | MIT |
 | @types/jsdom | 30.0.0 | MIT |
 
