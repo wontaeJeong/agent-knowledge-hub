@@ -8,6 +8,7 @@ import type { Context } from "../service";
 import type { Page, State, Version } from "../../src/domain/types";
 import { current } from "../../src/domain/wiki";
 import { transaction } from "../database";
+import { assertQuestionWritesNotErased } from "./erasure-fence";
 import { membership } from "../repository";
 import { authorizeActionDb } from "../access/index";
 import { captureEnvelope, fingerprint, versionProvenance } from "../provenance";
@@ -75,6 +76,23 @@ const key = (item: Item, query: string, sort: string): Key => {
 function compare(a: Key, b: Key) {
   return a[0] - b[0] || b[1].localeCompare(a[1]) || a[2].localeCompare(b[2]) || b[3] - a[3];
 }
+async function recordPersonalSearch(db: PoolClient, ctx: Context, raw: unknown) {
+  const { query, tags, historical, sort, cursor, limit: _limit, ...fields } = searchFilters.parse(raw);
+  // Opening the default, unfiltered search screen is not an explicit search.
+  if (!query && !tags.length && !historical && sort === "recent" && !cursor &&
+      !Object.values(fields).some(value => value !== undefined)) return;
+  try {
+    await assertQuestionWritesNotErased(db, ctx.workspaceId);
+  } catch (error) {
+    if (error instanceof Error && error.message === "ERASURE_QUESTION_WRITES_FENCED") return;
+    throw error;
+  }
+  // One receipt per actor and space, independent of terms, filters and results.
+  await db.query(
+    "INSERT INTO workflow_events(workspace_id,id,principal_id,kind,resource_id,data) VALUES($1,$2,$3,'home.search-used','home','{}') ON CONFLICT DO NOTHING",
+    [ctx.workspaceId, "home-search-" + fingerprint(ctx.principalId), ctx.principalId],
+  );
+}
 export class ScopedSearch {
   private readonly secret = randomBytes(32);
   constructor(
@@ -122,11 +140,14 @@ export class ScopedSearch {
     await authorizeActionDb(db, ctx, "knowledge.read");
     await this.options.authorize(db, ctx, "knowledge.read");
   }
-  async search(ctx: Context, raw: unknown = {}, legacyOffset = 0) {
+  async search(ctx: Context, raw: unknown = {}, legacyOffset = 0, recordPersonalUse = false) {
     await ctx.authorization?.revalidate();
-    const read = () => transaction(this.pool, ctx.workspaceId, (db) =>
-      this.searchDb(db, ctx, raw, legacyOffset),
-    );
+    const read = () => transaction(this.pool, ctx.workspaceId, async (db) => {
+      const result = await this.searchDb(db, ctx, raw, legacyOffset);
+      if (recordPersonalUse && ctx.authorization && !ctx.credentialId && !ctx.agent)
+        await recordPersonalSearch(db, ctx, raw);
+      return result;
+    });
     if (ctx.authorization) {
       await transaction(this.pool, ctx.workspaceId, (db) => this.authorizeSearch(db, ctx));
       await ctx.authorization.revalidate();
