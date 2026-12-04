@@ -1864,14 +1864,15 @@ test("only a newer signed class release from the bound source clears an archived
   const capture = async () => readRecoveryLedger(await captureRecoveryLedger(f.pool, key, signing), key, signing);
   await classHold("publishedVersions", true);
   await classHold("publishedVersions", false);
-  const earlier = await capture();
-  await classHold("publishedVersions", true);
-  await classHold("sourceVersions", true);
+  const beforeOrdinaryPlacements = await capture();
   await ordinaryWorkspaceHold(true);
   await ordinaryWorkspaceHold(true, {kind:"source",id:"source-a"});
   await ordinaryWorkspaceHold(true, {kind:"page",id:"topic"});
   await f.pool.query("INSERT INTO workspaces VALUES($1)", [other]);
   await f.pool.query("INSERT INTO content_retention_holds(workspace_id,content_class,reason,placed_by) VALUES($1,'publishedVersions','legacy','fixture-owner')", [other]);
+  const earlier = await capture();
+  await classHold("publishedVersions", true);
+  await classHold("sourceVersions", true);
   const source = earlier.source!;
   const dump = run(["pg_dump", "-d", source.database, "-Fc"]);
   const identity = {...source, backupId:randomUUID(), databaseSha256:createHash("sha256").update(dump).digest("hex")};
@@ -1887,6 +1888,9 @@ test("only a newer signed class release from the bound source clears an archived
     const initial = await rows();
     expect(initial).toHaveLength(3);
     const held = await capture();
+    await expect(secureRestoredDatabase(db, beforeOrdinaryPlacements, identity)).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
+    await expect(assertOperationalStartup(db)).rejects.toThrow("QUARANTINED");
+    expect((await db.query("SELECT resource_kind FROM operations_legal_holds WHERE workspace_id=$1 AND active AND id NOT LIKE 'retention-class-%' ORDER BY resource_kind", [w])).rows.map(r=>r.resource_kind)).toEqual(["page","source","workspace"]);
     await secureRestoredDatabase(db, earlier, identity);
     expect(await rows()).toEqual(initial);
     await secureRestoredDatabase(db, held, identity, true);
@@ -1944,3 +1948,125 @@ test("only a newer signed class release from the bound source clears an archived
     await f.pool.query(`DROP DATABASE ${name}`);
   }
 }, 60000);
+
+test("independent job and attachment reviews ignore unrelated external file changes and detect shared bytes", async () => {
+  const file = await attachment();
+  const job = { kind: "runtime-job", id: "scope-job" };
+  await f.pool.query(
+    "INSERT INTO runtime_jobs(id,workspace_id,principal_id,operation,status) VALUES($1,$2,'editor','query','succeeded')",
+    [job.id, f.workspaceId],
+  );
+  const other = randomUUID();
+  await f.pool.query("INSERT INTO workspaces VALUES($1)", [other]);
+  await f.pool.query("INSERT INTO resources VALUES($1,'source','private')", [
+    other,
+  ]);
+  const reviewed = [];
+  for (const selection of [[job], [file]]) {
+    const p = await service.previewPruning(actor(), { selection });
+    const plan = await service.planPruning(actor(), {
+      selection,
+      previewHash: p.hash,
+      policyRevision: p.policyRevision,
+    });
+    reviewed.push({ selection, planId: plan.id, previewHash: p.hash });
+  }
+  await f.pool.query(
+    "INSERT INTO storage_blobs(workspace_id,id,parent_kind,parent_id,sha256,size,mime,filename,scan_state,created_by) VALUES($1,'foreign-file','source','private',$2,5,'text/plain','private','clean','other')",
+    [other, blobHash("other")],
+  );
+  for (const { selection, planId, previewHash } of reviewed) {
+    expect((await service.previewPruning(actor(), { selection })).hash).toBe(
+      previewHash,
+    );
+    expect(
+      (
+        await service.reviewPruning(reviewer(), {
+          planId,
+          previewHash,
+          decision: "approve",
+        })
+      ).state,
+    ).toBe("approved");
+  }
+  await f.pool.query(
+    "UPDATE storage_blobs SET sha256=$2 WHERE workspace_id=$1 AND id='foreign-file'",
+    [other, blobHash("a")],
+  );
+  expect(
+    (await service.previewPruning(actor(), { selection: [job] })).hash,
+  ).toBe(reviewed[0].previewHash);
+  const shared = await service.previewPruning(actor(), { selection: [file] });
+  expect(shared.hash).not.toBe(reviewed[1].previewHash);
+  expect(shared.records[0].reasons).toContain("SHARED_LIVE_BLOB");
+  await expect(
+    service.executePruning(actor(), {
+      planId: reviewed[1].planId,
+      previewHash: reviewed[1].previewHash,
+    }),
+  ).rejects.toThrow("RETENTION_PREVIEW_STALE");
+});
+
+test("ordinary hold decisions must extend the archived placement history before replay", async () => {
+  const key = "synthetic-hold-key".repeat(4),
+    sign = "synthetic-hold-sign".repeat(4);
+  const capture = async () =>
+    readRecoveryLedger(
+      await captureRecoveryLedger(f.pool, key, sign),
+      key,
+      sign,
+    );
+  const resources = [
+    { kind: "workspace" as const, id: f.workspaceId },
+    { kind: "page" as const, id: "topic" },
+    { kind: "source" as const, id: "source-a" },
+  ];
+  const prior = await capture();
+  for (const resource of resources) await ordinaryWorkspaceHold(true, resource);
+  const held = await capture();
+  const { assertOrdinaryHoldContinuity } = await import("./legal-holds");
+  const db = await f.pool.connect();
+  try {
+    await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    await expect(
+      assertOrdinaryHoldContinuity(db, prior.legalHolds!, true),
+    ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
+    await assertOrdinaryHoldContinuity(db, held.legalHolds!, true);
+    for (const resource of resources)
+      await ordinaryWorkspaceHold(false, resource);
+    const released = await capture();
+    await expect(
+      assertOrdinaryHoldContinuity(db, released.legalHolds!, false),
+    ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
+    await assertOrdinaryHoldContinuity(db, released.legalHolds!, true);
+    for (const change of [
+      { resource_id: "different" },
+      { workspace_id: randomUUID() },
+      { placed_by: "different" },
+    ]) {
+      const changed = released.legalHolds!.map((h) =>
+        h.workspace_id === f.workspaceId ? { ...h, ...change } : h,
+      );
+      await expect(
+        assertOrdinaryHoldContinuity(db, changed, true),
+      ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
+    }
+    const archived = held.legalHolds!.filter(
+      (h) => h.workspace_id === f.workspaceId,
+    );
+    expect(archived).toHaveLength(3);
+    expect(
+      released.legalHolds!.filter(
+        (h) => h.workspace_id === f.workspaceId && !h.active,
+      ),
+    ).toHaveLength(3);
+    await db.query("COMMIT");
+    await db.query("BEGIN READ ONLY");
+    await expect(
+      assertOrdinaryHoldContinuity(db, held.legalHolds!, true),
+    ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+});

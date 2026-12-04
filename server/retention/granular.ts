@@ -562,10 +562,11 @@ export async function previewPruning(
   // Intent/review rows are not product evidence. Their own state transitions do
   // not invalidate the graph; all product content and current ACL/policy do.
   const graphRows = rows.filter((r) => r.table !== "content_retention_plans");
+  const selectedHashes = new Set(records.flatMap(r => r.contentHash ? [r.contentHash] : []));
   const graphHash = fingerprint({
     selection: d.selection,
     rows: graphRows,
-    storage,
+    storage: storage.filter(ref => selectedHashes.has(ref.sha256)),
     policy,
     holds,
     classHolds,

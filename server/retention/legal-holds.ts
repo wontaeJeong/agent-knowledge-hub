@@ -54,6 +54,32 @@ export interface RecoveryHold {
   class_observed_sequence?: string | null;
 }
 
+/** Ordinary placements have immutable IDs. The Owner API replaces a hold with
+ * a new ID and retains the prior row as inactive. A signed snapshot that
+ * extends that history must contain every archived ID, with the same subject
+ * and placer. Its explicit inactive decision is later than placement even
+ * when both captures have the same timestamp. Class IDs are reusable and
+ * follow the separate audit-sequence protocol below. */
+export async function assertOrdinaryHoldContinuity(
+  db: PoolClient, signed: RecoveryHold[], sourceBound: boolean,
+) {
+  const conflicts = await db.query(`
+    SELECT 1 FROM operations_legal_holds archived
+    LEFT JOIN jsonb_to_recordset($1::jsonb) AS current_hold(
+      workspace_id text, id text, resource_kind text, resource_id text, placed_by text, active boolean
+    ) USING (workspace_id, id)
+    WHERE NOT (archived.id=ANY($2::text[]) AND archived.resource_kind='workspace'
+               AND archived.resource_id=archived.workspace_id)
+      AND (archived.id=ANY($2::text[]) OR current_hold.id IS NULL OR
+        (current_hold.resource_kind, current_hold.resource_id, current_hold.placed_by)
+          IS DISTINCT FROM (archived.resource_kind, archived.resource_id, archived.placed_by)
+        OR current_hold.active IS NULL
+        OR (NOT archived.active AND current_hold.active)
+        OR (archived.active AND NOT current_hold.active AND NOT $3::boolean))
+    LIMIT 1`, [JSON.stringify(signed), classHoldMirrorIds, sourceBound]);
+  if (conflicts.rowCount) throw Error("RECOVERY_ORDINARY_HOLD_CONFLICT");
+}
+
 export async function initializeRecoveryClassObservations(db: PoolClient) {
   // Discard observations belonging to an earlier restore captured in this dump.
   await db.query("DELETE FROM operations_recovery_class_observations");
