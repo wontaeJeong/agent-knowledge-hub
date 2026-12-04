@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { readJsonBody } from "./body";
 test("preserves raw Korean source text when UTF-8 characters span network chunks", async () => {
   const value = { content: "원본 근거와 권한을 보존합니다. 🔒" };

@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { JobsPanel } from "./jobs";
 import { OperationalApi } from "./api";
 const initial = {
@@ -24,7 +25,7 @@ async function mount(
   api: OperationalApi,
   work: (click: () => Promise<void>, host: HTMLDivElement) => Promise<void>,
 ) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -51,7 +52,7 @@ async function mount(
     await act(async () => root.unmount());
     host.remove();
     vi.restoreAllMocks();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   }
 }
 test("operator panel loads real index status and waits for durable rebuild before refreshing its last success", async () => {
@@ -60,7 +61,7 @@ test("operator panel loads real index status and waits for durable rebuild befor
   const post = vi
     .spyOn(api, "post")
     .mockResolvedValue({ id: "index-job", status: "queued" });
-  vi.spyOn(api, "get").mockImplementation(async (path) =>
+  vi.spyOn(api, "get").mockImplementation(async <T,>(path: string) => (
     path === "/search/index"
       ? {
           ...initial,
@@ -71,8 +72,8 @@ test("operator panel loads real index status and waits for durable rebuild befor
       : path === "/jobs-v2/index-job"
         ? ((finished = true),
           { id: "index-job", status: "succeeded", result: { rebuilt: true } })
-        : ({ items: [] } as never),
-  );
+        : { items: [] }
+  ) as T);
   await mount(api, async (click, host) => {
     expect(host.textContent).toContain("검색 색인");
     expect(host.textContent).toContain("정상");
@@ -95,7 +96,7 @@ test.each(["terminal", "uncertain"])(
         throw Error("NETWORK_INTERRUPTED");
       return { id: "index-job-" + attempts, status: "queued" } as never;
     });
-    vi.spyOn(api, "get").mockImplementation(async (path) =>
+    vi.spyOn(api, "get").mockImplementation(async <T,>(path: string) => (
       path === "/search/index"
         ? initial
         : path === "/jobs-v2/index-job-1"
@@ -110,8 +111,8 @@ test.each(["terminal", "uncertain"])(
                 status: "succeeded",
                 result: { rebuilt: true },
               }
-            : ({ items: [] } as never),
-    );
+            : { items: [] }
+    ) as T);
     await mount(api, async (click) => {
       await click();
       await click();

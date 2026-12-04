@@ -1,4 +1,9 @@
 import {
+  authorityClass,
+  classifyAuthority,
+  currentAuthorityPolicy,
+} from "./authority";
+import {
   randomUUID,
   randomBytes,
   createCipheriv,
@@ -268,6 +273,103 @@ export class RefinementService {
     await ctx.authorization?.revalidate();
     return result;
   }
+  async authorityPolicy(ctx: Context, input: unknown, write = false) {
+    const request = z.object({
+      pageId: id,
+      version: z.number().int().positive(),
+    });
+    const update = request
+      .extend({
+        expectedRevision: z.number().int().nonnegative(),
+        classes: z
+          .array(authorityClass)
+          .length(4)
+          .refine((c) => new Set(c).size === 4),
+        exceptionRule: z.string().trim().min(1).max(500),
+        source: z
+          .object({
+            id,
+            version: z.string().regex(/^[a-f0-9]{64}$/),
+            evidenceClass: authorityClass,
+          })
+          .strict()
+          .optional(),
+      })
+      .strict();
+    const target = request.parse(input);
+    const change = write ? update.parse(input) : null;
+    return this.run(
+      ctx,
+      write ? "knowledge.protect" : "knowledge.read",
+      { kind: "page", id: target.pageId },
+      async (db) => {
+        const { page } = await this.page(
+          db,
+          ctx,
+          target.pageId,
+          target.version,
+        );
+        if (page.versions.at(-1)?.number !== target.version)
+          throw Error("STALE_VERSION");
+        const prior = await currentAuthorityPolicy(
+          db,
+          ctx.workspaceId,
+          page.category,
+        );
+        if (!change) return { domain: page.category, policy: prior ?? null };
+        if (
+          ctx.credentialId ||
+          ctx.agent ||
+          !(
+            await db.query(
+              "SELECT 1 FROM access_reviewers r JOIN access_principals p ON p.id=r.principal_id AND p.active AND p.kind='human' WHERE r.workspace_id=$1 AND r.principal_id=$2",
+              [ctx.workspaceId, ctx.principalId],
+            )
+          ).rowCount
+        )
+          throw Error("FORBIDDEN");
+        if ((prior?.revision ?? 0) !== change.expectedRevision)
+          throw Error("STALE_VERSION");
+        const revision = change.expectedRevision + 1;
+        await db.query(
+          "INSERT INTO refinement_authority_policies(workspace_id,domain,revision,classes,exception_rule,reviewer_id) VALUES($1,$2,$3,$4,$5,$6)",
+          [
+            ctx.workspaceId,
+            page.category,
+            revision,
+            change.classes,
+            change.exceptionRule,
+            ctx.principalId,
+          ],
+        );
+        if (change.source) {
+          const raw = await this.source(db, ctx, change.source.id);
+          if (digest(raw) !== change.source.version)
+            throw Error("STALE_VERSION");
+          await db.query(
+            "INSERT INTO refinement_authority_sources VALUES($1,$2,$3,$4,$5,$6)",
+            [
+              ctx.workspaceId,
+              page.category,
+              revision,
+              raw.id,
+              change.source.version,
+              change.source.evidenceClass,
+            ],
+          );
+        }
+        return {
+          domain: page.category,
+          policy: {
+            domain: page.category,
+            revision,
+            classes: change.classes,
+            exceptionRule: change.exceptionRule,
+          },
+        };
+      },
+    );
+  }
   private async all<T>(
     db: PoolClient,
     ctx: Context,
@@ -310,6 +412,11 @@ export class RefinementService {
         recordedBy: ____,
         ...next
       } = value as T & { recordedAt?: string; recordedBy?: string };
+      if (table === "claims") {
+        // Authority is a server-generated observation at first submission.
+        delete prior.evidenceAuthority;
+        delete (next as Record<string, unknown>).evidenceAuthority;
+      }
       if (table === "reviews") {
         delete prior.verifiedAt;
         delete (next as Record<string, unknown>).verifiedAt;
@@ -396,6 +503,32 @@ export class RefinementService {
     for (const p of e.parentIds) await this.evidence(db, ctx, p, next, checked);
     checked.set(evidenceId, e);
     return e;
+  }
+  private async claimAuthority(
+    db: PoolClient,
+    ctx: Context,
+    domain: string,
+    ids: string[],
+  ) {
+    const policy = await currentAuthorityPolicy(db, ctx.workspaceId, domain);
+    if (!policy) return {};
+    const records = new Map<string, Evidence>();
+    for (const id of ids) await this.evidence(db, ctx, id, new Set(), records);
+    const roots = new Map<string, { id: string; version: string }>();
+    for (const e of records.values())
+      if (e.sourceId && e.sourceVersion)
+        roots.set(e.sourceId + "@" + e.sourceVersion, {
+          id: e.sourceId,
+          version: e.sourceVersion,
+        });
+    return {
+      evidenceAuthority: {
+        ...policy,
+        roots: await classifyAuthority(db, ctx.workspaceId, policy, [
+          ...roots.values(),
+        ]),
+      },
+    };
   }
   private async claim(
     db: PoolClient,
@@ -663,7 +796,7 @@ export class RefinementService {
     for (const [index, candidate] of candidates.entries()) {
       const version = versions[candidate.pageId];
       if (!version) throw Error("MODEL_INVALID");
-      await this.page(db, ctx, candidate.pageId, version);
+      const target = await this.page(db, ctx, candidate.pageId, version);
       const suffix = digest([batchId, index]).slice(0, 40);
       const now = new Date().toISOString();
       const evInput = evidenceInput.parse({
@@ -702,7 +835,16 @@ export class RefinementService {
         uncertainty: candidate.uncertainty,
         supersedes: [],
       });
-      const stored: Claim = { ...claim, ...this.stamp(ctx) };
+      const stored: Claim = {
+        ...claim,
+        ...this.stamp(ctx),
+        ...(await this.claimAuthority(
+          db,
+          ctx,
+          target.page.category,
+          claim.evidenceIds,
+        )),
+      };
       const conflicts: { claimId: string; kind: string }[] = [];
       for (const other of previous) {
         try {
@@ -807,7 +949,7 @@ export class RefinementService {
       "changeset.propose",
       { kind: "page", id: d.pageId },
       async (db) => {
-        await this.page(db, ctx, d.pageId, d.pageVersion);
+        const target = await this.page(db, ctx, d.pageId, d.pageVersion);
         if (d.verifiedAt !== null) throw Error("VERIFICATION_REQUIRES_REVIEW");
         if (d.supersedes.includes(d.id)) throw Error("CIRCULAR_EVIDENCE");
         if (d.protected) {
@@ -831,6 +973,12 @@ export class RefinementService {
         const result = await this.put(db, ctx, "claims", {
           ...d,
           ...this.stamp(ctx),
+          ...(await this.claimAuthority(
+            db,
+            ctx,
+            target.page.category,
+            d.evidenceIds,
+          )),
         });
         await this.request(
           db,
@@ -1300,8 +1448,9 @@ export class RefinementService {
               .object({ page_id: id, version: z.number().int().positive() })
               .strict(),
           )
-          .min(1)
           .max(100),
+        knowledge_status: z.literal("not_found").optional(),
+        task_id: id.optional(),
         result: z.enum(["success", "failure", "unknown"]),
         observations: z.string().min(1).max(100000),
         evidence: z
@@ -1321,6 +1470,7 @@ export class RefinementService {
         independentExecution: z.literal(false),
       })
       .strict()
+      .refine(d => d.knowledge_status === "not_found" ? d.used_versions.length === 0 : d.used_versions.length > 0)
       .parse(row.rows[0].data);
     if (row.rows[0].result !== d.result) throw Error("EVIDENCE_INVALID");
     const roots = new Map<

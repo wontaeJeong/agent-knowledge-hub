@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
@@ -6,7 +6,7 @@ import { mkdtemp, realpath, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
-import { tsImport } from "tsx/esm/api";
+import { migrate } from "../../server/database.ts";
 import {
   coordinatedBackup,
   openBundle,
@@ -43,7 +43,7 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
     max: 4,
   });
   const { MUTATION_GATE: serverGate, acquireSharedMutationGate } =
-    await tsImport("../../server/operations/gate.ts", import.meta.url);
+    await import("../../server/operations/gate.ts");
   assert.equal(serverGate, MUTATION_GATE);
   const root = await mkdtemp(join(await realpath(tmpdir()), "akh-db-backup-")),
     content = process.env.OPERATIONS_TEST_BLOB_ROOT ?? join(root, "content");
@@ -60,6 +60,7 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
   const restore = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
   let created = false;
   try {
+    await migrate(pool);
     await pool.query("INSERT INTO workspaces VALUES($1)", [ws]);
     await pool.query("INSERT INTO resources VALUES($1,'source','s')", [ws]);
     await pool.query(
@@ -172,14 +173,8 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
         readRecoveryLedger,
         assertOperationalStartup,
         captureRecoveryLedger,
-      } = await tsImport(
-        "../../server/operations/recovery.ts",
-        import.meta.url,
-      );
-      const { sealExport, openExport } = await tsImport(
-        "../../server/operations/service.ts",
-        import.meta.url,
-      );
+      } = await import("../../server/operations/recovery.ts");
+      const { sealExport, openExport } = await import("../../server/operations/service.ts");
       const signing = "independent-signing".repeat(4),
         ledger = {
           ...openExport(await captureRecoveryLedger(pool,key,signing),key,signing),
@@ -299,10 +294,7 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
     const newest = (await target.list()).find(
       (r) => r.name !== result.name,
     ).name;
-    const { captureRecoveryLedger } = await tsImport(
-      "../../server/operations/recovery.ts",
-      import.meta.url,
-    );
+    const { captureRecoveryLedger } = await import("../../server/operations/recovery.ts");
     const v3Signing = "independent-stream-signing".repeat(3),
       v3Ledger = join(root, "v3-current-ledger");
     await writeFile(
@@ -328,11 +320,8 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
       },
     );
     assert.match(v3Restore, /삭제\/권한 제한 재적용 검증/);
-    const restoredContent = v3Restore.match(/폐기용 파일: (.+)/)[1].trim();
-    await assert.rejects(
-      readFile(join(restoredContent, "database.dump")),
-      "verified content root must not retain the original plaintext database dump",
-    );
+    const cleaned = v3Restore.match(/정리한 복원 디렉터리: (.+)/)[1].trim();
+    await assert.rejects(readFile(cleaned), {code:"ENOENT"});
     // Explicitly create distinct policies; do not depend on prior suites' persistent workspaces.
     await pool.query('INSERT INTO workspaces VALUES($1)',[randomUUID()]);
     await pool.query('INSERT INTO operations_policy(workspace_id,backup_days) VALUES($1,60)',[ws]);
@@ -401,3 +390,120 @@ test("actual PostgreSQL dump + filesystem, quiescence blocks concurrent mutation
     await pool.end();
   }
 });
+
+test("both backup formats require and extract held attachment bytes after the live row is gone", async () => {
+  const { mkdir, rm } = await import("node:fs/promises");
+  const { Readable } = await import("node:stream");
+  const { runTestPgTool } =
+    await import("../../server/operations/test-pg-tools.ts");
+  const { coordinatedArchiveBackup } =
+    await import("./operations-stream-coordinator.mjs");
+  const { verifyArchive, promoteVerifiedArchive } =
+    await import("./operations-stream.mjs");
+  const base = new URL(process.env.TEST_DATABASE_URL);
+  assert.match(base.pathname, /test/i);
+  const admin = new pg.Pool({ connectionString: base.href });
+  const name = "akh_server_test_" + randomUUID().replaceAll("-", "");
+  const root = await mkdtemp(
+    join(await realpath(tmpdir()), "akh-held-archive-"),
+  );
+  let pool,
+    created = false;
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+    created = true;
+    base.pathname = "/" + name;
+    pool = new pg.Pool({ connectionString: base.href });
+    await migrate(pool);
+    const ws = randomUUID();
+    const bytes = Buffer.from("synthetic held file " + ws);
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    await pool.query("INSERT INTO workspaces VALUES($1)", [ws]);
+    await pool.query(
+      "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage,purge_size) VALUES($1,'attachment-version','slot/1/old',$2,'test','owner',$3,$4)",
+      [
+        ws,
+        JSON.stringify([sha]),
+        JSON.stringify([{ kind: "page", id: "topic" }]),
+        bytes.length,
+      ],
+    );
+    await pool.query(
+      "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,placed_by) VALUES($1,'late','page','topic','owner')",
+      [ws],
+    );
+    const contentDirectory = join(root, "content"),
+      key = "synthetic-test-key".repeat(3);
+    await mkdir(contentDirectory);
+    const pathname = join(contentDirectory, sha);
+    const target = new FileTarget(join(root, "archives"), contentDirectory);
+    const options = {
+      pool,
+      contentDirectory,
+      key,
+      keyId: "v1",
+      target,
+      gateConfirmed: true,
+      maxStagingBytes: 64 * 1024 * 1024,
+    };
+    const dump = () =>
+      process.env.AKH_TEST_PG_NATIVE === "1"
+        ? runTestPgTool(["pg_dump", "-Fc", "-d", name])
+        : run(["pg_dump", "-U", "knowledge", "-Fc", "-d", name]);
+    const {requireRestoredBlobReferences} = await import("./operations-storage-graph.mjs");
+    for (const streaming of [false, true]) {
+      const backup = () =>
+        streaming
+          ? coordinatedArchiveBackup({
+              ...options,
+              dumpDatabase: () => Readable.from([dump()]),
+            })
+          : coordinatedBackup({ ...options, dumpDatabase: dump });
+      await writeFile(pathname, bytes);
+      const saved = await backup();
+      assert.equal(saved.blobCount, 1);
+      const extracted = join(
+        root,
+        streaming ? "stream-extraction" : "legacy-extraction",
+      );
+      if (streaming) {
+        const verified = await verifyArchive({
+          file: target.name(saved.name),
+          keys: { v1: key },
+          stagingRoot: root,
+          maxStagingBytes: options.maxStagingBytes,
+        });
+        await promoteVerifiedArchive(verified, extracted);
+      } else {
+        await restoreFiles(
+          openBundle(await target.get(saved.name), { v1: key }),
+          extracted,
+          [],
+        );
+      }
+      // The same required-file check runs after authentication and replay in
+      // verify-restore for both manifest formats.
+      const client = await pool.connect();
+      try {
+        await requireRestoredBlobReferences(client,new Map([[sha,bytes.length]]),[]);
+        await assert.rejects(requireRestoredBlobReferences(client,new Map(),[]), /RESTORED_BLOB_MISSING/);
+        await assert.rejects(requireRestoredBlobReferences(client,new Map([[sha,bytes.length+1]]),[]), /RESTORED_BLOB_MISSING/);
+      } finally { client.release(); }
+      assert.deepEqual(await readFile(join(extracted, sha)), bytes);
+      await writeFile(pathname, Buffer.alloc(bytes.length));
+      await assert.rejects(backup);
+      await rm(pathname);
+      await assert.rejects(backup);
+    }
+    await pool.query("INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,'attachment-version','legacy/1/unknown','[]','legacy','owner')",[ws]);
+    await assert.rejects(
+      coordinatedBackup({...options,dumpDatabase:dump}),
+      /MANIFEST_REFERENCE_INTEGRITY/,
+    );
+  } finally {
+    await pool?.end();
+    if (created) await admin.query(`DROP DATABASE "${name}"`);
+    await admin.end();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 120000);

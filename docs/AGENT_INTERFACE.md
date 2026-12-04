@@ -19,6 +19,13 @@
 | wiki_propose_change | base_versions, updates, source_refs, idempotency_key | 변경 집합; 승인·발행 권한을 포함하지 않음 |
 | wiki_report_outcome | used_versions, result, observations, evidence | 사용 결과와 재검증 필요 신호; 성공 주장만으로 공식화하지 않음 |
 
+### 결과 보고 자격증명
+
+공간의 제한 토큰 또는 서비스 계정 토큰 발급 화면에서 ‘업무 결과 보고’(`outcome.report`)만 선택할 수 있다. 기존 `changeset.propose` 토큰도 원래와 같이 보고할 수 있다. 읽기 토큰의 권한은 발급 때 선택한 작업으로 제한된다. 이 계약은 `POST /api/v1/agent/outcomes`와 `/api/v1/agent/mcp`의 `wiki_report_outcome`에 적용한다. 기존 `/mcp`용 read/write API 키와 기기 인증의 경로는 기존 계약을 따른다.
+
+관련 지식이 없으면 `knowledge_status: "not_found"`와 `used_versions: []`를 함께 전송한다. `result`는 업무 결과이며 이전과 같이 `success`, `failure`, `unknown` 중 하나다. 선택 사항인 `document_request`에는 이 자격증명의 팀 공간 `targetSpaceId`, `teamId`, 공유할 `message`, `confirmed: true`를 담는다. 팀에는 확인한 문구가 전달되고 보고 관측은 따로 보관된다. 같은 `idempotency_key`로 REST와 MCP에서 재시도하면 같은 보고와 요청 ID를 반환한다. 문서가 사용된 보고의 재검토 신호는 기존 검토자가 처리할 수 있다. 원문 인용을 대조하는 `evidence`를 제출하려면 읽기 권한도 필요하다.
+
+
 긴 편입 작업은 job_id를 반환하고 명시적인 상태 조회·취소를 제공한다. 입력·출력 JSON Schema, 페이지네이션·상한·추적 ID·오류 계약과 호환 정책을 버전으로 관리한다. STALE_VERSION, SOURCE_SCOPE_CONFLICT, EVIDENCE_MISSING, RATE_LIMITED, MODEL_UNAVAILABLE 등의 오류가 에이전트의 다음 행동을 결정할 수 있어야 한다.
 
 ## 로컬 위키 MCP와 운영 목표 계약의 관계
@@ -49,3 +56,11 @@ Agent wiki_semantic_search and cookie knowledge_semantic_search accept {filters,
 ## 질문 범위/컨텍스트 추가 (2026-11-17)
 
 `knowledge_query`와 `wiki_get_context`의 선택적 `scope`는 주제(문서 분류), 현재/과거 발행 기록, UTC 발행 기간과 등록 조건을 제한한다. 현재 인증 공간/credential·원본 상한을 넓히지 않는다. 실제 provider와 agent 컨텍스트에 같은 버전의 근거·전체 예외·유효 기간을 전달하며, 과거 속성/적용 조건 미기록은 unknown이다. 결과는 인증 공간과 실제 선택 범위·조회 시각을 기록한다. [정확한 입력·시점·예산·현재 제약](implementation/2026-11-16-question-scope.md)을 따른다.
+
+### 사용 버전의 중요한 정정
+
+업무 결과 보고에 선택 필드 `task_id`를 보낼 수 있다. 같은 공간·보고자·업무의 여러 보고는 정정 버전마다 한 건으로 추적한다. 생략한 기존 보고는 결과 보고 ID로 구별한다. 사용 버전이 없는 보고는 이 조회에 포함되지 않는다.
+
+승인 권한이 있는 담당자가 내 작업함에서 문서·사용 버전·실제 발행된 정정 버전을 지정하고 중요도를 확인하면, 해당 버전을 사용한 업무에 재확인 요청이 생긴다. 중요한 정정 지정 후 도착한 보고도 대조한다. 원본 정정의 대체 자료가 발행 버전에 반영됐으면 화면에 표시한다.
+
+보고한 주체는 `POST /api/v1/agent/outcome-corrections` 또는 `wiki_outcome_corrections`로 자기 업무를 조회한다. 다음 페이지는 응답의 `nextCursor`를 `cursor`로 보낸다. 업무를 확인한 후 `POST /api/v1/agent/outcome-corrections/acknowledge` 또는 `wiki_acknowledge_correction`에 재확인 항목의 `id`를 보낸다. 결과 보고 전용 자격증명에는 문서 본문 없이 `canOpen: false`를 반환한다. 읽음 처리와 업무 재확인 완료는 독립적이며 알림 보관 기한 뒤에도 업무 상태가 유지된다.

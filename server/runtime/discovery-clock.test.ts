@@ -1,4 +1,6 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { useFakeTimers, useRealTimers, setSystemTime } from "../../tests/support/clock";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { fixture, adoptFixture } from "../test-support";
@@ -6,8 +8,8 @@ import { RuntimeService } from "./knowledge";
 import { discoveryReport } from "../discovery";
 import { approveLocalTransmissionFixture } from "../policy/test-fixture";
 afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllEnvs();
+  useRealTimers();
+  unstubAllEnvs();
 });
 test.each(["offline", "model"] as const)(
   "new %s answers use canonical persistence clock despite host ahead; scope time and oversized-envelope failure remain",
@@ -48,10 +50,10 @@ test.each(["offline", "model"] as const)(
         }).listen(0, "127.0.0.1");
         await once(server, "listening");
         const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
-        vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
-        vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "c8-synthetic-clock");
-        vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-        vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "c8-clock-local");
+        stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
+        stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "c8-synthetic-clock");
+        stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+        stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "c8-clock-local");
         await approveLocalTransmissionFixture(
           f.pool,
           f.workspaceId,
@@ -62,9 +64,9 @@ test.each(["offline", "model"] as const)(
       }
       const before = (await f.pool.query("SELECT clock_timestamp() AS t"))
         .rows[0].t as Date;
-      vi.useFakeTimers({ toFake: ["Date"] });
+      useFakeTimers({ toFake: ["Date"] });
       const hostAt = new Date(before.getTime() + 300000);
-      vi.setSystemTime(hostAt);
+      setSystemTime(hostAt);
       const runtime = new RuntimeService(f.pool),
         answer = await runtime.query(
           mode === "model"
@@ -106,7 +108,7 @@ test.each(["offline", "model"] as const)(
         discoveryReport(f.pool, runtime, f.editor, 7),
       ).rejects.toThrow("DISCOVERY_CAPACITY");
     } finally {
-      vi.useRealTimers();
+      useRealTimers();
       if (server) {
         server.closeAllConnections();
         await new Promise<void>((r) => server!.close(() => r()));

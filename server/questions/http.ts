@@ -29,6 +29,7 @@ export async function handleQuestionRoute(
       : 25,
   });
   if (method === "GET") {
+    if (route === "/document-requests") return reply(await service.documentRequests.list(ctx,url.searchParams.get("cursor")));
     if (route === "/threads")
       return reply(await service.listThreads(ctx, page()));
     if (route === "/feedback")
@@ -46,11 +47,14 @@ export async function handleQuestionRoute(
     }
   }
   if (method === "POST") {
+    if (route === "/document-requests") return reply(await service.documentRequests.create(ctx,body),201);
+    if (route === "/document-requests/answer") return reply(await service.documentRequests.answer(ctx,body));
     if (route === "/threads")
       return reply(await service.createThread(ctx), 201);
     if (route === "/search") return reply(await service.search(ctx, body));
     if (route === "/feedback")
       return reply(await service.reportFeedback(ctx, body), 201);
+    if (route === "/feedback/decision") return reply(await service.reports.act(ctx, body));
     const turn = route.match(/^\/threads\/([a-zA-Z0-9_-]{1,100})\/turns$/);
     if (turn) return reply(await service.submitTurn(ctx, turn[1], body), 202);
     const resume = route.match(

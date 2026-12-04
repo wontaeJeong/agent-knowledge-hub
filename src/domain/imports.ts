@@ -35,7 +35,10 @@ export const defaultSelection: ImportSelection = {
     conversation: "conversation",
   },
 };
+export type ImportComparison = "new" | "modified" | "processed" | "suspected";
 export interface ImportRecord {
+  comparison?: ImportComparison;
+  scopedMessageId?: boolean;
   id: string;
   externalId: string;
   conversationId: string;
@@ -62,6 +65,7 @@ export interface ImportWarning {
   recordId?: string;
 }
 export interface ParsedImport {
+  comparisonCounts?: Record<ImportComparison, number>;
   records: ImportRecord[];
   warnings: ImportWarning[];
   formats: string[];
@@ -120,6 +124,7 @@ export interface ImportRunView {
   changeSet: { id: string; hash: string } | null;
 }
 export interface ImportView {
+  disclosureReaders?: string[];
   id: string;
   title: string;
   revision: number;

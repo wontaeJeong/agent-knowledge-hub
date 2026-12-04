@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { splitRelease, productionFailures, migrationJob } from "./release.mjs";
 const digest = "sha256:" + "a".repeat(64);
@@ -26,7 +26,7 @@ test("migration uses the exact application image and explicit owner bootstrap co
   const job = migrationJob(deployment, "knowledge-migrate-test");
   const container = job.spec.template.spec.containers[0];
   assert.equal(container.image, `registry.example/app@${digest}`);
-  assert.deepEqual(container.command, ["npm", "run", "migrate:server"]);
+  assert.deepEqual(container.command, ["bun", "run", "migrate:server"]);
   assert.equal(container.envFrom, undefined);
   assert.deepEqual(
     container.env.find((e) => e.name === "ACCESS_BOOTSTRAP_JSON").valueFrom
@@ -39,7 +39,7 @@ test("migration uses the exact application image and explicit owner bootstrap co
   );
   assert.deepEqual(
     container.env.find((e) => e.name === "DATABASE_URL").valueFrom.secretKeyRef,
-    { name: "knowledge-secrets", key: "DATABASE_URL" },
+    { name: "knowledge-migration-secret", key: "DATABASE_URL" },
   );
   assert.equal(
     container.env.some((e) => /LLM|BACKUP|AUDIT|PASSWORD/.test(e.name)),

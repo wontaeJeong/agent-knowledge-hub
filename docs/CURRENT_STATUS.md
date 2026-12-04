@@ -1,5 +1,17 @@
 # 현재 구현과 남은 연결
 
+## 2026-12-04 · 같은 복구본의 파일 재생과 호스트 제거 장애
+
+PR #65 후보에서 공식 원장 재생은 검증한 백업, 대상 DB와 실제 디렉터리를 대조하고 보류·공유가 없는 승인된 파일을 조정한다. 실패한 복구본은 격리하며 원장과 파일이 다시 일치해야 백업과 정책 해제를 진행한다. 실제 호스트 파일이 먼저 사라진 경우에는 이전 unlink 관찰 증거와 디렉터리 동기화를 확인해 영수증을 갱신한다. 증거가 없으면 검증한 원본 바이트의 수동 복구가 필요하다. [구현 및 검증 범위](implementation/2026-11-17-granular-retention.md)
+
+## 2026-12-04 · 보류 첨부의 백업과 현재 계보 권한
+
+PR #65 후보에서 논리 삭제한 과거 첨부의 파일을 실제 호스트 제거가 확인될 때까지 공식 legacy·AKH3 백업과 격리 복원에 포함한다. 기존 페이지 링크와 수동 원본의 조상에 대한 보류도 적용한다. 크기를 증명할 수 없는 이전 기록은 백업 완료를 차단한다. 선택한 자료의 전체 계보가 불명확하면 직접 조회와 해당 선택을 담은 영수증을 공개하지 않는다. [실제 PostgreSQL 검증](implementation/2026-11-17-granular-retention.md)
+
+## 2026-12-04 개별 삭제의 보류와 복구
+
+논리 삭제한 첨부는 물리 파일 정리 시 원래 공간과 계보의 현재 보류를 확인한다. 동일 파일을 참조한 타 공간도 보호한다. 서명 계보가 없는 구형 첨부의 물리 정리는 보류되고, 복원된 첨부가 남아 있으면 기동 격리를 유지한다. 자동 작업 목록은 현재 주체에 제한한다. 명시적으로 선택한 저장 답변도 현재 승인 상태, 원본·페이지, 정확한 인용 버전을 확인한다. 출시 148 덤프에서 최신 서명 원장 재생과 체크섬 실패 시 격리를 실제 PostgreSQL 17.6에서 검증했다. [검증 범위](implementation/2026-11-17-granular-retention.md)
+
 ## 2026-12-02 개별 자료 삭제와 실제 복구 검증
 
 LIF-005·VER-012의 기존 첨부 리비전, 저장 답변, 종료 실행을 독립 검토 후 정리한다. 새 발행 링크의 법적 보류, 복구한 일괄 작업의 취소, 현재 원본 및 페이지 접근에 따른 영수증 표시를 연동했다. PostgreSQL 17.11 컨테이너에서 보존·복구·C10 회귀 24파일 232건이 기본 시간 제한으로 통과했다. 비어 있는 DB와 공개 main의 148 DB에서 migration 131/132 설치·재시작을 확인했다. 공유 편집방 회귀는 Task 13과 함께 실행한다. [기능 범위와 검증 경계](implementation/2026-11-17-granular-retention.md)
@@ -54,7 +66,7 @@ EDT-001/008/009의 공통 Markdown 읽기, KaTeX MathML, 제한된 Mermaid flowc
 | 기능군 / 관련 기준 | 구현·연결 근거 | 남은 조건 |
 | --- | --- | --- |
 | 편입·검토·발행 / CORE-002~004·008, COL, REV | [runtime 서비스](../server/runtime/knowledge.ts), [편입 서비스](../server/imports/service.ts), [발행](../server/publication.ts), [입력 화면](../src/operational/ImportWorkbench.tsx). 개인 입력→분석/정리→공개 검토→지식 검토/발행 경로가 있다. | 실제 업무 자료의 의미 품질과 전체 수용 기준. 원본 공개 승인과 지식 발행은 별도다. |
-| 질문·답변 재편입 / CORE-005~006, QNA | runtime의 `query`/`file`과 [HTTP](../server/runtime/http.ts), [앱](../src/operational/App.tsx)에 연결돼 있다. | [fileAnswer](../src/domain/wiki.ts)는 새 답변 페이지를 제안한다. 기존 결론/조건을 갱신하는 재편입과 누적 효과는 별도 구현·평가 대상이다. |
+| 질문·답변 재편입 / CORE-005~006, QNA | runtime의 `query`/`file`과 [HTTP](../server/runtime/http.ts), [앱](../src/operational/App.tsx)에 연결돼 있다. | [fileAnswer](../src/domain/wiki.ts)는 새 답변 페이지를 제안한다. 오프라인 편입은 이 경로를 쓴다. 현재 서버 모델 경로는 인용과 근거를 고정해 기존 문서 변경·무변경을 제안하고 기준 버전을 재검사한다. 실제 누적 효과는 운영 평가가 필요하다. [모델 재편입](../server/runtime/knowledge.ts) |
 | 개인 후속 대화 / QNA-005·008 | 인증 호스트에서 본인 스레드, durable 턴·재개, 권한 재확인 이력과 질문 화면을 연결했다. 답변과 완료 턴은 동일한 fenced 트랜잭션에서 저장한다. 큐가 없으면 턴 실행은 비활성이다. | 합성 DB·loopback 회귀는 실제 사내 모델의 품질이나 운영 인수가 아니다. 브라우저 화면 증거와 독립 보안 리뷰, CI가 남는다. |
 | 에이전트 소비·결과 보고 / CORE-009~010, QNA-006, KNO-012 | [agent MCP](../server/agents/mcp.ts)의 검색·읽기·context·산출물·변경 제안·outcome 경로가 runtime에 연결된다. [자격증명](../server/agent-credentials.ts), `AgentService.reportOutcome`→`RefinementService.importAgentSignals` 연결도 있다. | 결과는 미검증 관측·재검토 신호다. 실제 호스트의 인증·권한 철회·업무 완료·독립 실행 증거와 CORE-009 전체 인수는 별도 검증한다. |
 | 주장·조건·시간·상충 / KNO-002~006·013, CORE-007 | [정련 서비스](../server/refinement/service.ts), [주장/계보 로직](../server/refinement/logic.ts), semantic job adapter와 runtime/App 정련 경로가 있다. | 자연어 상충 탐지/해소의 정확도, 편입 결과와 주장 계보의 전체 연결, 정정 후 회귀와 업무 효과. 모델 제안을 검증 사실로 승격하지 않는다. |

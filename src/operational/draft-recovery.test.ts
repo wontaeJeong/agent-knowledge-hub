@@ -1,4 +1,5 @@
-import { expect, test, vi } from "vitest";
+import { useFakeTimers, useRealTimers, advanceTimersByTimeAsync } from "../../tests/support/clock";
+import { expect, test, vi } from "bun:test";
 import {
   RecoveryCache,
   DraftAutosave,
@@ -111,18 +112,18 @@ test("lost acknowledgement retries exactly same mutation before newer typing; co
   autosave.dispose();
 });
 test("typing is debounced at most one second and a disposed editor cannot update a different identity", async () => {
-  vi.useFakeTimers();
+  useFakeTimers();
   const save = vi.fn(async (input) => ({ ...draft, ...input, revision: 1 }));
   const onChange = vi.fn();
   const autosave = new DraftAutosave(draft, save, onChange);
   autosave.edit("입력");
-  await vi.advanceTimersByTimeAsync(1000);
+  await advanceTimersByTimeAsync(1000);
   expect(save).toHaveBeenCalledTimes(1);
   autosave.edit("닫힌 입력");
   autosave.dispose();
-  await vi.advanceTimersByTimeAsync(1000);
+  await advanceTimersByTimeAsync(1000);
   expect(save).toHaveBeenCalledTimes(1);
-  vi.useRealTimers();
+  useRealTimers();
 });
 
 test("page-less recovery caches by exact draft ID and revalidates before exposing unsent content",async()=>{

@@ -1,0 +1,4 @@
+[test]
+# Explicit server paths are run by the per-database test runner.
+root = "./tests"
+preload = ["./tests/support/preload.ts"]

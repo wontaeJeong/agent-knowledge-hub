@@ -30,6 +30,7 @@ export const actionRoles = {
   "queue.triage": "triage",
   "source.create": "write",
   "changeset.propose": "write",
+  "outcome.report": "read",
   "lint.run": "write",
   "personal.sync": "write",
   "changeset.approve": "maintain",
@@ -50,6 +51,7 @@ const delegated = new Set<Action>([
   "knowledge.read",
   "source.create",
   "changeset.propose",
+  "outcome.report",
   "personal.sync",
   "lint.run",
   "local.copy",
@@ -163,6 +165,7 @@ export async function effectiveAccess(
         (a) => delegated.has(a as Action) && c.rows[0].actions.includes(a),
       );
     }
+    if (capabilities.includes("changeset.propose")) capabilities.push("outcome.report");
     return {
       role: legacyRole === "editor" ? "write" : "read",
       legacyRole,
@@ -234,6 +237,9 @@ export async function effectiveAccess(
     capabilities = capabilities.filter(
       (a) => a === "knowledge.read" || a === "comment.write",
     );
+  // Read-only human sessions cannot mint a report grant for themselves.
+  if (s.principal_kind === "human" && !capabilities.includes("changeset.propose"))
+    capabilities = capabilities.filter((action) => action !== "outcome.report");
   if (s.principal_kind !== "human")
     capabilities = capabilities.filter((a) => delegated.has(a as Action));
   if (ctx.credentialId) {
@@ -245,6 +251,9 @@ export async function effectiveAccess(
     capabilities = capabilities.filter(
       (a) => delegated.has(a as Action) && c.rows[0].actions.includes(a),
     );
+    // Previously issued proposal credentials already supported outcome submission.
+    if (capabilities.includes("changeset.propose") && !capabilities.includes("outcome.report"))
+      capabilities.push("outcome.report");
   } else if (s.principal_kind === "human") {
     capabilities.push("space.create");
     if (s.team_create || process.env.ACCESS_ALLOW_ORG_CREATE === "true")

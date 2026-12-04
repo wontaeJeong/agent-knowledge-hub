@@ -1595,6 +1595,15 @@ button.button.danger {
   padding: 26px;
   animation: appear 0.15s ease-out;
 }
+dialog.modal {
+  color: inherit;
+  margin: auto;
+  max-width: calc(100% - 48px);
+}
+dialog.modal::backdrop {
+  background: #17121f70;
+  backdrop-filter: blur(3px);
+}
 .modal.wide {
   width: 980px;
 }
@@ -2254,6 +2263,9 @@ textarea {
   }
   .settings-row > .button {
     font-size: 10px;
+  }
+  dialog.modal {
+    max-width: calc(100% - 24px);
   }
   .overlay {
     padding: 12px;

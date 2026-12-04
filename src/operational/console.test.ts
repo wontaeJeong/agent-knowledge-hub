@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { entryMode } from "../entry";
 import { readConsoleTab, summarizeConsole } from "./console";
 import { createElement } from "react";

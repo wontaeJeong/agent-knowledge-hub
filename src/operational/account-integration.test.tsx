@@ -1,12 +1,13 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import OperationalApp from "./App";
-afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ""; });
+afterEach(() => { unstubAllGlobals(); document.body.innerHTML = ""; });
 test("account shows own sessions and clears protected identity after current revocation", async () => {
   window.history.replaceState(null, "", "/?app=1#account");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     const path = String(url).split("/api/v1")[1];
     const data = path === "/me" ? { principalId: "person", workspaceId: "space", role: "reader", csrfToken: "csrf" }
@@ -15,7 +16,7 @@ test("account shows own sessions and clears protected identity after current rev
       : path === "/model" ? { configured: false, model: null } : { items: [] };
     return new Response(JSON.stringify(data), { status: 200 });
   });
-  vi.stubGlobal("fetch", fetcher);
+  stubGlobal("fetch", fetcher);
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   await act(async () => { root.render(<OperationalApp />); });
@@ -30,11 +31,11 @@ test("account shows own sessions and clears protected identity after current rev
 
 test("a pending reconnect cannot restore identity after current session revocation", async () => {
   window.history.replaceState(null, "", "/?app=1#account");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let meReads = 0;
   let finishReconnect!: (r: Response) => void;
   const pending = new Promise<Response>((resolve) => { finishReconnect = resolve; });
-  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+  stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
     const path = String(url).split("/api/v1")[1];
     if (path === "/me" && ++meReads === 3) return pending;
     if (path === "/pages") return new Response(JSON.stringify({ code: "DEPENDENCY_UNAVAILABLE" }), { status: 503 });
@@ -62,8 +63,8 @@ test("a pending reconnect cannot restore identity after current session revocati
 
 test("logout-all leaves the external IdP result visible after protected UI clears", async () => {
   window.history.replaceState(null, "", "/?app=1#account");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("fetch", vi.fn(async (url: string) => {
     const path = String(url).split("/api/v1")[1];
     const data = path === "/me" ? { principalId: "person", workspaceId: "space", role: "reader", csrfToken: "csrf" }
       : path === "/identity/logout-all" ? { idpLogout: "not_configured" }

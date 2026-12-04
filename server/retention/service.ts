@@ -141,7 +141,7 @@ export class ContentRetentionService {
     const visible = new Set<(typeof rows)[number]>();
     const readableResources = new Set<string>();
     const readableAnswers = viewer && rows.some(row => row.table === "runtime_answers")
-      ? await granular.readableAnswerIds(db,viewer) : new Set<string>();
+      ? await granular.readableAnswerIds(db,viewer,rows) : new Set<string>();
     if (viewer) for (const row of rows) {
       if (!["sources", "pages", "versions"].includes(row.table)) continue;
       const version = row.table === "versions";
@@ -531,29 +531,23 @@ export class ContentRetentionService {
           "DELETE FROM content_retention_holds WHERE workspace_id=$1 AND content_class=$2",
           [ctx.workspaceId, d.contentClass],
         );
-      // Existing signed off-database recovery ledger already carries operational
-      // holds. Mirror a conservative workspace hold so an older restored class
-      // table cannot silently lose a newly placed legal obligation. Releasing
-      // this mirror never releases independently placed source/page holds.
-      if (d.enabled)
-        await db.query(
-          "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,active,placed_by) VALUES($1,$2,'workspace',$1,true,$3) ON CONFLICT(workspace_id,id) DO UPDATE SET active=true,placed_by=excluded.placed_by",
-          [
-            ctx.workspaceId,
-            `retention-class-${d.contentClass}`,
-            ctx.principalId,
-          ],
-        );
-      else
-        await db.query(
-          "UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND id=$2",
-          [ctx.workspaceId, `retention-class-${d.contentClass}`],
-        );
-      await appendOperationalAudit(db, ctx, {
+      // An explicit release also records the decision for a legacy class row
+      // which never had a mirror. A colliding resource hold stays intact.
+      const sequence = await appendOperationalAudit(db, ctx, {
         operation: d.enabled
           ? "retention.hold.place"
           : "retention.hold.release",
       });
+      const mirror = await db.query(
+        `INSERT INTO operations_legal_holds AS h(workspace_id,id,resource_kind,resource_id,active,placed_by,class_release_sequence)
+         VALUES($1,$2,'workspace',$1,$3,$4,$5)
+         ON CONFLICT(workspace_id,id) DO UPDATE SET active=excluded.active,
+           class_release_sequence=excluded.class_release_sequence,
+           placed_by=CASE WHEN excluded.active THEN excluded.placed_by ELSE h.placed_by END
+         WHERE h.resource_kind='workspace' AND h.resource_id=h.workspace_id`,
+        [ctx.workspaceId, `retention-class-${d.contentClass}`, d.enabled, ctx.principalId, d.enabled ? null : sequence],
+      );
+      if (!mirror.rowCount) throw Error("RETENTION_HOLD_SCOPE_CONFLICT");
       return { contentClass: d.contentClass, enabled: d.enabled };
     });
   }

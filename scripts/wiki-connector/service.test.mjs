@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, onTestFinished } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -21,14 +21,14 @@ export const identities = {
   bob: { userId: "bob", spaces: ["team-a"], reviewer: false },
   reviewer: { userId: "reviewer", spaces: ["team-a"], reviewer: true },
 };
-async function fixture(t) {
+async function fixture() {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wiki-service-"));
   const service = await createService({
     file: path.join(dir, "remote.json"),
     identities,
     pages: [page()],
   });
-  t.after(async () => {
+  onTestFinished(async () => {
     await service.close();
     await rm(dir, { recursive: true, force: true });
   });
@@ -41,8 +41,8 @@ const draft = (content) => ({
   upstream: { spaceId: "team-a", pageId: "guide", version: 1 },
 });
 
-test("personal push persists, is isolated, and never changes shared knowledge", async (t) => {
-  const { request } = await fixture(t);
+test("personal push persists, is isolated, and never changes shared knowledge", async () => {
+  const { request } = await fixture();
   await request("alice", "push", {
     mutationId: "one",
     baseVersion: 0,
@@ -55,8 +55,8 @@ test("personal push persists, is isolated, and never changes shared knowledge", 
   await assert.rejects(request("bad", "snapshot", {}), /UNAUTHORIZED/);
 });
 
-test("retries are idempotent, reused keys with different payload fail, stale writes preserve winner", async (t) => {
-  const { request } = await fixture(t);
+test("retries are idempotent, reused keys with different payload fail, stale writes preserve winner", async () => {
+  const { request } = await fixture();
   const input = { mutationId: "one", baseVersion: 0, page: draft("first") };
   assert.equal((await request("alice", "push", input)).version, 1);
   assert.equal((await request("alice", "push", input)).version, 1);
@@ -74,8 +74,8 @@ test("retries are idempotent, reused keys with different payload fail, stale wri
   );
 });
 
-test("PR freezes personal revision; only reviewers publish with current shared base", async (t) => {
-  const { request } = await fixture(t);
+test("PR freezes personal revision; only reviewers publish with current shared base", async () => {
+  const { request } = await fixture();
   await request("alice", "push", {
     mutationId: "one",
     baseVersion: 0,
@@ -106,8 +106,8 @@ test("PR freezes personal revision; only reviewers publish with current shared b
   assert.equal(s.personal[0].content, "later private");
 });
 
-test("competing PRs cannot publish over a changed shared base", async (t) => {
-  const { request } = await fixture(t);
+test("competing PRs cannot publish over a changed shared base", async () => {
+  const { request } = await fixture();
   await request("alice", "push", {
     mutationId: "one",
     baseVersion: 0,
@@ -130,8 +130,8 @@ test("competing PRs cannot publish over a changed shared base", async (t) => {
   );
 });
 
-test("untrusted page metadata cannot widen source scope or invent source evidence", async (t) => {
-  const { request } = await fixture(t);
+test("untrusted page metadata cannot widen source scope or invent source evidence", async () => {
+  const { request } = await fixture();
   await assert.rejects(
     request("alice", "push", {
       mutationId: "one",
@@ -156,9 +156,9 @@ test("untrusted page metadata cannot widen source scope or invent source evidenc
   );
 });
 
-test("store locks concurrent writers, survives reopening, preserves corrupt state", async (t) => {
+test("store locks concurrent writers, survives reopening, preserves corrupt state", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wiki-store-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const store = await openStore(dir);
   await assert.rejects(openStore(dir), /WORKSPACE_LOCKED/);
   await store.write({ hello: "한국어" });
@@ -173,8 +173,8 @@ test("store locks concurrent writers, survives reopening, preserves corrupt stat
   await corrupt.close();
 });
 
-test("reserved identifiers cannot address prototype properties", async (t) => {
-  const { request } = await fixture(t);
+test("reserved identifiers cannot address prototype properties", async () => {
+  const { request } = await fixture();
   await assert.rejects(
     request("alice", "push", {
       mutationId: "one",
@@ -185,8 +185,8 @@ test("reserved identifiers cannot address prototype properties", async (t) => {
   );
 });
 
-test("personal updates cannot drop inherited provenance", async (t) => {
-  const { request } = await fixture(t);
+test("personal updates cannot drop inherited provenance", async () => {
+  const { request } = await fixture();
   await request("alice", "push", {
     mutationId: "one",
     baseVersion: 0,
@@ -204,8 +204,8 @@ test("personal updates cannot drop inherited provenance", async (t) => {
   );
 });
 
-test("an unrelated private page cannot replace an existing shared page without lineage", async (t) => {
-  const { request } = await fixture(t);
+test("an unrelated private page cannot replace an existing shared page without lineage", async () => {
+  const { request } = await fixture();
   const unrelated = draft("unrelated");
   delete unrelated.upstream;
   await request("alice", "push", {
@@ -225,8 +225,8 @@ test("an unrelated private page cannot replace an existing shared page without l
   );
 });
 
-test("proposal viewing requires current scope and cannot leak to another author", async (t) => {
-  const { request } = await fixture(t);
+test("proposal viewing requires current scope and cannot leak to another author", async () => {
+  const { request } = await fixture();
   await request("alice", "push", {
     mutationId: "one",
     baseVersion: 0,

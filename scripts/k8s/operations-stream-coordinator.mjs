@@ -1,3 +1,4 @@
+import { schemaFingerprintSQL } from "./backup-schema.mjs";
 import { randomUUID, createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { link, unlink, open } from "node:fs/promises";
@@ -8,7 +9,7 @@ import {
   verifyArchive,
   discardVerifiedArchive,
 } from "./operations-stream.mjs";
-import { backupReferenceRows } from "./operations-storage-graph.mjs";
+import { backupReferenceRows,lockRetainedBackup,checkRetainedBackup,releaseBackupLocks } from "./operations-storage-graph.mjs";
 export async function coordinatedArchiveBackup({
   pool,
   target,
@@ -26,16 +27,20 @@ export async function coordinatedArchiveBackup({
     name = `knowledge-${id}.akh-backup`,
     partial = join(target.root, `.partial-${id}`),
     db = await pool.connect();
+  let retainedLock=false;
   let locked = false,
     verified;
   try {
     await db.query("SET lock_timeout='30s'");
+    retainedLock=await lockRetainedBackup(db);
     await db.query("SELECT pg_advisory_lock($1)", [MUTATION_GATE]);
+    const capturedAt = new Date().toISOString();
     locked = true;
     await db.query(
       "INSERT INTO operations_backups(id,target,key_id,status) VALUES($1,$2,$3,'running')",
       [id, target.root, keyId],
     );
+    if (retainedLock) await checkRetainedBackup(db,contentDirectory);
     const refs = await backupReferenceRows(db);
     if (refs.length > 100000) throw Error("MANIFEST_REFERENCE_BOUND");
     await createArchive({
@@ -49,6 +54,8 @@ export async function coordinatedArchiveBackup({
       maxStagingBytes,
       metadata: {
         backupId: id,
+        capturedAt,
+        schemaSha256: (await db.query("SELECT " + schemaFingerprintSQL + " AS hash")).rows[0].hash,
         coordination: "global-advisory-gate",
         database: (await db.query("SELECT current_database() AS name")).rows[0]
           .name,
@@ -94,8 +101,6 @@ export async function coordinatedArchiveBackup({
     throw e;
   } finally {
     if (verified) await discardVerifiedArchive(verified).catch(() => {});
-    if (locked)
-      await db.query("SELECT pg_advisory_unlock($1)", [MUTATION_GATE]);
-    db.release();
+    await releaseBackupLocks(db,locked ? MUTATION_GATE : undefined,retainedLock);
   }
 }

@@ -4,7 +4,7 @@
 
 ## 검증
 
-- [ ] 지원 Node 버전에서 `npm ci` 및 `npm run check`
+- [ ] 고정 Bun 버전에서 `bun install --frozen-lockfile` 및 `bun run check`
 - [ ] 관련 도메인/HTTP 회귀 테스트 추가 또는 변경 불필요 이유 명시
 - [ ] `docs/AGENT_HANDOFF.md`에 실제 검증 결과·남은 제약 기록
 - [ ] PR의 `Verify / check` 성공 확인

@@ -1,4 +1,5 @@
-import { expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { expect, test } from "bun:test";
 import { createServer } from "node:http";
 import * as oidc from "openid-client";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -93,10 +94,10 @@ test("HTTP and MCP ordinary ingest retain candidates and reviewer feedback throu
   );
   const modelBase = `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`,
     issuer = `http://127.0.0.1:${(idp.address() as { port: number }).port}`;
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-loopback");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "loopback-lineage");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-loopback");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "loopback-lineage");
   await approveLocalTransmissionFixture(
     f.pool,
     f.workspaceId,
@@ -326,6 +327,6 @@ test("HTTP and MCP ordinary ingest retain candidates and reviewer feedback throu
       ),
     );
     await f.pool.end();
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
   }
 }, 60000);

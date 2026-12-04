@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DocumentPropertiesService } from "../convenience/properties";
 import { WorkflowService } from "../workflows/service";
 import { KnowledgeService } from "../service";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { fixture, adoptFixture, page as seedPage } from "../test-support";
 import { authorizeActionDb, authorizeInTransaction } from "../access/index";
 import { RuntimeService } from "../runtime/knowledge";
@@ -42,6 +42,15 @@ async function setup() {
     runtime,
   };
 }
+test("authenticated search builds the corpus once, after the final live session check", async () => {
+  const f = await setup();
+  const revalidate = vi.fn(async () => {});
+  const view = vi.spyOn(f.runtime, "view");
+  await f.service.search({ ...f.reader, authorization: {...f.reader.authorization, revalidate} }, {query:"주제"});
+  expect(revalidate).toHaveBeenCalledTimes(2);
+  expect(view).toHaveBeenCalledTimes(1);
+  expect(view.mock.invocationCallOrder[0]).toBeGreaterThan(revalidate.mock.invocationCallOrder[1]);
+});
 test("thread listing uses the owner ordering index and stable tied-time cursors", async () => {
   const f = await setup();
   await f.pool.query(
@@ -1153,4 +1162,219 @@ test("title search omits denied current ancestors and does not count rendering a
  expect((await f.pool.query("SELECT * FROM workflow_activity WHERE workspace_id=$1",[f.workspaceId])).rows).toEqual([]);
  await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='page' AND resource_id='search-parent' AND principal_id='reader'",[f.workspaceId]);
  expect(await f.service.search(f.reader,{query:"주제",sort:"title"})).toMatchObject({items:[],nextCursor:null});
+});
+
+test("unassigned feedback has one claimant, requires a reason for dismissal and reports the decision", async () => {
+  const f = await setup();
+  const answer = await f.runtime.query(f.reader, "기존", "offline");
+  const report = await f.service.reportFeedback(f.reader, {
+    answerId: answer.id, version: 1, nonce: "unassigned", category: "incorrect", reason: "적용 조건 누락",
+  });
+  const target = { feedbackId: report.id, pageId: "topic", version: 1 };
+  expect((await f.service.feedback(f.ctx)).items).toMatchObject([{ id: report.id }]);
+  await expect(f.service.reports.act(f.reader, { ...target, action: "claim" })).rejects.toThrow();
+  const actors = [{ ...f.editor, authorization: f.ctx.authorization }, f.ctx];
+  const claims = await Promise.allSettled(actors.map(actor => f.service.reports.act(actor, { ...target, action: "claim" })));
+  expect(claims.filter(result => result.status === "fulfilled")).toHaveLength(1);
+  const winner = actors[claims.findIndex(result => result.status === "fulfilled")];
+  await expect(f.service.reports.act(winner, { ...target, action: "dismiss", reason: "  " })).rejects.toThrow();
+  await f.service.reports.act(winner, { ...target, action: "dismiss", reason: "현재 조건을 확인했습니다." });
+  expect((await f.service.feedback(f.reader)).items[0].work[0]).toMatchObject({
+    status: "dismissed", reason: "현재 조건을 확인했습니다.",
+  });
+});
+
+test("a linked proposal resolves only on actual publication and replay gives one reporter notification", async () => {
+  const f = await setup();
+  const editor = { ...f.editor, authorization: f.ctx.authorization };
+  const answer = await f.runtime.query(f.reader, "기존", "offline");
+  const report = await f.service.reportFeedback(f.reader, {
+    answerId: answer.id, version: 1, nonce: "correction", category: "incorrect", reason: "정정 요청",
+  });
+  const target = { feedbackId: report.id, pageId: "topic", version: 1 };
+  expect((await f.service.feedback(editor)).items).toMatchObject([{ id: report.id }]);
+  await f.service.reports.act(editor, { ...target, action: "claim" });
+  const batch = await f.runtime.core.propose(editor, [{
+    id: "topic", title: "주제", summary: "조건 정정", content: "수정된 내용", scope: "team", links: [], facts: [],
+    sourceIds: ["source-a"], baseVersion: 1,
+  }], ["source-a"]);
+  await f.service.reports.act(editor, { ...target, action: "link", batchId: batch.id });
+  expect((await f.service.feedback(f.reader)).items[0].work[0]).toMatchObject({ status: "proposed", publishedVersion: null });
+  const other = await f.service.reportFeedback(f.reader, {
+    answerId:answer.id,version:1,nonce:"other-report",category:"incorrect",reason:"별도 조건 확인",
+  });
+  await f.pool.query("UPDATE batches SET data=jsonb_set(data,'{status}',to_jsonb('conflict'::text)) WHERE workspace_id=$1 AND id=$2",[f.workspaceId,batch.id]);
+  expect((await f.service.feedback(editor)).items.find(i=>i.id===report.id)?.work[0].canDecide).toBe(true);
+  const replacement = await f.runtime.core.propose(editor,[{id:"topic",title:"주제",summary:"수정",content:"확인한 수정",scope:"team",links:[],facts:[],sourceIds:["source-a"],baseVersion:1}],["source-a"]);
+  await f.service.reports.act(editor,{...target,action:"link",batchId:replacement.id});
+  await f.runtime.core.approve(f.ctx, replacement.id, replacement.hash);
+  for (const key of ["publish", "redelivery"]) await f.runtime.core.publish(f.ctx, replacement.id, replacement.hash, key);
+  expect((await f.service.feedback(f.reader)).items.find(i => i.id === report.id)?.work[0]).toMatchObject({ status: "published", publishedVersion: 2 });
+  expect((await f.service.feedback(editor)).items.map(i=>i.id)).toContain(other.id);
+  await f.service.reports.act(editor,{...target,feedbackId:other.id,action:"claim"});
+  await f.service.reports.act(editor,{...target,feedbackId:other.id,action:"dismiss",reason:"이미 수정됨"});
+  expect((await f.pool.query("SELECT id FROM workflow_notifications WHERE workspace_id=$1 AND principal_id='reader' AND kind='feedback-published'", [f.workspaceId])).rows).toHaveLength(1);
+  await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND principal_id='reader' AND kind='source'", [f.workspaceId]);
+  expect((await f.service.feedback(f.reader)).items).toEqual([]);
+});
+
+test("team requests send only confirmed text and answer an authorized requester with the published version", async () => {
+  const f = await setup();
+  const { handleQuestionRoute } = await import("./http");
+  async function route(ctx: typeof f.reader, path: string, body?: unknown) {
+    let reply: any;
+    const handled = await handleQuestionRoute(
+      {
+        ctx,
+        path: "/api/v1/questions/" + path,
+        method: body === undefined ? "GET" : "POST",
+        body,
+        send: (_code, data) => {
+          reply = data;
+        },
+      },
+      f.service,
+    );
+    expect(handled).toBe(true);
+    return reply;
+  }
+  const { namespace_id: teamId } = (
+    await f.pool.query(
+      "SELECT namespace_id FROM access_spaces WHERE workspace_id=$1",
+      [f.workspaceId],
+    )
+  ).rows[0];
+  const input = {
+    targetSpaceId: f.workspaceId,
+    teamId,
+    message: "인수 인계 절차 문서를 요청합니다.",
+    confirmed: true,
+    nonce: "request-1",
+  };
+  const request = await route(f.reader, "document-requests", input);
+  expect((await route(f.reader, "document-requests", input)).id).toBe(
+    request.id,
+  );
+  await expect(
+    route(f.reader, "document-requests", { ...input, query: "개인 검색어" }),
+  ).rejects.toThrow();
+  await expect(
+    route(f.reader, "document-requests", { ...input, confirmed: false }),
+  ).rejects.toThrow();
+  await expect(
+    route(f.reader, "document-requests", { ...input, teamId: "another-team" }),
+  ).rejects.toThrow();
+  expect((await route(f.ctx, "document-requests")).items).toMatchObject([
+    { id: request.id, message: input.message, status: "pending" },
+  ]);
+  const answer = { id: request.id, pageId: "topic", version: 1 };
+  await expect(
+    route(f.reader, "document-requests/answer", answer),
+  ).rejects.toThrow();
+  await route(f.ctx, "document-requests/answer", answer);
+  await route(f.ctx, "document-requests/answer", answer);
+  expect((await route(f.reader, "document-requests")).items[0]).toMatchObject({
+    status: "answered",
+    answer: { pageId: "topic", version: 1 },
+  });
+  expect(
+    (
+      await f.pool.query(
+        "SELECT count(*) FROM workflow_notifications WHERE workspace_id=$1 AND principal_id='reader' AND kind='document-request-answered'",
+        [f.workspaceId],
+      )
+    ).rows[0].count,
+  ).toBe("1");
+  const notices = await f.pool.query(
+    "SELECT id FROM workflow_notifications WHERE workspace_id=$1 AND principal_id='reader' AND kind='document-request-answered'",
+    [f.workspaceId],
+  );
+  const { handleWorkflowRoute } = await import("../workflows/http");
+  const workflows = new WorkflowService(
+    f.pool,
+    f.runtime,
+    authorizeInTransaction,
+  );
+  let legacy: any;
+  const legacyRoute = (method: string, path: string) =>
+    handleWorkflowRoute(
+      {
+        ctx: f.reader,
+        method,
+        path: "/api/v1/workflows/notifications" + path,
+        body: {},
+        send: (_status, data) => {
+          legacy = data;
+        },
+      },
+      workflows,
+    );
+  await legacyRoute("GET", "");
+  expect(legacy.items.map((n: { id: string }) => n.id)).not.toContain(
+    notices.rows[0].id,
+  );
+  await expect(
+    legacyRoute("POST", "/" + notices.rows[0].id + "/read"),
+  ).rejects.toThrow("NOT_FOUND");
+  await f.pool.query(
+    "DELETE FROM resource_readers WHERE workspace_id=$1 AND principal_id='reader' AND kind='source'",
+    [f.workspaceId],
+  );
+  expect(
+    (await route(f.reader, "document-requests")).items[0].answer,
+  ).toBeNull();
+});
+
+test("a request from another space carries no origin metadata and a private document cannot answer it", async () => {
+  const f = await setup();
+  const target = await fixture();
+  pools.push(target.pool);
+  await adoptFixture(target.pool, target.workspaceId);
+  const teamId = (
+    await target.pool.query(
+      "SELECT namespace_id FROM access_spaces WHERE workspace_id=$1",
+      [target.workspaceId],
+    )
+  ).rows[0].namespace_id;
+  const request = await f.service.documentRequests.create(f.reader, {
+    targetSpaceId: target.workspaceId,
+    teamId,
+    nonce: "cross",
+    message: "공유할 주제",
+    confirmed: true,
+  });
+  const targetCtx = { ...f.ctx, workspaceId: target.workspaceId };
+  const team = await f.service.documentRequests.list(targetCtx);
+  expect(team.items).toMatchObject([
+    { id: request.id, message: "공유할 주제" },
+  ]);
+  expect(JSON.stringify(team)).not.toContain(f.workspaceId);
+  expect((await f.service.documentRequests.list(f.ctx)).items).toEqual([]);
+  await target.pool.query(
+    "DELETE FROM resource_readers WHERE workspace_id=$1 AND resource_id='source-a' AND principal_id='reader'",
+    [target.workspaceId],
+  );
+  await expect(
+    f.service.documentRequests.answer(targetCtx, {
+      id: request.id,
+      pageId: "topic",
+      version: 1,
+    }),
+  ).rejects.toThrow("NOT_FOUND");
+  expect(
+    (await f.service.documentRequests.list(targetCtx)).items[0],
+  ).toMatchObject({ status: "pending", answer: null });
+  await target.pool.query(
+    "UPDATE access_team_members SET active=false WHERE team_id=$1 AND principal_id='reader'",
+    [teamId],
+  );
+  await expect(
+    f.service.documentRequests.create(f.reader, {
+      targetSpaceId: target.workspaceId,
+      teamId,
+      nonce: "after-removal",
+      message: "공유할 주제",
+      confirmed: true,
+    }),
+  ).rejects.toThrow();
 });

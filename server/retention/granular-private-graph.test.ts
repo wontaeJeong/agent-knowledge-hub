@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import type { PoolClient } from "pg";
 import { browserIdentity } from "../jobs/fixtures/session";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { runTestPgTool } from "../operations/test-pg-tools";
@@ -461,11 +461,17 @@ test("historical canonical link binds attachment eligibility and invalidates an 
   });
   const approval = { planId: plan.id, previewHash: before.hash };
   await f.service.reviewPruning(f.ctx, { ...approval, decision: "approve" });
+  const receiptId = randomUUID();
+  await f.pool.query(
+    "INSERT INTO content_retention_receipts(workspace_id,id,preview_hash,policy_revision,status,actor,details) VALUES($1,$2,$3,0,'blocked','fixture-owner',$4)",
+    [f.workspaceId, receiptId, before.hash, {selection:[attachment], reasons:["LEGAL_HOLD"]}],
+  );
   await f.hold();
   expect((await f.preview()).records[0]).toMatchObject({
     eligible: false,
     reasons: expect.arrayContaining(["LEGAL_HOLD"]),
   });
+  expect((await f.service.receipts(f.ctx)).items.some(r => r.id === receiptId)).toBe(true);
   await expect(f.service.executePruning(f.actor, approval)).rejects.toThrow(
     "RETENTION_PREVIEW_STALE",
   );
@@ -522,11 +528,15 @@ test.each([
   async ({ malformed }) => {
     const f = await linkedPages();
     await f.version(2, { linkReferences: malformed });
-    expect((await f.preview()).records[0]).toMatchObject({
-      eligible: false,
-      reasons: expect.arrayContaining(["UNKNOWN_REFERENCE"]),
-      retainedBy: [],
-    });
+    const selection = [attachment], receiptId = randomUUID();
+    await f.pool.query(
+      "INSERT INTO content_retention_receipts(workspace_id,id,preview_hash,policy_revision,status,actor,details) VALUES($1,$2,$3,0,'blocked','fixture-owner',$4)",
+      [f.workspaceId, receiptId, "c".repeat(64), {selection, reasons:["UNKNOWN_REFERENCE"]}],
+    );
+    for (const principal of [f.actor, f.ctx]) {
+      await expect(f.service.previewPruning(principal,{selection})).rejects.toThrow("NOT_FOUND");
+      expect((await f.service.receipts(principal)).items.some(r => r.id === receiptId)).toBe(false);
+    }
   },
 );
 
@@ -777,3 +787,87 @@ test.each([
     }
   },
 );
+
+test.each(["legacy-page-link", "manual-source-provenance"] as const)(
+  "retired attachment binds and preserves a held %s origin",
+  async (kind) => {
+    const f = await linkedPages();
+    if (kind === "legacy-page-link") {
+      await f.pool.query(
+        "UPDATE pages SET data=data || $2::jsonb WHERE workspace_id=$1 AND id='topic'",
+        [f.workspaceId, { links: ["destination"] }],
+      );
+    } else {
+      await f.pool.query("INSERT INTO resources VALUES($1,'source','manual')", [
+        f.workspaceId,
+      ]);
+      await f.pool.query(
+        "INSERT INTO sources(workspace_id,id,data) VALUES($1,'manual',$2)",
+        [
+          f.workspaceId,
+          {
+            ...source,
+            id: "manual",
+            manualProvenance: {
+              sourceIds: ["source-a"],
+              pageIds: ["destination"],
+            },
+          },
+        ],
+      );
+      await f.pool.query(
+        "INSERT INTO resource_readers VALUES($1,'source','manual','fixture-owner'),($1,'source','manual','reviewer')",
+        [f.workspaceId],
+      );
+      await f.version(2, { sourceIds: ["manual"] });
+    }
+    const proposed = await f.preview();
+    expect(proposed.records[0].eligible).toBe(true);
+    expect(proposed.records[0].lineage).toContainEqual({
+      kind: "page",
+      id: "destination",
+    });
+    const plan = await f.service.planPruning(f.actor, {
+      selection: [attachment],
+      previewHash: proposed.hash,
+      policyRevision: proposed.policyRevision,
+    });
+    const approval = { planId: plan.id, previewHash: proposed.hash };
+    await f.service.reviewPruning(f.ctx, { ...approval, decision: "approve" });
+    await f.service.executePruning(f.actor, approval);
+    await f.hold();
+    const { retiredAttachmentRetainsHash } = await import("./legal-holds");
+    const db = await f.pool.connect();
+    try {
+      expect(
+        await retiredAttachmentRetainsHash(
+          db,
+          proposed.records[0].contentHash!,
+        ),
+      ).toBe(true);
+    } finally {
+      db.release();
+    }
+  },
+);
+
+test("canonical ancestry rejects cycles and more than 1000 distinct resources", async () => {
+  const { canonicalGraph } = await import("./canonical-lineage");
+  const rows = Array.from({ length: 1001 }, (_, n) => ({
+    table: "sources",
+    locator: String(n),
+    data: {
+      id: String(n),
+      data: {
+        manualProvenance: { sourceIds: n ? [String(n - 1)] : [], pageIds: [] },
+      },
+    },
+  }));
+  const graph = canonicalGraph(rows);
+  expect(graph.closure([{ kind: "source", id: "999" }])).toHaveLength(1000);
+  expect(graph.closure([{ kind: "source", id: "1000" }])).toBeUndefined();
+  rows[0].data.data.manualProvenance.sourceIds.push("2");
+  expect(
+    canonicalGraph(rows).closure([{ kind: "source", id: "2" }]),
+  ).toBeUndefined();
+});

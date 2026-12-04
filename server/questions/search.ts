@@ -1,3 +1,4 @@
+import { hiddenResource, visibleReplacementTarget } from "../workflows/replacement";
 import { canonicalEnvironment } from "../../src/domain/document-properties";
 import { indexedContentMatches } from "../search/query";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -115,13 +116,23 @@ export class ScopedSearch {
       throw Error("STALE_CURSOR");
     }
   }
+  private async authorizeSearch(db: PoolClient, ctx: Context) {
+    await membership(db, ctx);
+    await ctx.authorization?.assertSession(db);
+    await authorizeActionDb(db, ctx, "knowledge.read");
+    await this.options.authorize(db, ctx, "knowledge.read");
+  }
   async search(ctx: Context, raw: unknown = {}, legacyOffset = 0) {
     await ctx.authorization?.revalidate();
-    const result = await transaction(this.pool, ctx.workspaceId, (db) =>
+    const read = () => transaction(this.pool, ctx.workspaceId, (db) =>
       this.searchDb(db, ctx, raw, legacyOffset),
     );
-    await ctx.authorization?.revalidate();
-    return result;
+    if (ctx.authorization) {
+      await transaction(this.pool, ctx.workspaceId, (db) => this.authorizeSearch(db, ctx));
+      await ctx.authorization.revalidate();
+    }
+    // Rank, redact and paginate against the ACLs in force after the live identity check.
+    return read();
   }
   /** Trusted composition inside a host-owned transaction; same checks and filters as public search. */
   async searchDb(
@@ -135,10 +146,7 @@ export class ScopedSearch {
     const filters = searchFilters.parse(raw);
     const foldedQuery = filters.query.toLocaleLowerCase();
     const { cursor, ...query } = filters;
-    await membership(db, ctx);
-    await ctx.authorization?.assertSession(db);
-    await authorizeActionDb(db, ctx, "knowledge.read");
-    await this.options.authorize(db, ctx, "knowledge.read");
+    await this.authorizeSearch(db, ctx);
     const { state } = await this.options.runtime.view(db, ctx);
     const scope = fingerprint({
       workspace: ctx.workspaceId,
@@ -215,38 +223,43 @@ export class ScopedSearch {
           if (!Number.isFinite(Date.parse(version.at))) continue;
           const at = new Date(version.at).toISOString();
           if (at > asof) continue;
-          await this.historyAccess(db, ctx, state, page, version);
           const stored = snapshots.find(
             (s) => s.page_id === page.id && s.number === version.number,
           );
-          if (filters.historical && stored) {
-            if (
-              fingerprint(stored.snapshot) !== stored.snapshot_hash ||
-              stored.snapshot.bodyHash !== fingerprint(version.content)
-            )
-              throw Error("STALE_VERSION");
-            const root = await captureEnvelope(
-              db,
-              ctx,
-              state,
-              [
-                page.id,
-                ...Object.keys(stored.snapshot.versions ?? {}),
-                ...(stored.snapshot.relations ?? []),
-                ...(stored.snapshot.parentId ? [stored.snapshot.parentId] : []),
-              ],
-              (stored.snapshot.sources ?? []).map((s: { id: string }) => s.id),
-            );
-            for (const p of root.pageIds)
-              await this.options.authorize(db, ctx, "knowledge.read", {
-                kind: "page",
-                id: p,
-              });
-            for (const s of root.sourceIds)
-              await this.options.authorize(db, ctx, "knowledge.read", {
-                kind: "source",
-                id: s,
-              });
+          try {
+            await this.historyAccess(db, ctx, state, page, version);
+            if (filters.historical && stored) {
+              if (
+                fingerprint(stored.snapshot) !== stored.snapshot_hash ||
+                stored.snapshot.bodyHash !== fingerprint(version.content)
+              )
+                throw Error("STALE_VERSION");
+              const root = await captureEnvelope(
+                db,
+                ctx,
+                state,
+                [
+                  page.id,
+                  ...Object.keys(stored.snapshot.versions ?? {}),
+                  ...(stored.snapshot.relations ?? []),
+                  ...(stored.snapshot.parentId ? [stored.snapshot.parentId] : []),
+                ],
+                (stored.snapshot.sources ?? []).map((s: { id: string }) => s.id),
+              );
+              for (const p of root.pageIds)
+                await this.options.authorize(db, ctx, "knowledge.read", {
+                  kind: "page",
+                  id: p,
+                });
+              for (const s of root.sourceIds)
+                await this.options.authorize(db, ctx, "knowledge.read", {
+                  kind: "source",
+                  id: s,
+                });
+            }
+          } catch (error) {
+            if (!hiddenResource(error)) throw error;
+            continue;
           }
           const snapshot = stored?.snapshot;
           const historicalMetadata: SearchMetadata | null = snapshot
@@ -268,7 +281,7 @@ export class ScopedSearch {
                 businessOwner: snapshot.businessOwner,
               }
             : null;
-          const metadata = filters.historical
+          let metadata = filters.historical
             ? ((await this.options.versionMetadata?.(
                 db,
                 ctx,
@@ -280,6 +293,14 @@ export class ScopedSearch {
                 flags.find((f) => f.page_id === page.id),
                 owners.find((o) => o.page_id === page.id),
               );
+          if (metadata?.replacementId) {
+            const target = await visibleReplacementTarget(db, ctx.workspaceId, page.id, metadata.replacementId, async id => {
+              const candidate = state.pages.find(item => item.id === id);
+              if (candidate) await this.historyAccess(db, ctx, state, candidate, current(candidate));
+              return candidate;
+            });
+            if (!target) metadata = {...metadata, replacementId:null};
+          }
           if (
             filters.query &&
             !(
@@ -354,11 +375,7 @@ export class ScopedSearch {
           });
         }
       } catch (e) {
-        if (!(
-          e instanceof Error &&
-          ["NOT_FOUND", "FORBIDDEN", "STALE_VERSION"].includes(e.message)
-        ))
-          throw e;
+        if (!hiddenResource(e)) throw e;
       }
     }
     const itemKey = (item: Item) => key(item, foldedQuery, filters.sort);

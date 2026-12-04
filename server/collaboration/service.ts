@@ -1,3 +1,5 @@
+import { correctionInboxItem } from "../workflows/outcome-corrections";
+import { VersionService } from "../workflows/versions/service";
 import { InboxService, type InboxContent } from "./inbox";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -596,6 +598,7 @@ export class CollaborationService {
       >();
     const fingerprints: unknown[] = [];
     for (const n of events) {
+      if (n.kind.startsWith("feedback-") || n.kind==="document-request-answered" || n.kind==="outcome-correction") continue; // Personal inbox only.
       try {
         if (n.data.eventId) {
           if (
@@ -777,6 +780,45 @@ export class CollaborationService {
     ctx: Context,
     row: Row,
   ): Promise<InboxContent | null> {
+    if(row.kind==="outcome-correction"){
+      const item=await correctionInboxItem(new VersionService(this.pool,this.hooks.authorize),db,ctx,row.data.receiptId);
+      if(!item)return null;
+      return {type:"outcome-correction",title:"업무에서 사용한 문서가 정정되었습니다.",target:{kind:"outcome-corrections"},actionState:item.status,authorizationHash:fingerprint(item)};
+    }
+    if(row.kind==="document-request-answered"){
+      const record=(await db.query(`SELECT e.data FROM workflow_events e JOIN access_spaces s ON s.workspace_id=e.workspace_id AND s.active AND s.namespace_id=e.data->>'teamId'
+        JOIN access_team_members m ON m.team_id=s.namespace_id AND m.active AND m.principal_id=e.principal_id
+        WHERE e.workspace_id=$1 AND e.principal_id=$2 AND e.id=$3 AND e.kind='document-request.created'`,[ctx.workspaceId,ctx.principalId,row.data.requestId])).rows[0];
+      const answer=record?.data.answer;
+      if(!answer || answer.pageId!==row.page_id || answer.version!==row.version)return null;
+      let target:InboxContent["target"]={kind:"document-requests"};
+      try{await new VersionService(this.pool,this.hooks.authorize).versionDb(db,ctx,answer.pageId,answer.version);target={kind:"document",...answer};}
+      catch(e){if(!(e instanceof Error && ["NOT_FOUND","FORBIDDEN","STALE_VERSION"].includes(e.message)))throw e;}
+      return {authorizationHash:fingerprint(target),type:"document-request-answered",title:"요청한 주제에 문서 답변이 도착했습니다.",target,actionState:"answered"};
+    }
+    if (row.kind.startsWith("feedback-")) {
+      const result = (await db.query(`SELECT w.batch_id,w.reason,(p.result->'versions'->>w.page_id)::integer AS published
+        FROM question_feedback f JOIN question_feedback_work w ON w.workspace_id=f.workspace_id AND w.feedback_id=f.id
+        LEFT JOIN publications p ON p.workspace_id=w.workspace_id AND p.batch_id=w.batch_id
+        WHERE f.workspace_id=$1 AND f.id=$2 AND f.principal_id=$3 AND w.page_id=$4
+        AND (CASE WHEN $5='feedback-published' THEN (p.result->'versions'->>w.page_id)::integer ELSE w.page_version END)=$6`,
+        [ctx.workspaceId,row.data.feedbackId,ctx.principalId,row.page_id,row.kind,row.version])).rows[0];
+      if (!result) return null;
+      const title = row.kind === "feedback-published" && result.published ? "신고한 답변의 수정 버전이 발행되었습니다."
+        : row.kind === "feedback-dismissed" && result.reason ? "답변 오류 신고가 기각되었습니다."
+        : row.kind === "feedback-proposed" && result.batch_id ? "답변 오류 신고에 수정 제안이 연결되었습니다." : null;
+      if (!title) return null;
+      let target: InboxContent["target"] = {kind:"feedback"};
+      if (row.kind === "feedback-published") {
+        try {
+          await new VersionService(this.pool, this.hooks.authorize).versionDb(db,ctx,row.page_id,row.version);
+          target = {kind:"document",pageId:row.page_id,version:row.version};
+        } catch (e) {
+          if (!(e instanceof Error && ["FORBIDDEN","NOT_FOUND","STALE_VERSION"].includes(e.message))) throw e;
+        }
+      }
+      return {type:"feedback-result",title,target,actionState:row.kind,authorizationHash:fingerprint([title,target])};
+    }
     const p = preferences(
       (await this.prefRow(db, ctx.workspaceId, ctx.principalId))?.data ?? {},
     );

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { localOperationalSecrets,localModelPolicyRegistry } from "./local-secrets.mjs";
 test('local registry approves only a configured destination and synthetic classification, never individual raw sources',()=>{

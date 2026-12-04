@@ -49,12 +49,15 @@ export function migrationJob(deployment, name) {
               name: "migrate",
               image: app.image,
               imagePullPolicy: app.imagePullPolicy ?? "IfNotPresent",
-              command: ["npm", "run", "migrate:server"],
+              command: ["bun", "run", "migrate:server"],
               env: [
                 {
                   name: "DATABASE_URL",
                   valueFrom: {
-                    secretKeyRef: { name: secret, key: "DATABASE_URL" },
+                    secretKeyRef: {
+                      name: deployment.metadata?.namespace === "agent-knowledge-hub-local" ? secret : "knowledge-migration-secret",
+                      key: "DATABASE_URL",
+                    },
                   },
                 },
                 {

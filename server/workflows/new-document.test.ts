@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, expect, test } from "vitest";
+import { beforeEach, afterEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { fixture, adoptFixture } from "../test-support";
 import { authorizeInTransaction, AccessService } from "../access";

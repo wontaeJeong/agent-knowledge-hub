@@ -1,7 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import OperationalApp from "../App";
 import type { Identity } from "../api";
 import * as navigation from "./Navigation";
@@ -9,7 +10,7 @@ let root: ReturnType<typeof createRoot> | undefined;
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   vi.restoreAllMocks();
   sessionStorage.clear();
   document.body.innerHTML = "";
@@ -70,14 +71,15 @@ async function mount(
   authenticated = true,
   currentIdentity: () => Identity = () => person,
   preview = false,
+  documentDetail?: unknown,
 ) {
   window.history.replaceState(null, "", href);
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
     setTimeout(() => fn(0), 0),
   );
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-  vi.stubGlobal("fetch", async (url: string, options?: RequestInit) => {
+  stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubGlobal("fetch", async (url: string, options?: RequestInit) => {
     const path = String(url).split("/api/v1")[1];
     if (path === "/me" && !authenticated)
       return new Response(JSON.stringify({ code: "UNAUTHENTICATED" }), {
@@ -89,7 +91,7 @@ async function mount(
         : path === "/model"
           ? { configured: false, model: null }
           : path?.startsWith("/workflows/pages/") && !path.endsWith("/comments")
-            ? new Response(JSON.stringify({ code: "NOT_FOUND" }), {
+            ? documentDetail ?? new Response(JSON.stringify({ code: "NOT_FOUND" }), {
                 status: 404,
               })
             : data(path, options);
@@ -303,7 +305,7 @@ test("navigation respects a cancelled unsaved-input departure event", async () =
 
 test("unsaved document navigation can be cancelled and guard releases after input is saved", async () => {
   expect(navigation.NavigationProtection).toBeTypeOf("function");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const container = document.createElement("div");
   document.body.append(container);
@@ -391,12 +393,12 @@ test("Back and Forward bind colliding task IDs to the restored API space and fen
     "",
     "/?app=1&space=one&section=tasks&targetKind=job&targetId=collision",
   );
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
     setTimeout(() => fn(0), 0),
   );
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
-  vi.stubGlobal("confirm", () => true);
+  stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubGlobal("confirm", () => true);
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   let releaseOld!: (response: Response) => void;
   let pendingOld = true;
@@ -415,7 +417,7 @@ test("Back and Forward bind colliding task IDs to the restored API space and fen
     result: {},
     heartbeatAt: null,
   });
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+  stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = String(url).split("/api/v1")[1];
     const space = new Headers(init.headers).get("X-Space-Id")!;
     if (path === "/jobs-v2/collision") {
@@ -602,11 +604,11 @@ test("a share URL produced by AccessPanel survives unauthenticated login return 
 
 test("preview menu URL and cancelled history restoration remain preview when reopened", async () => {
   window.history.replaceState(null, "", "/?preview=1#overview");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) =>
     setTimeout(() => fn(0), 0),
   );
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubGlobal("cancelAnimationFrame", clearTimeout);
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const container = document.createElement("div");
   document.body.append(container);
@@ -789,3 +791,92 @@ test("clearing a denied quick-search handoff keeps the error and issues no empty
  expect(container.querySelector<HTMLInputElement>('.saved-view-form input')?.value).toBe("");
  expect(container.querySelector(".saved-view-form [role=alert]")).toBeNull();
 });
+
+test.each(["document=guide&version=2", "section=search", "document=guide"])(
+  "isolates %s from unrelated console services and retries the space switcher",
+  async route => {
+    let spacesAvailable = false;
+    let denied = false;
+    const calls: string[] = [];
+    const host = await mount("/?app=1&space=team&" + route, path => {
+      calls.push(path);
+      if (path === "/spaces") return spacesAvailable
+        ? {items: [{id:"team", namespaceSlug:"test", slug:"guide", role:"Read"}]}
+        : Response.json({code:"UNAVAILABLE"}, {status:503});
+      if (path === "/jobs-v2") return Response.json({code:"UNAVAILABLE"}, {status:503});
+      if (path.startsWith("/versions/pages/guide/2")) return denied
+        ? Response.json({code:"NOT_FOUND"}, {status:404})
+        : {pageId:"guide", number:2, content:"고정된 합성 본문", at:"2026-12-01", metadata:{known:true,snapshot:{title:"고정 문서"}}};
+      if (path === "/questions/search") return {items:[{pageId:"guide", title:"검색된 문서 제목", version:2,
+        content:"찾은 내용", metadataStatus:"known", unknownMetadataKeys:[], metadata:{}, at:"2026-12-01", historical:false}], nextCursor:null, asof:"2026-12-02"};
+      return {items:[]};
+    }, true, () => person, false, {page:{id:"guide", title:"현재 문서 제목", versions:[{number:2, content:"현재 문서 본문", sourceIds:[]}]},
+      settings:{revision:1,state:"active",parent_id:null,data:{}}});
+    expect(calls).not.toContain("/jobs-v2");
+    expect(calls).not.toContain("/changesets");
+    if (route.includes("version")) {
+      expect(host.textContent).toContain("고정된 합성 본문");
+      await act(async () => { denied = true; window.dispatchEvent(new Event("focus")); });
+      expect(host.textContent).not.toContain("고정된 합성 본문");
+    } else if (route === "section=search") {
+      const form = host.querySelector<HTMLInputElement>('[data-search-field="query"]')!.form!;
+      await act(async () => form.dispatchEvent(new Event("submit", { bubbles:true, cancelable:true })));
+      expect(host.textContent).toContain("검색된 문서 제목");
+    } else {
+      expect(host.textContent).toContain("현재 문서 본문");
+    }
+    const retry = [...host.querySelectorAll("button")].find(b => b.textContent === "공간 목록 다시 시도");
+    expect(retry).toBeDefined();
+    spacesAvailable = true;
+    await act(async () => retry!.click());
+    expect(host.textContent).toContain("@test/guide");
+    expect(calls.filter(p => p === "/spaces")).toHaveLength(2);
+  },
+);
+
+
+test("published document list remains searchable when job services fail", async () => {
+  const calls: string[] = [];
+  const host = await mount("/?app=1&space=team#knowledge", path => {
+    calls.push(path);
+    if (path === "/jobs-v2") return Response.json({code:"UNAVAILABLE"}, {status:503});
+    if (path === "/pages") return {items:[{id:"guide", title:"발행 목록 문서", summary:"", version:1, content:"", category:"기술",scope:"team"}]};
+    return {items:[]};
+  });
+  expect(host.textContent).toContain("발행 목록 문서");
+  expect(calls).not.toContain("/jobs-v2");
+});
+
+test.each(["team", "personal"] as const)(
+  "the %s task route only fetches team document requests when opened",
+  async namespaceKind => {
+    const calls: string[] = [];
+    const host = await mount("/?app=1&space=team&section=tasks", path => {
+      calls.push(path);
+      if (path === "/convenience/home") {
+        return Response.json({ code: "UNAVAILABLE" }, { status: 503 });
+      }
+      if (path === "/questions/document-requests") return {
+        items: [{
+          id: "request", message: "공유한 요청", status: "answered",
+          canAnswer: false, answer: { pageId: "guide", version: 2 },
+        }],
+        nextCursor: null,
+      };
+      return { items: [] };
+    }, true, () => ({ ...person, space: { id: "team", namespaceKind, owner: false } }));
+
+    const open = [...host.querySelectorAll("button")].find(button => button.textContent === "문서 요청 조회");
+    expect(calls).not.toContain("/questions/document-requests");
+    if (namespaceKind === "team") {
+      expect(open).toBeDefined();
+      await act(async () => open!.click());
+      const answer = [...host.querySelectorAll("a")].find(link => link.textContent === "답변 문서 v2 열기");
+      expect(answer?.getAttribute("href")).toBe("/?app=1&space=team&document=guide&version=2");
+      expect(calls.filter(path => path === "/questions/document-requests")).toHaveLength(1);
+    } else {
+      expect(open).toBeUndefined();
+    }
+    for (const unrelated of ["/pages", "/jobs-v2", "/changesets"]) expect(calls).not.toContain(unrelated);
+  },
+);

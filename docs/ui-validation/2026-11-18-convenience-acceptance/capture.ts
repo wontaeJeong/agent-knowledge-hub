@@ -110,7 +110,7 @@ try {
   }
   const setup = await promisify(execFile)(
     process.execPath,
-    ["--import", "tsx", join(root, "capture-seed.ts")],
+    [join(root, "capture-seed.ts")],
     {
       env: { ...process.env, TEST_DATABASE_URL: base.href },
       timeout: 60000,
@@ -207,7 +207,10 @@ try {
       res.writeHead(404).end();
     }
   });
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({
+    headless: true,
+    channel: process.env.PLAYWRIGHT_CHANNEL,
+  });
   async function actor(id: string) {
     const raw = randomUUID(),
       csrf = randomUUID(),

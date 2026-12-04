@@ -1,4 +1,5 @@
-import { expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { expect, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import * as oidc from "openid-client";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -71,10 +72,10 @@ test("native authenticated scoped queries reach exact provider prompts and both 
       res.end(JSON.stringify({ sub: "editor", groups: ["writers"] }));
     }),
   );
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", provider + "/v1");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-scope");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "scope-local");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", provider + "/v1");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic-scope");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "scope-local");
   await approveLocalTransmissionFixture(
     f.pool,
     f.workspaceId,
@@ -432,7 +433,7 @@ test("native authenticated scoped queries reach exact provider prompts and both 
       servers.map((s) => new Promise<void>((r) => s.close(() => r()))),
     );
     await f.pool.end();
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
   }
 }, 60000);
 

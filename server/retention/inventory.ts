@@ -14,6 +14,7 @@ const productTables = new Set([
   "workflow_access_requests","workflow_activity","workflow_comments","workflow_document_state","workflow_draft_disclosures","workflow_draft_recovery_grants","workflow_draft_revision_history","workflow_draft_save_mutations","workflow_drafts","workflow_events","workflow_notifications","workflow_preferences","workflow_source_state","workflow_subscriptions","workflow_templates",
   "runtime_answers","runtime_execution_grants","runtime_jobs","runtime_lints","runtime_request_traces",
   "agent_api_keys","agent_device_clients","agent_device_grants","agent_key_audit","agent_key_requests","agent_outcomes","agent_personal_pages","agent_personal_revisions","agent_requests","agent_review_signals",
+  "refinement_authority_policies","refinement_authority_sources",
   "refinement_claims","refinement_evidence","refinement_outcomes","refinement_requests","refinement_reviews",
   "durable_jobs","durable_job_outbox","durable_model_calls","durable_schedules","durable_schedule_versions","durable_schedule_runs",
   "storage_imports","storage_import_sources","storage_import_effects","storage_snapshots","storage_attachment_links","storage_attachment_slots","storage_attachment_versions","storage_blobs",
@@ -37,11 +38,13 @@ export function contains(value: unknown, target: string): boolean {
  * without materializing them in the service or exposing them in a receipt. */
 function privateProjection(table:string):string | undefined {
   if(isPersonalViewTable(table))return savedViewProjection;
+  if(table === "refinement_authority_policies" || table === "refinement_authority_sources")
+    return `(to_jsonb(t)-'domain'-'exception_rule') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if(table === "workflow_bulk_requests" || table === "workflow_bulk_items") return `(to_jsonb(t)-'reason'-'patch'-'result'-'session_id'-'token_hash') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "batches") return `(to_jsonb(t)-'data') || jsonb_build_object('sourceIds',(SELECT jsonb_agg(s->'id') FROM jsonb_array_elements(t.data->'snapshots') s),'pageIds',(SELECT jsonb_agg(u->'id') FROM jsonb_array_elements(t.data->'updates') u),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "scheduled_publications") return `(to_jsonb(t)-'session_id'-'request_key'-'result') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "collaboration_subscriptions") return `(to_jsonb(t)-'target') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
-  if (table === "versions") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('at',t.data->'at','sourceIds',t.data->'sourceIds','pageIds',t.data->'pageIds','provenance',jsonb_build_object('pageIds',t.data->'provenance'->'pageIds','sourceIds',t.data->'provenance'->'sourceIds'),'dependencyVersions',t.data->'dependencyVersions','linkReferences',CASE
+  if (table === "versions") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('at',t.data->'at','sourceIds',t.data->'sourceIds','pageIds',t.data->'pageIds','provenance',CASE WHEN NOT (t.data ? 'provenance') OR t.data->'provenance'='null'::jsonb THEN NULL WHEN jsonb_typeof(t.data->'provenance')='object' THEN jsonb_build_object('pageIds',t.data->'provenance'->'pageIds','sourceIds',t.data->'provenance'->'sourceIds') ELSE 'false'::jsonb END,'dependencyVersions',t.data->'dependencyVersions','linkReferences',CASE
       WHEN NOT (t.data ? 'linkReferences') THEN NULL
       WHEN jsonb_typeof(t.data->'linkReferences') <> 'array' THEN 'false'::jsonb
       ELSE (SELECT coalesce(jsonb_agg(jsonb_build_object('targetPageId', CASE
@@ -70,7 +73,7 @@ function privateProjection(table:string):string | undefined {
   return undefined;
 }
 export function unknownPrivateReference(row: {table:string;data:Record<string,unknown>}) {
-  if (row.table === "personal_saved_views")return true;
+  if (row.table === "personal_saved_views" || row.table === "refinement_authority_policies")return true;
   if (row.table === "durable_jobs") return row.data.kind !== "retention";
   if (row.table === "durable_job_outbox") return row.data.job_kind !== "retention";
   return ["runtime_answers","runtime_lints","batches","requests","publications","storage_imports","storage_import_effects","workflow_comments","workflow_notifications","workflow_preferences","workflow_templates","workflow_events","workflow_document_state","workflow_source_state","refinement_evidence","refinement_claims","refinement_outcomes","refinement_requests","refinement_reviews","version_metadata","version_metadata_events","version_restore_previews","version_restore_plans","versions_decisions","governance_events","governance_handoffs","collaboration_digest_plans","policy_events","policy_private_import_sources","model_source_policies","agent_api_keys","agent_device_clients","agent_device_grants","agent_key_audit","agent_key_requests","model_usage_events","workflow_access_requests","identity_emergencies"].includes(row.table);
@@ -91,7 +94,7 @@ export async function inventory(
   // configuration/index-maintenance metadata, never product content or resource lineage. Freeze
   // the exact SQL-visible schema: a future content column must fail closed.
   const compatibleControls: Record<string, string[]> = {
-    operations_erased_artifacts: ["workspace_id:text:NO","artifact_kind:text:NO","artifact_id:text:NO","hashes:jsonb:NO","preview_hash:text:NO","approved_by:text:NO","created_at:timestamp with time zone:NO","identity_hash:text:YES"],
+    operations_erased_artifacts: ["workspace_id:text:NO","artifact_kind:text:NO","artifact_id:text:NO","hashes:jsonb:NO","preview_hash:text:NO","approved_by:text:NO","created_at:timestamp with time zone:NO","identity_hash:text:YES","purge_lineage:jsonb:YES","purge_size:integer:YES","purge_completed:boolean:NO"],
     content_retention_plans: ["workspace_id:text:NO","id:text:NO","requested_by:text:NO","selection:jsonb:NO","preview_hash:text:NO","policy_revision:integer:NO","state:text:NO","reviewed_by:text:YES","review_hash:text:YES","receipt:jsonb:YES","created_at:timestamp with time zone:NO","expires_at:timestamp with time zone:NO"],
     workflow_personal_library_state:["workspace_id:text:NO","principal_id:text:NO","revision:bigint:NO"],
     workflow_personal_library_mutations:["workspace_id:text:NO","principal_id:text:NO","mutation_id:text:NO","payload_hash:text:NO","visibility_hash:text:NO","revision:bigint:NO","created_at:timestamp with time zone:NO"],
@@ -143,7 +146,7 @@ export async function inventory(
   );
   // Every workspace table must be explicitly classified, including plain
   // text tables: unknown schemas may contain untracked references.
-  const controls = new Set(["access_audit","access_batch_authors","access_credentials","access_grants","access_review_rules","access_reviewers","access_shares","access_source_policy","access_spaces","access_triage","audit","content_retention_holds","content_retention_policies","content_retention_receipts","durable_budget_days","durable_budget_limits","feature_policies","legacy_v1_access_grants","legacy_v1_access_invitations","legacy_v1_access_reviewers","legacy_v1_access_spaces","legacy_v1_access_triage","memberships","operations_audit_archives","operations_audit_chain","operations_erased_artifacts","operations_erasure_receipts","operations_legal_holds","operations_policy","operations_recovery_acl","operations_tombstones","resource_readers","resources","runtime_sessions","storage_tickets","usage_events"]);
+  const controls = new Set(["access_audit","access_batch_authors","access_credentials","access_grants","access_review_rules","access_reviewers","access_shares","access_source_policy","access_spaces","access_triage","audit","content_retention_holds","content_retention_policies","content_retention_receipts","durable_budget_days","durable_budget_limits","feature_policies","legacy_v1_access_grants","legacy_v1_access_invitations","legacy_v1_access_reviewers","legacy_v1_access_spaces","legacy_v1_access_triage","memberships","operations_audit_archives","operations_audit_chain","operations_erased_artifacts","operations_erasure_receipts","operations_legal_holds","operations_policy","operations_recovery_acl","operations_recovery_class_observations","operations_tombstones","resource_readers","resources","runtime_sessions","storage_tickets","usage_events"]);
   controls.add("legacy_compat_memberships");
   controls.add("storage_collector_connections");
   controls.add("workflow_personal_library_state");

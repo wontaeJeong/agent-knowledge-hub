@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AccessPanel, selectedActions } from "./access";
 import { OperationalApi } from "./api";
@@ -26,4 +26,12 @@ test("space management does not render admin grant controls to ordinary readers"
   expect(html).toContain("공간과 접근 권한");
   expect(html).not.toContain("공간 역할 부여");
   expect(html).toContain("개인 공간 만들기");
+});
+
+test("personal and service credentials accept a single outcome report grant", async () => {
+  const { serviceCredentialInput } = await import("./service-accounts");
+  expect(selectedActions(["outcome.report"])).toEqual(["outcome.report"]);
+  expect(
+    serviceCredentialInput(["outcome.report"], "2030-01-01T00:00:00Z").actions,
+  ).toEqual(["outcome.report"]);
 });

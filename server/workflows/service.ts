@@ -1,3 +1,4 @@
+import { readableReplacement, withoutReplacement } from "./replacement";
 import {segmentAnchors} from "./versions/diff";
 import { publishedReferences, linkPageQuery, assertLinkReadNotErased } from "../convenience/links";
 import { effectiveAccess } from "../access";
@@ -123,21 +124,21 @@ export class WorkflowService {
     ctx: Context,
     action: string,
     resource: WorkflowResource | undefined,
-    work: (db: PoolClient) => Promise<T>,
+    work: (db: PoolClient, rechecking: boolean) => Promise<T>,
     recheckRead = false,
   ): Promise<T> {
     await ctx.authorization?.revalidate();
-    const execute = () => transaction(this.pool, ctx.workspaceId, async (db) => {
+    const execute = (rechecking = false) => transaction(this.pool, ctx.workspaceId, async (db) => {
       await membership(db, ctx);
       await ctx.authorization?.assertSession(db);
       await this.authorize(db, ctx, action, resource);
-      return work(db);
+      return work(db, rechecking);
     });
     const result = await execute();
     await ctx.authorization?.revalidate();
     // Read DTOs cannot outlive an asynchronous identity refresh. Re-run only
     // explicitly read-only projections under the same canonical gate/ACL checks.
-    return recheckRead ? execute() : result;
+    return recheckRead ? execute(true) : result;
   }
   private async page(
     db: PoolClient,
@@ -553,6 +554,7 @@ export class WorkflowService {
         referenceOrigin: this.origin,
         expectedStateHash: prepared.fingerprint,
         inputEnvelope: prepared.envelope,
+        humanExceptionReason: edit.reason,
         producer: {
           kind: ctx.credentialId ? "api-submission" : "user-submission",
           principalId: ctx.principalId,
@@ -678,19 +680,27 @@ export class WorkflowService {
       ctx,
       "knowledge.read",
       { kind: "page", id: pageId },
-      async (db) => {
+      async (db, rechecking) => {
         const p = await this.page(db, ctx, pageId);
         const settings = await db.query(
           "SELECT revision,state,parent_id,data FROM workflow_document_state WHERE workspace_id=$1 AND page_id=$2",
           [ctx.workspaceId, pageId],
         );
-        if(options.recordVisit!==false)await recordDocumentVisit(db, ctx, pageId);
+        if(!rechecking && options.recordVisit!==false)await recordDocumentVisit(db, ctx, pageId);
         const latest=p.versions.at(-1)!;
         const metadata=(await db.query("SELECT anchors FROM version_metadata WHERE workspace_id=$1 AND page_id=$2 AND number=$3",[ctx.workspaceId,pageId,latest.number])).rows[0];
+        const row = settings.rows[0];
+        const replacement = await readableReplacement(db, ctx.workspaceId, pageId, row?.data?.replacementId, async target => {
+          await this.authorize(db, ctx, "knowledge.read", {kind:"page", id:target});
+          return this.page(db, ctx, target);
+        });
+        const safeSettings = row?.data?.replacementId && !replacement
+          ? {...row, data:withoutReplacement(row.data)} : row;
         return {
+          replacement,
           page: p,
           anchors:metadata?.anchors??segmentAnchors(pageId,latest.number,latest.content),
-          settings: settings.rows[0] ?? {
+          settings: safeSettings ?? {
             revision: 0,
             state: "active",
             parent_id: null,
@@ -698,6 +708,7 @@ export class WorkflowService {
           },
         };
       },
+      !!ctx.authorization,
     );
   }
   /** Navigation DTOs carry current metadata only. No historical bodies or hidden counts. */
@@ -1680,7 +1691,7 @@ export class WorkflowService {
   async notifications(ctx: Context) {
     return this.run(ctx, "knowledge.read", undefined, async (db) => {
       const rows = await db.query(
-        "SELECT id,page_id,version,kind,data,read_at,created_at FROM workflow_notifications WHERE workspace_id=$1 AND principal_id=$2 AND page_id IS NOT NULL AND NOT(data ? 'eventId') ORDER BY created_at DESC LIMIT 500",
+        "SELECT id,page_id,version,kind,data,read_at,created_at FROM workflow_notifications WHERE workspace_id=$1 AND principal_id=$2 AND page_id IS NOT NULL AND kind NOT IN ('document-request-answered','outcome-correction') AND NOT(data ? 'eventId') ORDER BY created_at DESC LIMIT 500",
         [ctx.workspaceId, ctx.principalId],
       );
       const items = [];
@@ -1699,7 +1710,7 @@ export class WorkflowService {
   async readNotification(ctx: Context, notificationId: string) {
     return this.run(ctx, "knowledge.read", undefined, async (db) => {
       const row = await db.query(
-        "SELECT page_id,version FROM workflow_notifications WHERE workspace_id=$1 AND id=$2 AND principal_id=$3",
+        "SELECT page_id,version FROM workflow_notifications WHERE workspace_id=$1 AND id=$2 AND principal_id=$3 AND kind NOT IN ('document-request-answered','outcome-correction')",
         [ctx.workspaceId, id.parse(notificationId), ctx.principalId],
       );
       if (!row.rowCount) throw Error("NOT_FOUND");

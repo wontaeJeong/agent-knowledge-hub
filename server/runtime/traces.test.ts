@@ -1,4 +1,4 @@
-import {test,expect} from 'vitest';
+import {test,expect} from 'bun:test';
 import {fixture,adoptFixture} from '../test-support';
 import {AccessService} from '../access/index';
 import {RuntimeService} from './knowledge';

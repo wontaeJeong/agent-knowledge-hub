@@ -1,4 +1,5 @@
-import { afterEach, test, expect, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { jest, afterEach, test, expect } from "bun:test";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { fixture, adoptLegacyFixture } from "../test-support";
@@ -10,11 +11,11 @@ import { registerTrustedDestinations, setSourcePolicy } from "../policy/model";
 import { setPrivateImportPolicy } from "../policy/imports";
 import { hash } from "./parser";
 // Real HTTP extraction and PostgreSQL policy/accounting can exceed the default 5s on shared runners.
-vi.setConfig({ testTimeout: 30000 });
+jest.setTimeout(30000);
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   while (cleanup.length) await cleanup.pop()!();
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 async function setup(
   options: {
@@ -95,10 +96,10 @@ async function setup(
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanup.push(() => new Promise<void>((r) => server.close(() => r())));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "requested-alias");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "imports-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", base);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "requested-alias");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "imports-fixture");
   await registerTrustedDestinations(f.pool, [
     {
       id: "imports-fixture",
@@ -329,7 +330,7 @@ test("private root default DENY produces no request despite global transmission 
       )
     ).rowCount,
   ).toBe(0);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "false");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "false");
   const next = await f.start();
   await f.imports.tick();
   expect((await f.imports.runViewFor(f.ctx, next.id)).errorCode).toBe(

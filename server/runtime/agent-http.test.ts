@@ -1,4 +1,4 @@
-import {afterAll,beforeAll,expect,test} from "vitest";
+import {afterAll,beforeAll,expect,test} from "bun:test";
 import {createServer,type Server} from "node:http";
 import {mkdtemp,realpath,rm,readdir,stat} from "node:fs/promises";
 import {join} from "node:path";

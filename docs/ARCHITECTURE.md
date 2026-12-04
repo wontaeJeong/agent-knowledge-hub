@@ -14,7 +14,7 @@
 
 ## 기존 로컬 데모 구현
 
-React와 TypeScript, Vite로 만든 정적 앱이다. 데이터는 합성 fixture에서 시작하며 같은 origin의 localStorage에 저장된다. Node 로컬 실행기는 정적 파일과 선택적 /api/model 중계를 제공한다. 제품용 DB·인증 세션·서버 ACL은 없다.
+React와 TypeScript, Bun으로 만든 정적 앱이다. 데이터는 합성 fixture에서 시작하며 같은 origin의 localStorage에 저장된다. Bun 로컬 실행기는 정적 파일과 선택적 /api/model 중계를 제공한다. 제품용 DB·인증 세션·서버 ACL은 없다.
 
 ```mermaid
 flowchart TD
@@ -31,7 +31,7 @@ flowchart TD
 
 ## 초기 로컬 데모의 지식 누적 엔진
 
-src/domain/wiki.ts는 기존 도메인과 분리된 편입·질문·점검 상태 전이다. State.knowledge가 없던 이전 데이터도 빈 상태로 읽는다. features/KnowledgeWorkbench.tsx는 엔진 선택·원본 등록·변경 집합·질문·Lint·인덱스를 제공한다. adapters/model.ts는 실제 모델 요청과 응답 형식을 검사한다. Node scripts/model-api.mjs는 서버 환경의 모델 URL·키와 wiki/SCHEMA.md를 사용한다.
+src/domain/wiki.ts는 기존 도메인과 분리된 편입·질문·점검 상태 전이다. State.knowledge가 없던 이전 데이터도 빈 상태로 읽는다. features/KnowledgeWorkbench.tsx는 엔진 선택·원본 등록·변경 집합·질문·Lint·인덱스를 제공한다. adapters/model.ts는 실제 모델 요청과 응답 형식을 검사한다. Bun scripts/model-api.mjs는 서버 환경의 모델 URL·키와 wiki/SCHEMA.md를 사용한다.
 
 현재 변경 집합은 원본 스냅샷과 기준 버전, 승인한 전체 내용에 연결된다. 발행은 단일 로컬 상태 교체로 모든 페이지를 함께 반영한다. 질문의 고정 버전은 /snapshot/{id}/{version} hash 화면으로 열 수 있다. 현재 권한은 데모 역할 필터이며 실제 보안 경계가 아니다.
 

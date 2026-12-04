@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { it, expect } from "bun:test";
 import { handleRefinementRoute } from "./http";
 import type { RefinementService } from "./service";
 it("forwards targeted import and opaque continuation under host ctx, never a body identity", async () => {

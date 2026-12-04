@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import { fixture, adoptFixture, source } from "../test-support";
 import { transaction } from "../database";

@@ -3,24 +3,30 @@ import { readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { acquireSharedMutationGate } from "./operations/gate.ts";
 
-/** Read-only compatibility gate: the web process must never apply migrations. */
-export async function assertSchemaCurrent(pool: Pool): Promise<void> {
+const migrationDirectory = new URL("./migrations/", import.meta.url);
+async function migrationManifest() {
+  const names = (await readdir(migrationDirectory)).filter(name => /^\d+-.*\.sql$/.test(name));
+  return Promise.all(names.map(async name => ({
+    version: Number(name.split("-")[0]),
+    hash: createHash("sha256").update(await readFile(new URL(name, migrationDirectory))).digest("hex"),
+  })));
+}
+let manifest: ReturnType<typeof migrationManifest> | undefined;
+
+/** Compare live DB state each time. The release image's local SQL files are immutable. */
+export async function assertSchemaCurrent(
+  pool: Pick<Pool, "query">, checkQuarantine = false,
+): Promise<void> {
   try {
-    const directory = new URL("./migrations/", import.meta.url);
-    const expected = await Promise.all(
-      (await readdir(directory))
-        .filter((n) => /^\d+-.*\.sql$/.test(n))
-        .sort()
-        .map(async (name) => ({
-          version: Number(name.split("-")[0]),
-          hash: createHash("sha256")
-            .update(await readFile(new URL(name, directory), "utf8"))
-            .digest("hex"),
-        })),
-    );
-    const actual = await pool.query(
-      "SELECT version,hash FROM schema_migrations",
-    );
+    const expected = await (manifest ??= migrationManifest());
+    const filter = checkQuarantine
+      ? " WHERE NOT EXISTS (SELECT 1 FROM operations_tombstones WHERE id='restore-quarantine')"
+      : "";
+    const query = {
+      text: "SELECT version,hash FROM schema_migrations" + filter + " LIMIT $1",
+      values: [expected.length + 1], query_timeout: 1500,
+    };
+    const actual = await pool.query(query);
     if (
       actual.rows.length !== expected.length ||
       expected.some(
@@ -82,6 +88,11 @@ export async function migrate(pool: Pool): Promise<void> {
         ]);
       }
     }
+    const { rows } = await db.query("SELECT current_user AS role");
+    if (rows[0].role === "knowledge_migrator") {
+      const grants = await readFile(new URL("./runtime/database-roles.sql", import.meta.url), "utf8");
+      await db.query(grants);
+    }
     await db.query("COMMIT");
   } catch (error) {
     await db.query("ROLLBACK");
@@ -95,6 +106,7 @@ export async function transaction<T>(
   workspaceId: string,
   operation: (client: PoolClient) => Promise<T>,
   usage?: { principalId: string; operation: string },
+  workspaceLock: "exclusive" | "shared" = "exclusive",
 ): Promise<T> {
   const db = await pool.connect();
   const start = performance.now();
@@ -104,7 +116,9 @@ export async function transaction<T>(
     await db.query("SET LOCAL statement_timeout = '15s'");
     await acquireSharedMutationGate(db);
     const workspace = await db.query(
-      "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE",
+      workspaceLock === "shared"
+        ? "SELECT id FROM workspaces WHERE id=$1 FOR SHARE"
+        : "SELECT id FROM workspaces WHERE id=$1 FOR UPDATE",
       [workspaceId],
     );
     if (!workspace.rowCount) throw Error("NOT_FOUND");

@@ -1,6 +1,10 @@
-import { currentLegalHoldAuthority } from "../retention/legal-holds";
+import { migrate, assertSchemaCurrent } from "../database";
+import {
+  attachmentLineageKey, classHoldMirrorIds, signedLegalHoldAuthority,
+  initializeRecoveryClassObservations, retainArchivedClassMirrors, reconcileRecoveryClassHold, type RecoveryHold,
+} from "../retention/legal-holds";
 import { replayRetentionTombstones } from "../retention/drafts";
-import type { Pool } from "pg";
+import { Client, type Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import {
   MUTATION_GATE,
@@ -12,7 +16,7 @@ import {
 import { revokeHistoricalAuthority } from "./current-policy";
 import { replayProductErasure } from "./erasure";
 import { replayReleasedInputRemoval } from "./released-imports";
-import { hashHasLiveReference } from "../../scripts/k8s/operations-storage-graph.mjs";
+import { currentDeletedHashes, checkBoundContent, RESTORE_FILES_GATE } from "./recovery-files";
 /** Infrastructure/operator-only recovery ledger; not a per-space browser export. Contains no source content. */
 export async function captureRecoveryLedger(
   pool: Pool,
@@ -35,12 +39,12 @@ export async function captureRecoveryLedger(
     ).rows;
     const legalHolds = (
       await db.query(
-        currentLegalHoldAuthority,
+        signedLegalHoldAuthority, [classHoldMirrorIds],
       )
     ).rows;
     const erasedArtifacts = (
       await db.query(
-        "SELECT workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,identity_hash FROM operations_erased_artifacts",
+        "SELECT workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,identity_hash,purge_lineage,purge_size,purge_completed FROM operations_erased_artifacts",
       )
     ).rows;
     const erasureScopes = (
@@ -96,20 +100,16 @@ interface RecoveryLedger {
     approved_by: string;
     scope: "workspace";
   }[];
-  legalHolds?: {
-    workspace_id: string;
-    id: string;
-    resource_kind: string;
-    resource_id: string;
-    active: boolean;
-    placed_by: string;
-  }[];
+  legalHolds?: RecoveryHold[];
   erasedArtifacts?: {
     workspace_id: string;
     artifact_kind: string;
     artifact_id: string;
     hashes: string[];
     identity_hash?: string | null;
+    purge_lineage?: unknown;
+    purge_size?: number | null;
+    purge_completed?: boolean;
     preview_hash: string;
     approved_by: string;
   }[];
@@ -154,6 +154,7 @@ export async function secureRestoredDatabase(
     databaseSha256: string;
   },
   refreshExisting = false,
+  requireFiles = false,
 ) {
   const name = (await pool.query("SELECT current_database() AS name")).rows[0]
     .name as string;
@@ -163,10 +164,14 @@ export async function secureRestoredDatabase(
   await pool.query(
     "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) SELECT id,'restore-quarantine','source','__all__','[]','[]',false,'recovery-verifier' FROM workspaces ON CONFLICT DO NOTHING",
   );
+  // Restore verification owns this newly named database. Migrate only after
+  // the committed startup barrier, before any new-column read or ledger replay.
+  if (!refreshExisting) await migrate(pool);
+  await assertSchemaCurrent(pool);
   // A backup may contain a previous restore's binding. It is NOT proof for this restore attempt.
   if (refreshExisting)
     await pool.query(
-      "UPDATE operations_recovery_releases SET status='failed' WHERE id='restore-binding'",
+      "UPDATE operations_recovery_releases SET status='failed',content_verified=false WHERE id='restore-binding'",
     );
   else
     await pool.query(
@@ -221,6 +226,7 @@ export async function secureRestoredDatabase(
     await quarantine.query("BEGIN");
     await quarantine.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
     if (!refreshExisting) {
+      await initializeRecoveryClassObservations(quarantine);
       await quarantine.query("DELETE FROM operations_recovery_acl");
       await quarantine.query(
         "INSERT INTO operations_recovery_acl SELECT workspace_id,kind,resource_id,principal_id FROM resource_readers",
@@ -235,6 +241,9 @@ export async function secureRestoredDatabase(
       (await quarantine.query("SELECT 1 FROM imports LIMIT 1")).rowCount
     )
       throw Error("CURRENT_IMPORT_REMOVAL_LEDGER_REQUIRED");
+    if (ledger.version === 1 && (await quarantine.query(
+      "SELECT 1 FROM operations_erased_artifacts WHERE artifact_kind='attachment-version' LIMIT 1",
+    )).rowCount) throw Error("CURRENT_ARTIFACT_DELETION_LEDGER_REQUIRED");
     if (ledger.version === 2) {
       if (!Array.isArray(ledger.erasedArtifacts))
         throw Error("CURRENT_ARTIFACT_DELETION_LEDGER_REQUIRED");
@@ -244,6 +253,21 @@ export async function secureRestoredDatabase(
         "SELECT 1 FROM operations_erased_artifacts a WHERE NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($1::jsonb) AS ledger_entry(workspace_id text,artifact_kind text,artifact_id text) WHERE ledger_entry.workspace_id=a.workspace_id AND ledger_entry.artifact_kind=a.artifact_kind AND ledger_entry.artifact_id=a.artifact_id) LIMIT 1",
         [JSON.stringify(ledger.erasedArtifacts)],
       )).rowCount) throw Error("RECOVERY_ARTIFACT_LEDGER_CONFLICT");
+      for (const artifact of ledger.erasedArtifacts) {
+        const hasSize = Object.hasOwn(artifact, "purge_size");
+        const hasCompletion = Object.hasOwn(artifact, "purge_completed");
+        // Legacy ledgers have neither field. A completed host purge is
+        // meaningful only for a single fully bound attachment.
+        if (hasSize !== hasCompletion ||
+            (hasCompletion && typeof artifact.purge_completed !== "boolean") ||
+            (artifact.purge_completed && artifact.purge_size == null) ||
+            (artifact.purge_size != null && (
+              artifact.artifact_kind !== "attachment-version" ||
+              !Number.isSafeInteger(artifact.purge_size) || artifact.purge_size < 1 ||
+              artifact.purge_size > 5242880 || !attachmentLineageKey(artifact.purge_lineage) ||
+              artifact.hashes.length !== 1 || !/^[a-f0-9]{64}$/.test(artifact.hashes[0])
+            ))) throw Error("RECOVERY_ARTIFACT_LEDGER_CONFLICT");
+      }
       for (const a of ledger.erasedArtifacts)
         if (
           (
@@ -255,7 +279,7 @@ export async function secureRestoredDatabase(
           if (
             !(
               await quarantine.query(
-                "INSERT INTO operations_erased_artifacts AS a(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,identity_hash) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(workspace_id,artifact_kind,artifact_id) DO UPDATE SET artifact_id=excluded.artifact_id WHERE a.hashes=excluded.hashes AND a.preview_hash=excluded.preview_hash AND a.approved_by=excluded.approved_by AND a.identity_hash IS NOT DISTINCT FROM excluded.identity_hash RETURNING 1",
+                "INSERT INTO operations_erased_artifacts AS a(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,identity_hash,purge_lineage,purge_size,purge_completed) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(workspace_id,artifact_kind,artifact_id) DO UPDATE SET purge_completed=excluded.purge_completed WHERE a.hashes=excluded.hashes AND a.preview_hash=excluded.preview_hash AND a.approved_by=excluded.approved_by AND a.identity_hash IS NOT DISTINCT FROM excluded.identity_hash AND a.purge_lineage IS NOT DISTINCT FROM excluded.purge_lineage AND a.purge_size IS NOT DISTINCT FROM excluded.purge_size AND (NOT a.purge_completed OR excluded.purge_completed) RETURNING 1",
                 [
                   a.workspace_id,
                   a.artifact_kind,
@@ -264,6 +288,9 @@ export async function secureRestoredDatabase(
                   a.preview_hash,
                   a.approved_by,
                   a.identity_hash ?? null,
+                  a.purge_lineage == null ? null : JSON.stringify(a.purge_lineage),
+                  a.purge_size ?? null,
+                  a.purge_completed ?? false,
                 ],
               )
             ).rowCount
@@ -273,15 +300,18 @@ export async function secureRestoredDatabase(
     if (ledger.version === 2) {
       if (!Array.isArray(ledger.legalHolds))
         throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
+      await retainArchivedClassMirrors(quarantine);
       await quarantine.query("DELETE FROM operations_legal_holds");
       for (const h of ledger.legalHolds) {
+        if (typeof h.active !== "boolean") throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
         if (
           (
             await quarantine.query("SELECT 1 FROM workspaces WHERE id=$1", [
               h.workspace_id,
             ])
           ).rowCount
-        )
+        ) {
+          await reconcileRecoveryClassHold(quarantine, h, !!backupIdentity);
           await quarantine.query(
             "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,active,placed_by) VALUES($1,$2,$3,$4,$5,$6)",
             [
@@ -293,6 +323,7 @@ export async function secureRestoredDatabase(
               h.placed_by,
             ],
           );
+        }
       }
     }
     if (ledger.version === 2) {
@@ -349,13 +380,14 @@ export async function secureRestoredDatabase(
       )
         throw Error("INVALID_VERIFIED_BACKUP_IDENTITY");
       await quarantine.query(
-        "INSERT INTO operations_recovery_releases(id,backup_id,source_database,source_system_identifier,policy_hash,preview_hash,operator_id,status) VALUES('restore-binding',$1,$2,$3,$5,$4,'restore-verifier','previewed') ON CONFLICT(id) DO UPDATE SET backup_id=excluded.backup_id,source_database=excluded.source_database,source_system_identifier=excluded.source_system_identifier,preview_hash=excluded.preview_hash,policy_hash=excluded.policy_hash,status='previewed'",
+        "INSERT INTO operations_recovery_releases(id,backup_id,source_database,source_system_identifier,policy_hash,preview_hash,operator_id,status,content_required) VALUES('restore-binding',$1,$2,$3,$5,$4,'restore-verifier','previewed',$6) ON CONFLICT(id) DO UPDATE SET backup_id=excluded.backup_id,source_database=excluded.source_database,source_system_identifier=excluded.source_system_identifier,preview_hash=excluded.preview_hash,policy_hash=excluded.policy_hash,status='previewed'",
         [
           backupIdentity.backupId,
           backupIdentity.database,
           backupIdentity.systemIdentifier,
           backupIdentity.databaseSha256,
           "recovery-ledger:" + ledger.at,
+          requireFiles,
         ],
       );
     }
@@ -366,20 +398,10 @@ export async function secureRestoredDatabase(
   } finally {
     quarantine.release();
   }
-  const deletedHashes: string[] = [];
-  const erasedHashes = (
-    await pool.query(
-      "SELECT DISTINCT value AS hash FROM operations_tombstones t CROSS JOIN LATERAL jsonb_array_elements_text(t.blob_hashes) WHERE t.delete_content UNION SELECT DISTINCT value AS hash FROM operations_erased_artifacts a CROSS JOIN LATERAL jsonb_array_elements_text(a.hashes)",
-    )
-  ).rows;
-  for (const { hash: sha } of erasedHashes) {
-    const check = await pool.connect();
-    try {
-      if (!(await hashHasLiveReference(check, sha))) deletedHashes.push(sha);
-    } finally {
-      check.release();
-    }
-  }
+  const check = await pool.connect();
+  let deletedHashes: string[];
+  try { deletedHashes = [...await currentDeletedHashes(check)]; }
+  finally { check.release(); }
   return {
     quarantined: true,
     requiresCurrentIdentityImport: true,
@@ -402,7 +424,18 @@ export async function assertOperationalStartup(pool: Pool) {
 export async function refreshRestoredLedger(
   pool: Pool,
   ledger: RecoveryLedger,
+  directory?: string,
 ) {
+  // The lock spans several independently committed security fences. Keep its
+  // session separate, including when the query pool itself has only one slot.
+  const guard = new Client(pool.options);
+  await guard.connect();
+  try {
+    await guard.query("SELECT pg_advisory_lock($1)",[RESTORE_FILES_GATE]);
+    return await refreshUnderLock(pool,ledger,directory);
+  } finally { await guard.end(); }
+}
+async function refreshUnderLock(pool:Pool,ledger: RecoveryLedger,directory?:string) {
   const name = (await pool.query("SELECT current_database() AS name")).rows[0]
     .name;
   if (
@@ -429,7 +462,10 @@ export async function refreshRestoredLedger(
     ledger.source.systemIdentifier !== binding.source_system_identifier
   )
     throw Error("RECOVERY_LEDGER_SOURCE_MISMATCH");
-  return secureRestoredDatabase(
+  if (String(binding.policy_hash).startsWith("recovery-ledger:") &&
+      Date.parse(ledger.at) < Date.parse(String(binding.policy_hash).slice("recovery-ledger:".length)))
+    throw Error("RECOVERY_LEDGER_ROLLBACK");
+  const result = await secureRestoredDatabase(
     pool,
     ledger,
     {
@@ -440,4 +476,12 @@ export async function refreshRestoredLedger(
     },
     true,
   );
+  const guard=await pool.connect();
+  try {
+    await guard.query("BEGIN");
+    await guard.query("SELECT pg_advisory_xact_lock($1)",[MUTATION_GATE]);
+    await checkBoundContent(guard, "replay", directory);
+    await guard.query("COMMIT");
+  } catch(e) { await guard.query("ROLLBACK"); throw e; } finally {guard.release();}
+  return result;
 }

@@ -1,3 +1,4 @@
+import { checkBoundContent, RESTORE_FILES_GATE } from "./recovery-files";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -349,6 +350,7 @@ async function locked<T>(pool: Pool, work: (db: PoolClient) => Promise<T>) {
   try {
     await db.query("BEGIN");
     await db.query("SET LOCAL lock_timeout='10s'");
+    await db.query("SELECT pg_advisory_xact_lock($1)", [RESTORE_FILES_GATE]);
     await db.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
     const result = await work(db);
     await db.query("COMMIT");
@@ -469,6 +471,10 @@ export async function releaseCurrentPolicy(
       )
     ).rowCount;
     if (!preview) throw Error("RECOVERY_PREVIEW_MISMATCH");
+    await checkBoundContent(db, "release");
+    // A large retained manifest can take time to read. Check both signed
+    // freshness limits again before changing any access state.
+    readCurrentPolicy(config.encrypted,config.key,config.signingKey,await boundIdentity(db));
     if (
       !config.keepQuarantined &&
       (

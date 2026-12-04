@@ -1,4 +1,4 @@
-import { expect,test } from "vitest";
+import { expect,test } from "bun:test";
 import {readFile} from "node:fs/promises";
 import {Pool} from "pg";
 import {fixture} from "../test-support";

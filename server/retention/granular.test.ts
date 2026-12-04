@@ -1,13 +1,15 @@
 import { operationsRoutes } from "../operations/routes";
 import { previewErasure, replayProductErasure } from "../operations/erasure";
-import { beforeEach, afterEach, expect, test } from "vitest";
+import { beforeEach, afterEach, expect, test } from "bun:test";
 import { fixture, adoptFixture } from "../test-support";
 import { AccessService, authorizeInTransaction } from "../access/index";
 import { ContentRetentionService } from "./service";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { backupReferenceRows } from "../../scripts/k8s/operations-storage-graph.mjs";
+import { PhysicalDeletionStore } from "../operations/filesystem";
+import { mkdtemp, writeFile, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OperationsService } from "../operations/service";
+import { appendOperationalAudit, OperationsService, sealExport } from "../operations/service";
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { runTestPgTool as run } from "../operations/test-pg-tools";
@@ -47,6 +49,11 @@ beforeEach(async () => {
 afterEach(async () => {
   await f?.pool.end();
 });
+// The synthetic page's version names source-a. Both are required by its original hold scope.
+const attachmentOrigin = [
+  { kind: "page", id: "topic" },
+  { kind: "source", id: "source-a" },
+];
 const blobHash = (s: string) =>
   createHash("sha256")
     .update(f.workspaceId + s)
@@ -90,6 +97,27 @@ async function plan(selection: unknown[]) {
   });
   return p;
 }
+test("official backup manifest keeps the exact retired bytes until host purge completes", async () => {
+  const selected=await attachment(), bytes=Buffer.from(f.workspaceId+"a"), old={sha256:blobHash("a"),size:bytes.length};
+  const root=await mkdtemp(join(await realpath(tmpdir()),"akh-approved-"));
+  const store=new PhysicalDeletionStore(root,"synthetic-witness-key".repeat(3));
+  const db=await f.pool.connect();
+  try {
+    await writeFile(join(root,old.sha256),bytes);
+    await f.pool.query("UPDATE storage_blobs SET size=$2 WHERE workspace_id=$1 AND id='old-file'",[f.workspaceId,old.size]);
+    const p=await plan([selected]);
+    await service.executePruning(actor(),{planId:p.id,previewHash:p.previewHash});
+    expect(await backupReferenceRows(db)).toContainEqual(old);
+    await ordinaryWorkspaceHold(true);
+    expect(await backupReferenceRows(db)).toContainEqual(old);
+    await ordinaryWorkspaceHold(false);
+    const ops=new OperationsService(f.pool,authorizeInTransaction,{physicalDeletionGateConfirmed:true});
+    expect((await ops.purgeApprovedBlobs(actor(),store)).removed).toBe(1);
+    expect(await backupReferenceRows(db)).not.toContainEqual(old);
+    expect((await ops.purgeApprovedBlobs(actor(),store)).removed).toBe(0);
+  } finally {db.release();await rm(root,{recursive:true,force:true});}
+});
+
 test("exact attachment retirement needs independent approval, preserves head and fences old blob/version resurrection", async () => {
   const selected = await attachment(),
     preview = await service.previewPruning(actor(), { selection: [selected] });
@@ -308,8 +336,13 @@ test("recovery replay deletes exact restored attachment history but refuses curr
     await db.query("BEGIN");
     await db.query("SELECT pg_advisory_xact_lock(822025)");
     await db.query(
-      "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,'attachment-version','file-slot/1/old-file',$2,$3,'fixture-owner')",
-      [f.workspaceId, JSON.stringify([blobHash("a")]), "c".repeat(64)],
+      "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage) VALUES($1,'attachment-version','file-slot/1/old-file',$2,$3,'fixture-owner',$4)",
+      [
+        f.workspaceId,
+        JSON.stringify([blobHash("a")]),
+        "c".repeat(64),
+        JSON.stringify(attachmentOrigin),
+      ],
     );
     await replayRetentionTombstones(db, f.workspaceId);
     expect(
@@ -377,11 +410,13 @@ test.each(["content_retention_plans", "operations_erased_artifacts"])(
 );
 
 test("committed granular tombstone authorizes only its unreferenced CAS file and finalizes the pruning receipt after physical removal", async () => {
-  const root = await mkdtemp(join(tmpdir(), "akh-granular-cas-"));
+  const root = await mkdtemp(join(await realpath(tmpdir()), "akh-granular-cas-"));
+  const store = new PhysicalDeletionStore(root,"synthetic-witness-key".repeat(3));
   try {
-    const selected = await attachment(),
-      p = await plan([selected]);
-    await writeFile(join(root, blobHash("a")), "owned synthetic old file");
+    const selected = await attachment(), bytes=f.workspaceId+"a";
+    await f.pool.query("UPDATE storage_blobs SET size=$2 WHERE workspace_id=$1 AND id='old-file'",[f.workspaceId,Buffer.byteLength(bytes)]);
+    const p=await plan([selected]);
+    await writeFile(join(root, blobHash("a")),bytes);
     await writeFile(join(root, blobHash("b")), "owned synthetic head file");
     const receipt = await service.executePruning(actor(), {
       planId: p.id,
@@ -390,12 +425,62 @@ test("committed granular tombstone authorizes only its unreferenced CAS file and
     const operations = new OperationsService(f.pool, authorizeInTransaction, {
       physicalDeletionGateConfirmed: true,
     });
-    const purged = await operations.purgeApprovedBlobs(
-      actor(),
-      async (hash) => {
-        await rm(join(root, hash), { force: true });
-      },
-    );
+    // Physical deletion must wait for a hold committed after the logical retirement.
+    const holder = await f.pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock_shared(822025)");
+      const waiting = operations.purgeApprovedBlobs(actor(),store);
+      // Verify the host reached its exclusive gate before committing the hold.
+      const deadline = Date.now() + 3000;
+      let queued = false;
+      while (!queued && Date.now() < deadline) {
+        queued =
+          (
+            await holder.query(
+              "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=822025 AND NOT granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())",
+            )
+          ).rowCount === 1;
+        if (!queued) await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      // The preflight's FOR UPDATE must finish before taking the FK lock on
+      // the workspace. The shared mutation gate still protects the hold write.
+      await holder.query(
+        "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,placed_by) VALUES($1,'late-source','source','source-a','fixture-owner')",
+        [f.workspaceId],
+      );
+      await holder.query("COMMIT");
+      expect((await waiting).removed).toBe(0);
+      expect(queued).toBe(true);
+      expect(await readFile(join(root, blobHash("a")), "utf8")).toBe(
+        bytes,
+      );
+      expect(
+        (
+          await f.pool.query(
+            "SELECT status FROM content_retention_receipts WHERE workspace_id=$1 AND id=$2",
+            [f.workspaceId, receipt.id],
+          )
+        ).rows[0].status,
+      ).toBe("blocked");
+      await f.pool.query(
+        "UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND id='late-source'",
+        [f.workspaceId],
+      );
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    for (const toggle of [
+      (on: boolean) => ordinaryWorkspaceHold(on),
+      (on: boolean) => classHold("publishedVersions", on),
+    ]) {
+      await toggle(true);
+      const result = await operations.purgeApprovedBlobs(actor(), store);
+      expect(result).toMatchObject({ removed: 0, finalizedPruning: [] });
+      await toggle(false);
+    }
+    const purged = await operations.purgeApprovedBlobs(actor(),store);
     expect(purged.removed).toBe(1);
     await expect(readFile(join(root, blobHash("a")))).rejects.toThrow();
     expect(await readFile(join(root, blobHash("b")), "utf8")).toBe(
@@ -407,6 +492,14 @@ test("committed granular tombstone authorizes only its unreferenced CAS file and
         [f.workspaceId, receipt.id],
       )
     ).rows[0];
+    const retry = await operations.purgeApprovedBlobs(actor(),store);
+    expect(retry.finalizedPruning).toEqual([]);
+    expect(
+      await service.executePruning(actor(), {
+        planId: p.id,
+        previewHash: p.previewHash,
+      }),
+    ).toEqual(stored.details);
     expect(stored).toMatchObject({
       status: "completed",
       details: { physicalPurgePending: 0, allCopiesErased: false },
@@ -583,7 +676,7 @@ test.each([false, true])(
         [f.workspaceId],
       );
       await db.query(
-        "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,$2,$3,$4,$5,$6)",
+        "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage) VALUES($1,$2,$3,$4,$5,$6,$7)",
         [
           artifact.workspace_id,
           artifact.artifact_kind,
@@ -591,6 +684,7 @@ test.each([false, true])(
           JSON.stringify(artifact.hashes),
           artifact.preview_hash,
           artifact.approved_by,
+          JSON.stringify(artifact.purge_lineage),
         ],
       );
       if (held)
@@ -695,7 +789,7 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
           {
             id: "restore-runtime",
             answer: "ORIGINAL_PRIVATE_ANSWER",
-            citations: [],
+            citations: [{ pageId: "topic", version: 2 }],
             inputEnvelope: { pageIds: [], sourceIds: [] },
           },
         ],
@@ -708,6 +802,16 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
     const sourceDatabase = (
       await f.pool.query("SELECT current_database() AS name")
     ).rows[0].name;
+    // In both checkpoints the answer has identical signed content. Only the
+    // later checkpoint has the cited historical version that existed at approval.
+    let earlyAnswerDump: Buffer | undefined;
+    if (kind === "runtime-answer") {
+      earlyAnswerDump = run(["pg_dump", "-d", sourceDatabase, "-Fc"]);
+      await f.pool.query(
+        "INSERT INTO versions(workspace_id,page_id,number,data) SELECT workspace_id,page_id,2,jsonb_set(data,'{number}','2') FROM versions WHERE workspace_id=$1 AND page_id='topic' AND number=1",
+        [f.workspaceId],
+      );
+    }
     const dump = run(["pg_dump", "-d", sourceDatabase, "-Fc"]);
     const p = await plan([selected]);
     await service.executePruning(actor(), {
@@ -724,6 +828,26 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
     const artifact = ledger.erasedArtifacts!.find(
       (a) => a.workspace_id === f.workspaceId && a.artifact_kind === kind,
     )!;
+    const historical = structuredClone(ledger);
+    for (const item of historical.erasedArtifacts ?? []) {
+      delete item.purge_lineage;
+      delete item.purge_size;
+      delete item.purge_completed;
+    }
+    const partial = structuredClone(ledger);
+    const partialArtifact = partial.erasedArtifacts!.find(a =>
+      a.workspace_id === artifact.workspace_id && a.artifact_kind === kind && a.artifact_id === artifact.artifact_id
+    )!;
+    delete partialArtifact.purge_lineage;
+    const partialLedger = readRecoveryLedger(
+      sealExport(partial, encryption, signing), encryption, signing,
+    );
+    // Authenticate the field-absent format of a pre-migration synthetic ledger.
+    const legacyLedger = readRecoveryLedger(
+      sealExport(historical, encryption, signing),
+      encryption,
+      signing,
+    );
     const table =
       kind === "attachment-version"
         ? "storage_blobs"
@@ -736,7 +860,18 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
       "exact",
       "changed-identity",
       "conflicting-ledger",
-      ...(kind === "runtime-answer" ? (["unsigned-extra"] as const) : []),
+      ...(kind === "attachment-version"
+        ? ([
+            "conflicting-purge-lineage",
+            "changed-attachment-parent",
+            "changed-attachment-size",
+            "partial-signed-proof",
+            "legacy-without-purge-lineage",
+          ] as const)
+        : []),
+      ...(kind === "runtime-answer"
+        ? (["unsigned-extra", "missing-cited-version"] as const)
+        : []),
     ] as const) {
       const database = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
       let restored: Pool | undefined,
@@ -746,12 +881,45 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
         created = true;
         run(
           ["pg_restore", "--no-owner", "--exit-on-error", "-d", database],
-          dump,
+          checkpoint === "missing-cited-version" ? earlyAnswerDump! : dump,
         );
         const url = new URL(process.env.TEST_DATABASE_URL!);
         url.pathname = "/" + database;
         restored = new Pool({ connectionString: url.href });
-        if (checkpoint !== "exact" && checkpoint !== "unsigned-extra") {
+        if (checkpoint === "legacy-without-purge-lineage") {
+          // This file shares one source fixture DB across its synthetic cases.
+          // The old dump had none of migration 154's fields in any workspace.
+          // Reconstruct that schema only on this invocation's fresh restore DB.
+          await restored.query("ALTER TABLE operations_erased_artifacts DROP COLUMN purge_completed, DROP COLUMN purge_size, DROP COLUMN purge_lineage");
+          await restored.query("ALTER TABLE operations_recovery_releases DROP COLUMN content_required, DROP COLUMN content_verified, DROP COLUMN content_binding");
+          await restored.query("ALTER TABLE operations_legal_holds DROP COLUMN class_release_sequence");
+          await restored.query("DROP TABLE operations_recovery_class_observations");
+          await restored.query("DELETE FROM schema_migrations WHERE version=154");
+        }
+        if (checkpoint === "changed-attachment-size")
+          await restored.query("UPDATE storage_blobs SET size=size+1 WHERE workspace_id=$1 AND id='old-file'",[f.workspaceId]);
+        if (checkpoint === "missing-cited-version") {
+          expect(
+            (
+              await restored.query(
+                "SELECT 1 FROM versions WHERE workspace_id=$1 AND page_id='topic' AND number=2",
+                [f.workspaceId],
+              )
+            ).rowCount,
+          ).toBe(0);
+          expect(
+            (
+              await restored.query(
+                "SELECT encode(sha256(convert_to(to_jsonb(a)::text,'UTF8')),'hex') AS hash FROM runtime_answers a WHERE workspace_id=$1 AND id='restore-runtime'",
+                [f.workspaceId],
+              )
+            ).rows[0].hash,
+          ).toBe(artifact.identity_hash);
+        }
+        if (
+          checkpoint === "changed-identity" ||
+          checkpoint === "conflicting-ledger"
+        ) {
           if (kind === "attachment-version")
             await restored.query(
               "UPDATE storage_blobs SET sha256=$2 WHERE workspace_id=$1 AND id='old-file'",
@@ -767,6 +935,44 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
               "UPDATE runtime_jobs SET error_code='DIFFERENT_RESTORED_RECORD' WHERE workspace_id=$1 AND id='restore-runtime'",
               [f.workspaceId],
             );
+        }
+        if (checkpoint === "changed-attachment-parent") {
+          const alternate = "alternate-parent";
+          await restored.query("INSERT INTO resources VALUES($1,'page',$2)", [
+            f.workspaceId,
+            alternate,
+          ]);
+          await restored.query(
+            "INSERT INTO pages(workspace_id,id,data) SELECT workspace_id,$2,jsonb_set(data,'{id}',to_jsonb($2::text)) FROM pages WHERE workspace_id=$1 AND id='topic'",
+            [f.workspaceId, alternate],
+          );
+          await restored.query(
+            "INSERT INTO versions(workspace_id,page_id,number,data) SELECT workspace_id,$2,number,data FROM versions WHERE workspace_id=$1 AND page_id='topic'",
+            [f.workspaceId, alternate],
+          );
+          await restored.query(
+            "UPDATE storage_attachment_slots SET parent_id=$2 WHERE workspace_id=$1 AND id='file-slot'",
+            [f.workspaceId, alternate],
+          );
+          await restored.query(
+            "UPDATE storage_blobs SET parent_id=$2 WHERE workspace_id=$1 AND id=ANY($3::text[])",
+            [f.workspaceId, alternate, ["old-file", "head-file"]],
+          );
+        }
+        if (checkpoint === "conflicting-purge-lineage") {
+          await restored.query(
+            "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,identity_hash,purge_lineage) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+            [
+              f.workspaceId,
+              kind,
+              artifact.artifact_id,
+              JSON.stringify(artifact.hashes),
+              artifact.preview_hash,
+              artifact.approved_by,
+              artifact.identity_hash,
+              JSON.stringify([{ kind: "page", id: "unrelated" }]),
+            ],
+          );
         }
         if (checkpoint === "conflicting-ledger") {
           const changedHash =
@@ -819,7 +1025,9 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
             )
           ).rows[0].data;
           const secured = await secureRestoredDatabase(restored, ledger);
-          if (kind !== "attachment-version") {
+          if (kind === "attachment-version")
+            expect(secured.deletedHashes).not.toContain(artifact.hashes[0]);
+          else {
             expect(artifact.hashes).toEqual([]);
             expect(artifact.identity_hash).toMatch(/^[a-f0-9]{64}$/);
             expect(secured.deletedHashes).not.toContain(artifact.identity_hash);
@@ -863,9 +1071,17 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
           ).rejects.toThrow("RETENTION_ARTIFACT_RETIRED");
         } else {
           await expect(
-            secureRestoredDatabase(restored, ledger),
+            secureRestoredDatabase(
+              restored,
+              checkpoint === "legacy-without-purge-lineage"
+                ? legacyLedger
+                : checkpoint === "partial-signed-proof" ? partialLedger : ledger,
+            ),
+            checkpoint,
           ).rejects.toThrow(
             checkpoint === "conflicting-ledger" ||
+              checkpoint === "partial-signed-proof" ||
+              checkpoint === "conflicting-purge-lineage" ||
               checkpoint === "unsigned-extra"
               ? "RECOVERY_ARTIFACT_LEDGER_CONFLICT"
               : "RETENTION_REPLAY_REFERENCE_CONFLICT",
@@ -896,7 +1112,7 @@ test.each(["attachment-version", "runtime-answer", "runtime-job"] as const)(
       }
     }
   },
-  // This test performs pg_dump plus up to four real pg_restore checkpoints.
+  // This test performs pg_dump and checks multiple independent pg_restore checkpoints.
   30000,
 );
 
@@ -1150,6 +1366,11 @@ test("revoked current source access makes an own structured answer an opaque blo
     "INSERT INTO resource_readers VALUES($1,'source','consumer-source','fixture-owner')",
     [f.workspaceId],
   );
+  // A current ACL alone does not establish that the canonical source exists.
+  await f.pool.query(
+    "INSERT INTO sources(workspace_id,id,data) SELECT workspace_id,'consumer-source',jsonb_set(data,'{id}',to_jsonb('consumer-source'::text)) FROM sources WHERE workspace_id=$1 AND id='source-a'",
+    [f.workspaceId],
+  );
   await f.pool.query(
     "INSERT INTO runtime_answers VALUES($1,'own-revoked-answer','fixture-owner',$2)",
     [
@@ -1232,8 +1453,13 @@ test.each([false, true])(
       await db.query("BEGIN");
       await db.query("SELECT pg_advisory_xact_lock(822025)");
       await db.query(
-        "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,'attachment-version','file-slot/1/old-file',$2,$3,'fixture-owner')",
-        [f.workspaceId, JSON.stringify([blobHash("a")]), "a".repeat(64)],
+        "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage) VALUES($1,'attachment-version','file-slot/1/old-file',$2,$3,'fixture-owner',$4)",
+        [
+          f.workspaceId,
+          JSON.stringify([blobHash("a")]),
+          "a".repeat(64),
+          JSON.stringify(attachmentOrigin),
+        ],
       );
       await expect(
         replayRetentionTombstones(db, f.workspaceId),
@@ -1512,3 +1738,209 @@ test.each(["missing", "inactive"] as const)(
     );
   },
 );
+
+test.each([
+  { name: "wrong citation type", citations: {} },
+  { name: "missing citations", citations: undefined },
+  {
+    name: "pending authorization",
+    citations: [],
+    requestAuthorizationPending: true,
+  },
+  {
+    name: "unknown authorization state",
+    citations: [],
+    requestAuthorizationPending: null,
+  },
+  {
+    name: "missing exact version",
+    citations: [{ pageId: "topic", version: 999 }],
+  },
+])(
+  "explicit selection preserves an answer with $name",
+  async ({ name, ...metadata }) => {
+    const selection = [{ kind: "runtime-answer", id: "owned-answer" }];
+    await f.pool.query(
+      "INSERT INTO runtime_answers VALUES($1,'owned-answer','fixture-owner',$2)",
+      [
+        f.workspaceId,
+        { inputEnvelope: { pageIds: [], sourceIds: ["source-a"] }, ...metadata },
+      ],
+    );
+    await f.pool.query(
+      "DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='source' AND resource_id='source-a' AND principal_id='reviewer'",
+      [f.workspaceId],
+    );
+    const receiptId = randomUUID();
+    await f.pool.query(
+      "INSERT INTO content_retention_receipts(workspace_id,id,preview_hash,policy_revision,status,actor,details) VALUES($1,$2,$3,0,'blocked','fixture-owner',$4)",
+      [f.workspaceId, receiptId, "f".repeat(64), { selection, reasons: ["UNKNOWN_LINEAGE"] }],
+    );
+    for (const principal of [actor(), reviewer()]) {
+      await expect(service.previewPruning(principal, { selection })).rejects.toThrow("NOT_FOUND");
+      expect((await service.receipts(principal)).items.some(r => r.id === receiptId)).toBe(false);
+      await expect(service.planPruning(principal, {
+        selection, previewHash: "f".repeat(64), policyRevision: 0,
+      })).rejects.toThrow(principal.principalId === actor().principalId ? "NOT_FOUND" : "OWNER_REQUIRED");
+    }
+    expect(
+      (
+        await f.pool.query(
+          "SELECT 1 FROM runtime_answers WHERE workspace_id=$1 AND id='owned-answer'",
+          [f.workspaceId],
+        )
+      ).rowCount,
+    ).toBe(1);
+  },
+);
+
+test.each([false, true])(
+  "shared bytes are retained by another workspace with known held or unbound legacy provenance (legacy=%s)",
+  async (legacy) => {
+    const origin = await attachment(),
+      p = await plan([origin]);
+    await service.executePruning(actor(), {
+      planId: p.id,
+      previewHash: p.previewHash,
+    });
+    const otherWorkspace = randomUUID();
+    await f.pool.query("INSERT INTO workspaces VALUES($1)", [otherWorkspace]);
+    const lineage = legacy
+      ? null
+      : JSON.stringify([{ kind: "page", id: "other-page" }]);
+    await f.pool.query(
+      `INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage)
+    VALUES ($1,'attachment-version','legacy/1/other',$2,'legacy','other',$3)`,
+      [otherWorkspace, JSON.stringify([blobHash("a")]), lineage],
+    );
+    if (!legacy)
+      await f.pool.query(
+        "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,placed_by) VALUES($1,'external','page','other-page','other')",
+        [otherWorkspace],
+      );
+    const ops = new OperationsService(f.pool, authorizeInTransaction, {
+      physicalDeletionGateConfirmed: true,
+    });
+    const result = await ops.purgeApprovedBlobs(actor(), async () => {
+      throw Error("UNBOUND_LEGACY_FILE");
+    });
+    expect(result).toMatchObject({ removed: 0, finalizedPruning: [] });
+  },
+);
+
+test("durable host removal can be acknowledged after SQL rollback and a new hold without another unlink", async () => {
+  const { PhysicalDeletionStore } = await import("../operations/filesystem");
+  const { realpath } = await import("node:fs/promises");
+  const root = await mkdtemp(join(await realpath(tmpdir()),"akh-r3-host-"));
+  const bytes = Buffer.from(f.workspaceId+"a"), hash=blobHash("a");
+  const ops = new OperationsService(f.pool,authorizeInTransaction,{physicalDeletionGateConfirmed:true});
+  const purge = () => operationsRoutes(ops,undefined,new PhysicalDeletionStore(root, "synthetic-witness-key".repeat(3)))({
+    method:"POST",path:"/api/v1/operations/tombstones/purge-blobs",ctx:actor(),
+    body:{confirm:"PURGE_PREVIOUSLY_APPROVED_BLOBS"},send:()=>{},
+  });
+  try {
+    const selection=await attachment();
+    await f.pool.query("UPDATE storage_blobs SET size=$2 WHERE workspace_id=$1 AND id='old-file'",[f.workspaceId,bytes.length]);
+    await writeFile(join(root,hash),bytes);
+    const planId=await plan([selection]);
+    await service.executePruning(actor(),{planId:planId.id,previewHash:planId.previewHash});
+    await f.pool.query("CREATE FUNCTION r3_fail_ack() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'TEST_ACK_FAILURE'; END $$");
+    await f.pool.query("CREATE TRIGGER r3_fail_ack BEFORE UPDATE OF purge_completed ON operations_erased_artifacts FOR EACH ROW EXECUTE FUNCTION r3_fail_ack()");
+    try { await expect(purge()).rejects.toThrow("TEST_ACK_FAILURE"); }
+    finally { await f.pool.query("DROP TRIGGER r3_fail_ack ON operations_erased_artifacts"); }
+    await expect(readFile(join(root,hash))).rejects.toMatchObject({code:"ENOENT"});
+    await ordinaryWorkspaceHold(true);
+    await purge();
+    const stored=await f.pool.query("SELECT purge_completed FROM operations_erased_artifacts WHERE workspace_id=$1 AND hashes ? $2",[f.workspaceId,hash]);
+    expect(stored.rows[0].purge_completed).toBe(true);
+    expect((await service.executePruning(actor(),{planId:planId.id,previewHash:planId.previewHash})).status).toBe("completed");
+    expect((await f.pool.query("SELECT 1 FROM operations_legal_holds WHERE workspace_id=$1 AND active",[f.workspaceId])).rowCount).toBe(1);
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test("only a newer signed class release from the bound source clears an archived obligation", async () => {
+  const w = f.workspaceId, other = randomUUID();
+  const key = "class-authority-encryption".repeat(3), signing = "class-authority-signing".repeat(3);
+  const capture = async () => readRecoveryLedger(await captureRecoveryLedger(f.pool, key, signing), key, signing);
+  await classHold("publishedVersions", true);
+  await classHold("publishedVersions", false);
+  const earlier = await capture();
+  await classHold("publishedVersions", true);
+  await classHold("sourceVersions", true);
+  await ordinaryWorkspaceHold(true);
+  await ordinaryWorkspaceHold(true, {kind:"source",id:"source-a"});
+  await ordinaryWorkspaceHold(true, {kind:"page",id:"topic"});
+  await f.pool.query("INSERT INTO workspaces VALUES($1)", [other]);
+  await f.pool.query("INSERT INTO content_retention_holds(workspace_id,content_class,reason,placed_by) VALUES($1,'publishedVersions','legacy','fixture-owner')", [other]);
+  const source = earlier.source!;
+  const dump = run(["pg_dump", "-d", source.database, "-Fc"]);
+  const identity = {...source, backupId:randomUUID(), databaseSha256:createHash("sha256").update(dump).digest("hex")};
+  const name = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  url.pathname = "/" + name;
+  await f.pool.query(`CREATE DATABASE ${name}`);
+  let restored: Pool | undefined;
+  try {
+    run(["pg_restore","--no-owner","--no-privileges","-d",name], dump);
+    const db = restored = new Pool({connectionString:url.href});
+    const rows = async () => (await db.query("SELECT workspace_id,content_class FROM content_retention_holds WHERE workspace_id=ANY($1) ORDER BY workspace_id,content_class", [[w,other]])).rows;
+    const initial = await rows();
+    expect(initial).toHaveLength(3);
+    const held = await capture();
+    await secureRestoredDatabase(db, earlier, identity);
+    expect(await rows()).toEqual(initial);
+    await secureRestoredDatabase(db, held, identity, true);
+    expect(await rows()).toEqual(initial);
+    // Operators can append independent audit events on the quarantined copy.
+    // Its local sequence is no longer the source archive's ordering boundary.
+    const audit = await db.connect();
+    try {
+      await audit.query("BEGIN");
+      for (let i = 0; i < 3; i++) {
+        await appendOperationalAudit(audit, actor(), { operation: "recovery.inspection" });
+      }
+      await audit.query("COMMIT");
+    } finally {
+      audit.release();
+    }
+    // Older data can contain an inactive operational mirror without any
+    // class-specific release evidence. An unrelated later audit is insufficient.
+    await f.pool.query("DELETE FROM content_retention_holds WHERE workspace_id=$1 AND content_class='publishedVersions'", [w]);
+    await f.pool.query("UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND id='retention-class-publishedVersions'", [w]);
+    await ordinaryWorkspaceHold(true);
+    const legacySource = await capture();
+    const oldMirror = legacySource.legalHolds!.find(h => h.workspace_id===w && h.id==="retention-class-publishedVersions");
+    expect(oldMirror?.active).toBe(false);
+    expect(oldMirror?.class_observed_sequence ?? null).toBeNull();
+    await secureRestoredDatabase(db, legacySource, identity, true);
+    expect(await rows()).toEqual(initial);
+    await f.pool.query("DELETE FROM operations_legal_holds WHERE workspace_id=$1 AND id='retention-class-publishedVersions'", [w]);
+    await classHold("publishedVersions", false);
+    const released = await capture();
+    const withoutProof = structuredClone(released);
+    for (const h of withoutProof.legalHolds!) Reflect.deleteProperty(h,"class_observed_sequence");
+    await secureRestoredDatabase(db, withoutProof, identity, true);
+    expect(await rows()).toEqual(initial);
+    const wrongScope = structuredClone(released);
+    const mirror = wrongScope.legalHolds!.find(h => h.workspace_id === w && h.id === "retention-class-publishedVersions")!;
+    mirror.resource_id = other;
+    await secureRestoredDatabase(db, wrongScope, identity, true);
+    expect(await rows()).toEqual(initial);
+    await secureRestoredDatabase(db, released, undefined, true);
+    expect(await rows()).toEqual(initial);
+    for (let i=0; i<2; i++) {
+      await secureRestoredDatabase(db, released, identity, true);
+      expect(await rows()).toEqual(initial.filter(r => r.workspace_id !== w || r.content_class !== "publishedVersions"));
+      expect((await db.query("SELECT resource_kind FROM operations_legal_holds WHERE workspace_id=$1 AND active AND id NOT LIKE 'retention-class-%' ORDER BY resource_kind", [w])).rows.map(r=>r.resource_kind)).toEqual(["page","source","workspace"]);
+      await expect(assertOperationalStartup(db)).rejects.toThrow("QUARANTINED");
+    }
+    await classHold("publishedVersions",true);
+    await secureRestoredDatabase(db, await capture(), identity, true);
+    expect(await rows()).toEqual(initial);
+    await secureRestoredDatabase(db, released, identity, true);
+    expect(await rows()).toEqual(initial);
+  } finally {
+    await restored?.end();
+    await f.pool.query(`DROP DATABASE ${name}`);
+  }
+}, 60000);

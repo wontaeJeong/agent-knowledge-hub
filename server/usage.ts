@@ -5,6 +5,20 @@ import { transaction } from "./database";
 import { membership } from "./repository";
 import { effectiveAccess } from "./access/index";
 
+// PostgreSQL events retain microseconds. Keep the cutoff as ISO text across
+// queries so converting it to a JavaScript Date cannot exclude recent events.
+async function usageWindow(db: PoolClient, days: number) {
+  const { rows } = await db.query<{ until: string }>(
+    `SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC',
+      'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS until`,
+  );
+  const to = rows[0].until;
+  const from = new Date(to);
+  from.setUTCHours(0, 0, 0, 0);
+  from.setUTCDate(from.getUTCDate() - days + 1);
+  return { from, to };
+}
+
 export async function usageSummary(
   pool: Pool,
   ctx: Context,
@@ -22,18 +36,13 @@ export async function usageSummary(
           "usage.read_aggregate",
         )
       : role === "reviewer";
-    const now = new Date(
-      (await db.query("SELECT clock_timestamp() AS now")).rows[0].now,
-    );
-    const from = new Date(now);
-    from.setUTCHours(0, 0, 0, 0);
-    from.setUTCDate(from.getUTCDate() - days + 1);
+    const { from, to } = await usageWindow(db, days);
     const principal = aggregate ? null : ctx.principalId;
     const args = [
       ctx.workspaceId,
       principal,
       from.toISOString(),
-      now.toISOString(),
+      to,
     ];
     const filter =
       "workspace_id=$1 AND ($2::text IS NULL OR principal_id=$2) AND at >= $3::timestamptz AND at <= $4::timestamptz";
@@ -72,7 +81,7 @@ export async function usageSummary(
     return {
       scope: aggregate ? "workspace" : "self",
       from: from.toISOString(),
-      to: now.toISOString(),
+      to,
       timezone: "UTC",
       total: counts.total,
       succeeded: counts.succeeded,
@@ -103,13 +112,10 @@ export async function exportUsageCsv(pool: Pool, ctx: Context, days: number): Pr
       [ctx.workspaceId, ctx.principalId],
     );
     const all = managed.rowCount ? managed.rows[0].role === "Admin" : role === "reviewer";
-    const now = (await db.query("SELECT clock_timestamp() AS now")).rows[0].now as Date;
-    const from = new Date(now);
-    from.setUTCHours(0, 0, 0, 0);
-    from.setUTCDate(from.getUTCDate() - days + 1);
+    const { from, to } = await usageWindow(db, days);
     const events = await db.query(
       "SELECT at,operation,succeeded,duration_ms,principal_id FROM usage_events WHERE workspace_id=$1 AND ($2::text IS NULL OR principal_id=$2) AND at >= $3::timestamptz AND at <= $4::timestamptz ORDER BY at DESC,id DESC LIMIT 100001",
-      [ctx.workspaceId, all ? null : ctx.principalId, from.toISOString(), now.toISOString()],
+      [ctx.workspaceId, all ? null : ctx.principalId, from.toISOString(), to],
     );
     if (events.rows.length > 100000) throw Error("EXPORT_TOO_LARGE");
     const headers = ["at_utc", "operation", "succeeded", "duration_ms", "principal_id"];
@@ -160,11 +166,10 @@ export async function exportModelUsageCsv(pool:Pool,ctx:Context,days:number):Pro
   const role=await membership(db,ctx);
   const r=await db.query("SELECT access_role(workspace_id,$2) AS role FROM access_spaces WHERE workspace_id=$1",[ctx.workspaceId,ctx.principalId]);
   const all=r.rowCount?r.rows[0].role==="Admin":role==="reviewer";
-  const now=new Date((await db.query("SELECT clock_timestamp() AS now")).rows[0].now);
-  const from=new Date(now);from.setUTCHours(0,0,0,0);from.setUTCDate(from.getUTCDate()-days+1);
+  const { from, to } = await usageWindow(db, days);
   const events=await db.query(
    "SELECT at,principal_id,operation,provider,backend,model,succeeded,latency_ms,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd FROM model_usage_events WHERE workspace_id=$1 AND ($2::text IS NULL OR principal_id=$2) AND at>=$3 AND at<=$4 ORDER BY at DESC LIMIT 100001",
-   [ctx.workspaceId,all?null:ctx.principalId,from.toISOString(),now.toISOString()],
+   [ctx.workspaceId,all?null:ctx.principalId,from.toISOString(),to],
   );
   if(events.rows.length>100000)throw Error("EXPORT_TOO_LARGE");
   const cols=["at","principal_id","operation","provider","backend","model","succeeded","latency_ms","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","cost_usd"];

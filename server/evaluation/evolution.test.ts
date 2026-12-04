@@ -1,4 +1,7 @@
-import { test, expect, vi } from "vitest";
+// @ts-expect-error the offline evaluator is a JavaScript module
+import { adjudicatePilot, pilotDigest } from "../../scripts/evaluation/pilot.mjs";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { test, expect } from "bun:test";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import * as oidc from "openid-client";
@@ -119,11 +122,11 @@ test("three actual HTTP model maintenance cycles create maintained snapshots and
   ]);
   const modelBase = `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`,
     issuer = `http://127.0.0.1:${(idp.address() as { port: number }).port}`;
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "loopback");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "litellm");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "p10-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "loopback");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_PROVIDER", "litellm");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "p10-fixture");
   const runtime = new RuntimeService(f.pool);
   for (const [id, content] of [
     ["source-b", "Linux 1.0 반증: 실패"],
@@ -473,11 +476,42 @@ test("three actual HTTP model maintenance cycles create maintained snapshots and
       driver,
       stages,
       heldout,
-      expected,
-      config: configEval,
+      expected: { ...expected, approval: "synthetic-fixture-labels" },
+      config: {
+        ...configEval,
+        appCommit: "a".repeat(40),
+        datasetVersion: "fixture-v1",
+      },
+      pilotProtocol: {
+        host: "loopback-http",
+        hostVersion: "1",
+        environment: "synthetic",
+        domain: "fixture",
+        approvalRef: "fixture-protocol",
+        judge: "independent-fixture",
+        minAssignedPerCondition: 3,
+        minSupportRate: 1,
+        minTaskGain: 0.1,
+        maxCost: 2,
+      },
     });
     const maintained = experiment.maintenance;
     const report = experiment.evaluation;
+    expect(experiment.pilot.protocol.hostVersion).toBe("1");
+    expect(experiment.pilot.heldoutHash).toBe(report.heldoutHash);
+    const reviewed = adjudicatePilot(JSON.parse(JSON.stringify(experiment)), {
+      runHash: pilotDigest(experiment),
+      judge: "independent-fixture",
+      reviewedAt: new Date().toISOString(),
+      rows: [],
+    });
+    expect(reviewed.conditions.maintained).toMatchObject({
+      assigned: 3,
+      reviewed: 0,
+      unmeasured: 3,
+    });
+    expect(reviewed.thresholdsMet).toBe(false);
+
     expect(maintained.status).toBe("completed");
     const schemaText = await (
       await import("node:fs/promises")
@@ -646,6 +680,6 @@ test("three actual HTTP model maintenance cycles create maintained snapshots and
       ),
     );
     await f.pool.end();
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
   }
 }, 30000);

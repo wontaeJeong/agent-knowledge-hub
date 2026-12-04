@@ -1,13 +1,14 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 let roots: ReturnType<typeof createRoot>[] = [];
 afterEach(async () => {
   for (const root of roots) await act(async () => root.unmount());
   roots = [];
   document.body.innerHTML = "";
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
   vi.restoreAllMocks();
 });
 const keys = [
@@ -25,8 +26,8 @@ const summary = () =>
     keys.map((k) => [k, { status: "ready", items: [], nextCursor: null }]),
   );
 async function mount(api: any, principalId = "editor") {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const m = await import(/* @vite-ignore */ String("./Home")).catch(() => ({
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const m = await import(String("./Home")).catch(() => ({
     Home: undefined,
   }));
   expect(m.Home, "personal Home component").toBeDefined();
@@ -117,9 +118,9 @@ test("loading and account generation never show previous personal rows or late r
 test("exact page-bound draft beyond first 25 delegates to the existing editor with original CAS/base", async () => {
   const { DocumentComposer } = await import("./DocumentComposer");
   const { OperationalApi } = await import("../api");
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("requestAnimationFrame", (fn: any) => setTimeout(fn, 0));
-  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("requestAnimationFrame", (fn: any) => setTimeout(fn, 0));
+  stubGlobal("cancelAnimationFrame", clearTimeout);
   const api = new OperationalApi();
   const exact = {
     id: "older-exact",

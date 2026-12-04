@@ -6,10 +6,11 @@ import { authorizeActionDb, effectiveAccess } from "../access/index";
 import { fingerprint } from "../provenance";
 import { appendOperationalAudit } from "../operations/service";
 import { selectErasureRows, type ProductRow } from "../operations/erasure";
+import { canonicalGraph, resourceId as id, type Resource } from "./canonical-lineage";
+import { attachmentLineageKey } from "./legal-holds";
 import { inventory, unknownPrivateReference } from "./inventory";
 import { allContentReferences } from "../../scripts/k8s/operations-storage-graph.mjs";
-const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
-  hash = z.string().regex(/^[a-f0-9]{64}$/);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const selectionItem = z.discriminatedUnion("kind", [
   z
     .object({
@@ -32,7 +33,6 @@ export const selectionSchema = z
       ctx.addIssue({ code: "custom", message: "DUPLICATE_SELECTION" });
   });
 type Selection = z.infer<typeof selectionItem>;
-type Resource = { kind: "page" | "source"; id: string };
 type Candidate = {
   selection: Selection;
   eligible: boolean;
@@ -145,45 +145,84 @@ async function assertAccess(
         });
   }
 }
-/** A typed envelope is not permission to inspect a private answer. Only the
- * current owner with readable ancestry may use body-dependent reference checks. */
-export async function readableAnswerIds(db: PoolClient, ctx: Context) {
-  const visible = new Set<string>();
-  const answers = (
-    await db.query(
-      `SELECT id,jsonb_typeof(data->'citations') AS citation_type,data->'requestAuthorizationPending' AS pending,jsonb_build_object('pageIds',data->'inputEnvelope'->'pageIds','sourceIds',data->'inputEnvelope'->'sourceIds','citations',(SELECT coalesce(jsonb_agg(jsonb_build_object('pageId',c->'pageId','version',c->'version')),'[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(data->'citations')='array' THEN data->'citations' ELSE '[]'::jsonb END) c)) AS lineage FROM runtime_answers WHERE workspace_id=$1 AND principal_id=$2`,
-      [ctx.workspaceId, ctx.principalId],
-    )
-  ).rows;
-  for (const answer of answers) {
-    const parsed = z
-      .object({
-        pageIds: z.array(id),
-        sourceIds: z.array(id),
-        citations: z.array(
-          z.object({ pageId: id, version: z.number().int().positive() }),
-        ),
-      })
-      .safeParse(answer.lineage);
-    if (answer.pending || answer.citation_type !== "array" || !parsed.success)
-      continue;
-    const lineage: Resource[] = [
-      ...new Set([
-        ...parsed.data.pageIds,
-        ...parsed.data.citations.map((c) => c.pageId),
-      ]),
-    ].map((id) => ({ kind: "page", id }));
-    lineage.push(
-      ...parsed.data.sourceIds.map((id) => ({ kind: "source" as const, id })),
+// Use one projection for owner discovery, explicit administrative review, and
+// signed replay. Only resource identifiers and the original JSON type leave SQL.
+const answerMetadata = `
+  data->'at' AS retained_at,
+  (NOT (data ? 'requestAuthorizationPending') OR data->'requestAuthorizationPending'='false'::jsonb) AS authorized,
+  jsonb_typeof(data->'citations') AS citation_type,
+  jsonb_build_object(
+    'pageIds', data->'inputEnvelope'->'pageIds',
+    'sourceIds', data->'inputEnvelope'->'sourceIds',
+    'citations', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'pageId', c->'pageId', 'version', c->'version')), '[]'::jsonb)
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(data->'citations')='array'
+        THEN data->'citations' ELSE '[]'::jsonb END) c)
+  ) AS lineage`;
+const answerLineage = z.object({
+  pageIds: z.array(id),
+  sourceIds: z.array(id),
+  citations: z.array(
+    z.object({ pageId: id, version: z.number().int().positive() }),
+  ),
+});
+async function verifiedAnswerLineage(
+  db: PoolClient,
+  ctx: Context,
+  row: { citation_type: unknown; authorized: unknown; lineage: unknown },
+  recovery: boolean,
+): Promise<Resource[] | undefined> {
+  const parsed = answerLineage.safeParse(row.lineage);
+  if (
+    row.citation_type !== "array" ||
+    row.authorized !== true ||
+    !parsed.success
+  )
+    return undefined;
+  const { citations, pageIds, sourceIds } = parsed.data;
+  const missing = await db.query(
+    `
+    SELECT 1 FROM unnest($2::text[]) p(id) WHERE NOT EXISTS (
+      SELECT 1 FROM pages WHERE workspace_id=$1 AND id=p.id)
+    UNION ALL
+    SELECT 1 FROM unnest($3::text[]) s(id) WHERE NOT EXISTS (
+      SELECT 1 FROM sources WHERE workspace_id=$1 AND id=s.id)
+    LIMIT 1`,
+    [ctx.workspaceId, pageIds, sourceIds],
+  );
+  if (missing.rowCount) return undefined;
+  for (const citation of citations) {
+    const found = await db.query(
+      "SELECT 1 FROM versions WHERE workspace_id=$1 AND page_id=$2 AND number=$3",
+      [ctx.workspaceId, citation.pageId, citation.version],
     );
+    if (!found.rowCount) return undefined;
+    if (!recovery)
+      await authorizeActionDb(db, ctx, "knowledge.read", {
+        kind: "page",
+        id: citation.pageId,
+        version: citation.version,
+      });
+  }
+  const pages = new Set([...pageIds, ...citations.map((c) => c.pageId)]);
+  return [
+    ...Array.from(pages, (id) => ({ kind: "page" as const, id })),
+    ...sourceIds.map((id) => ({ kind: "source" as const, id })),
+  ];
+}
+export async function readableAnswerIds(db: PoolClient, ctx: Context, rows: ProductRow[], graph = canonicalGraph(rows)) {
+  const visible = new Set<string>();
+  const answers = await db.query(
+    `SELECT id,${answerMetadata} FROM runtime_answers WHERE workspace_id=$1 AND principal_id=$2`,
+    [ctx.workspaceId, ctx.principalId],
+  );
+  for (const answer of answers.rows) {
     try {
-      await assertAccess(db, ctx, { lineage });
-      for (const citation of parsed.data.citations)
-        await authorizeActionDb(db, ctx, "knowledge.read", {
-          kind: "page",
-          id: citation.pageId,
-          version: citation.version,
-        });
+      const lineage = await verifiedAnswerLineage(db, ctx, answer, false);
+      if (!lineage) continue;
+      const complete = graph.closure(lineage);
+      if (!complete) continue;
+      await assertAccess(db, ctx, { lineage: complete });
       visible.add(answer.id);
     } catch (error) {
       if (
@@ -195,138 +234,14 @@ export async function readableAnswerIds(db: PoolClient, ctx: Context) {
   }
   return visible;
 }
-/** Only canonical version targets and the current published index are link evidence.
- * Source.targetPageId describes a suggested placement and carries no reader or hold authority. */
-function publishedLinkTargets(rows: ProductRow[]) {
-  const targets = new Map<string, Set<string>>();
-  const invalid = new Set<string>();
-  const latest = new Map<string, number>();
-  const references = z.array(z.object({ targetPageId: id })).nullish();
-  function add(pageId: string, target: string) {
-    if (!targets.has(pageId)) targets.set(pageId, new Set());
-    targets.get(pageId)!.add(target);
-  }
-  for (const row of rows) {
-    if (row.table !== "versions") continue;
-    const pageId = String(row.data.page_id);
-    latest.set(
-      pageId,
-      Math.max(latest.get(pageId) ?? 0, Number(row.data.number)),
-    );
-    const parsed = references.safeParse(
-      (row.data.data as { linkReferences?: unknown }).linkReferences,
-    );
-    if (!parsed.success) invalid.add(pageId);
-    else
-      for (const reference of parsed.data ?? [])
-        add(pageId, reference.targetPageId);
-  }
-  for (const row of rows) {
-    if (row.table !== "published_page_links") continue;
-    const pageId = String(row.data.page_id);
-    if (latest.get(pageId) !== Number(row.data.version)) continue;
-    const target = id.safeParse(row.data.target_page_id);
-    if (target.success) add(pageId, target.data);
-    else invalid.add(pageId);
-  }
-  return { targets, invalid };
-}
-/** Classify canonical private records using metadata and current authorization only.
- * Every historical dependency and containing page participates, not just the
- * latest version or the selected artifact's lineage. Bodies stay in PostgreSQL. */
 async function readableCanonicalRows(
-  db: PoolClient,
-  ctx: Context,
-  rows: ProductRow[],
-  published: ReturnType<typeof publishedLinkTargets>,
-  recovery: boolean,
+  db: PoolClient, ctx: Context, rows: ProductRow[],
+  graph: ReturnType<typeof canonicalGraph>, recovery: boolean,
 ) {
-  const ids = z.array(id).nullish();
-  const versionMetadata = z.object({
-    sourceIds: ids,
-    pageIds: ids,
-    provenance: z.object({ sourceIds: ids, pageIds: ids }).nullish(),
-    dependencyVersions: z.record(id, z.number().int().positive()).nullish(),
-  });
-  type Node = { resource: Resource; dependencies: string[]; valid: boolean };
-  const nodes = new Map<string, Node>();
-  for (const row of rows) {
-    if (row.table !== "sources" && row.table !== "pages") continue;
-    const parsedId = id.safeParse(row.data.id);
-    if (!parsedId.success) continue;
-    const resource: Resource = {
-      kind: row.table === "sources" ? "source" : "page",
-      id: parsedId.data,
-    };
-    const node: Node = { resource, dependencies: [], valid: true };
-    nodes.set(`${resource.kind}:${resource.id}`, node);
-    if (resource.kind === "source") continue;
-    const page = z.object({ links: ids }).safeParse(row.data.data);
-    node.valid = page.success && !published.invalid.has(resource.id);
-    for (const target of published.targets.get(resource.id) ?? [])
-      node.dependencies.push(`page:${target}`);
-    if (page.success)
-      node.dependencies.push(
-        ...(page.data.links ?? []).map((p) => `page:${p}`),
-      );
-    const versions = rows.filter(
-      (r) => r.table === "versions" && r.data.page_id === resource.id,
-    );
-    if (!versions.length) node.valid = false;
-    for (const version of versions) {
-      const parsed = versionMetadata.safeParse(version.data.data);
-      if (!parsed.success) {
-        node.valid = false;
-        continue;
-      }
-      const d = parsed.data;
-      for (const [pageId, number] of Object.entries(d.dependencyVersions ?? {}))
-        if (
-          !rows.some(
-            (r) =>
-              r.table === "versions" &&
-              r.data.page_id === pageId &&
-              Number(r.data.number) === number,
-          )
-        )
-          node.valid = false;
-      node.dependencies.push(
-        ...[...(d.sourceIds ?? []), ...(d.provenance?.sourceIds ?? [])].map(
-          (s) => `source:${s}`,
-        ),
-        ...[
-          ...(d.pageIds ?? []),
-          ...(d.provenance?.pageIds ?? []),
-          ...Object.keys(d.dependencyVersions ?? {}),
-        ].map((p) => `page:${p}`),
-      );
-    }
-    const state = rows.find(
-      (r) =>
-        r.table === "workflow_document_state" && r.data.page_id === resource.id,
-    );
-    if (state?.data.parent_id != null) {
-      const parent = id.safeParse(state.data.parent_id);
-      if (!parent.success) node.valid = false;
-      else node.dependencies.push(`page:${parent.data}`);
-    }
-  }
-  const closure = (key: string) => {
-    const pending = [key],
-      seen = new Set<string>();
-    while (pending.length) {
-      const next = pending.pop()!;
-      if (seen.has(next)) continue;
-      seen.add(next);
-      const node = nodes.get(next);
-      if (!node?.valid) return undefined;
-      pending.push(...node.dependencies);
-    }
-    return seen;
-  };
+  const {nodes, closure} = graph;
   const authorized = new Set<string>();
   for (const [key, node] of nodes) {
-    if (!closure(key)) continue;
+    if (!closure([node.resource])) continue;
     // Signed recovery is not an operator read. Its existing internal reference
     // check still scans canonical content and enforces holds/identity/CAS, with
     // no preview DTO exposed and no manufactured reader grants. Unknown private
@@ -347,9 +262,10 @@ async function readableCanonicalRows(
     }
   }
   const readable = (key: string) => {
-    const lineage = closure(key);
+    const resource = nodes.get(key)?.resource;
+    const lineage = resource && closure([resource]);
     return (
-      lineage !== undefined && [...lineage].every((k) => authorized.has(k))
+      lineage !== undefined && lineage.every(r => authorized.has(`${r.kind}:${r.id}`))
     );
   };
   return new Set(
@@ -399,7 +315,7 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
       ctx.workspaceId,
     ])
   ).rows;
-  const published = publishedLinkTargets(rows);
+  const canonical = canonicalGraph(rows);
   return {
     rows,
     storage,
@@ -409,13 +325,13 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     shares,
     acl,
     accessPolicy,
-    readableAnswers: await readableAnswerIds(db, ctx),
-    published,
+    readableAnswers: await readableAnswerIds(db, ctx, rows, canonical),
+    canonical,
     readableCanonical: await readableCanonicalRows(
       db,
       ctx,
       rows,
-      published,
+      canonical,
       recovery,
     ),
   };
@@ -441,7 +357,7 @@ export async function previewPruning(
     accessPolicy,
     readableAnswers,
     readableCanonical,
-    published,
+    canonical,
   } = graph ?? (await pruningGraph(db, ctx, recovery));
   const chosen = rows.filter((r) => d.selection.some((s) => targetRow(r, s)));
   const records: Candidate[] = [];
@@ -534,39 +450,19 @@ export async function previewPruning(
       )
         reasons.push("SHARED_LIVE_BLOB");
     } else if (s.kind === "runtime-answer") {
-      const data = (
+      const answer = (
         await db.query(
-          `SELECT jsonb_build_object('at',data->'at','pageIds',data->'inputEnvelope'->'pageIds','sourceIds',data->'inputEnvelope'->'sourceIds','citations',(SELECT coalesce(jsonb_agg(jsonb_build_object('pageId',c->'pageId','version',c->'version')),'[]') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(data->'citations')='array' THEN data->'citations' ELSE '[]'::jsonb END) c)) AS lineage FROM runtime_answers WHERE workspace_id=$1 AND id=$2`,
+          `SELECT ${answerMetadata} FROM runtime_answers WHERE workspace_id=$1 AND id=$2`,
           [ctx.workspaceId, s.id],
         )
-      ).rows[0].lineage;
-      retainedAt = data.at;
-      const parsed = z
-        .object({
-          pageIds: z.array(id),
-          sourceIds: z.array(id),
-          citations: z.array(
-            z.object({ pageId: id, version: z.number().int().positive() }),
-          ),
-        })
-        .safeParse(data);
-      if (!parsed.success) reasons.push("UNKNOWN_LINEAGE");
-      else {
-        for (const pageId of new Set([
-          ...parsed.data.pageIds,
-          ...parsed.data.citations.map((c) => c.pageId),
-        ]))
-          lineage.push({ kind: "page", id: pageId });
-        for (const sourceId of parsed.data.sourceIds)
-          lineage.push({ kind: "source", id: sourceId });
-        if (!recovery)
-          for (const c of parsed.data.citations)
-            await authorizeActionDb(db, ctx, "knowledge.read", {
-              kind: "page",
-              id: c.pageId,
-              version: c.version,
-            });
+      ).rows[0];
+      retainedAt = answer.retained_at;
+      const verified = await verifiedAnswerLineage(db, ctx, answer, recovery);
+      if (!verified) {
+        if (!recovery) throw Error("NOT_FOUND");
+        reasons.push("UNKNOWN_LINEAGE");
       }
+      else lineage.push(...verified);
       excluded = chosen.filter(
         (r) => r.table === "runtime_answers" || r.table === "runtime_jobs",
       );
@@ -600,43 +496,11 @@ export async function previewPruning(
       else if (Date.now() - at < minimum * 86400000)
         reasons.push("MINIMUM_RETENTION_PERIOD");
     }
-    const expanded = new Set<string>();
-    for (let n = 0; n < lineage.length; n++) {
-      const ref = lineage[n],
-        key = `${ref.kind}:${ref.id}`;
-      if (expanded.has(key)) continue;
-      expanded.add(key);
-      if (lineage.length > 1000) throw Error("RETENTION_GRAPH_BOUND");
-      if (ref.kind === "page") {
-        if (published.invalid.has(ref.id)) reasons.push("UNKNOWN_REFERENCE");
-        for (const target of published.targets.get(ref.id) ?? []) {
-          if (!expanded.has(`page:${target}`))
-            lineage.push({ kind: "page", id: target });
-        }
-        for (const r of rows.filter(
-          (r) => r.table === "versions" && r.data.page_id === ref.id,
-        )) {
-          const data = r.data.data as {
-            sourceIds?: string[];
-            pageIds?: string[];
-            provenance?: { sourceIds?: string[]; pageIds?: string[] };
-            dependencyVersions?: Record<string, number>;
-          };
-          for (const src of new Set([
-            ...(data.sourceIds ?? []),
-            ...(data.provenance?.sourceIds ?? []),
-          ]))
-            if (!expanded.has(`source:${src}`))
-              lineage.push({ kind: "source", id: src });
-          for (const pageId of new Set([
-            ...(data.pageIds ?? []),
-            ...(data.provenance?.pageIds ?? []),
-            ...Object.keys(data.dependencyVersions ?? {}),
-          ]))
-            if (!expanded.has(`page:${pageId}`))
-              lineage.push({ kind: "page", id: pageId });
-        }
-      }
+    const complete = canonical.closure(lineage);
+    if (complete) lineage.splice(0, lineage.length, ...complete);
+    else {
+      if (!recovery) throw Error("NOT_FOUND");
+      reasons.push("UNKNOWN_REFERENCE");
     }
     const unknown = rows.filter((r) => {
       if (excluded.includes(r)) return false;
@@ -904,7 +768,7 @@ export async function executePruning(
     );
   for (const c of preview.records)
     await db.query(
-      "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,identity_hash) VALUES($1,$2,$3,$4,$5,$6,$7)",
+      "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,identity_hash,purge_lineage,purge_size) VALUES($1,$2,$3,$4,$5,$6,$7,$8,(SELECT size FROM storage_blobs WHERE workspace_id=$1 AND id=$9 AND sha256=$10))",
       [
         ctx.workspaceId,
         c.selection.kind,
@@ -913,6 +777,11 @@ export async function executePruning(
         p.preview_hash,
         ctx.principalId,
         c.identityHash ?? null,
+        c.selection.kind === "attachment-version"
+          ? JSON.stringify(c.lineage)
+          : null,
+        c.blobId ?? null,
+        c.contentHash ?? null,
       ],
     );
   await removeCandidates(db, ctx.workspaceId, preview.records);
@@ -1007,7 +876,7 @@ export async function listPruning(db: PoolClient, ctx: Context) {
       graph.readableAnswers.has(String(r.data.id))
     )
       selection.push({ kind: "runtime-answer", id: String(r.data.id) });
-    if (r.table === "runtime_jobs")
+    if (r.table === "runtime_jobs" && r.data.principal_id === ctx.principalId)
       selection.push({ kind: "runtime-job", id: String(r.data.id) });
   }
   const items = [];
@@ -1087,7 +956,7 @@ export async function replayGranularPruning(
     throw Error("RETENTION_EXCLUSIVE_GATE_REQUIRED");
   const retired = (
     await db.query(
-      "SELECT artifact_kind,artifact_id,hashes,identity_hash FROM operations_erased_artifacts WHERE workspace_id=$1 AND artifact_kind IN('attachment-version','runtime-answer','runtime-job') ORDER BY artifact_kind,artifact_id",
+      "SELECT artifact_kind,artifact_id,hashes,identity_hash,purge_lineage,purge_size FROM operations_erased_artifacts WHERE workspace_id=$1 AND artifact_kind IN('attachment-version','runtime-answer','runtime-job') ORDER BY artifact_kind,artifact_id",
       [workspaceId],
     )
   ).rows;
@@ -1103,7 +972,7 @@ export async function replayGranularPruning(
       ).rows[0];
       const blob = (
         await db.query(
-          "SELECT sha256 FROM storage_blobs WHERE workspace_id=$1 AND id=$2",
+          "SELECT sha256,size FROM storage_blobs WHERE workspace_id=$1 AND id=$2",
           [workspaceId, blobId],
         )
       ).rows[0];
@@ -1112,7 +981,8 @@ export async function replayGranularPruning(
         !existing ||
         existing.blob_id !== blobId ||
         !blob ||
-        !a.hashes.includes(blob.sha256)
+        !a.hashes.includes(blob.sha256) ||
+        (a.purge_size != null && a.purge_size !== blob.size)
       )
         throw Error("RETENTION_REPLAY_REFERENCE_CONFLICT");
       selection.push(
@@ -1143,7 +1013,21 @@ export async function replayGranularPruning(
     { selection },
     true,
   );
-  if (preview.records.some((r) => !r.eligible))
-    throw Error("RETENTION_REPLAY_REFERENCE_CONFLICT");
+  const signed = new Map(
+    retired
+      .filter((a) => a.artifact_kind === "attachment-version")
+      .map((a) => [a.artifact_id, a.purge_lineage]),
+  );
+  for (const record of preview.records) {
+    if (!record.eligible) throw Error("RETENTION_REPLAY_REFERENCE_CONFLICT");
+    if (record.selection.kind !== "attachment-version") continue;
+    const original = signed.get(record.artifactId);
+    // A historical ID and matching file hash cannot authorize retirement of
+    // another parent's attachment. Preserve the restored row and quarantine
+    // when an old ledger has no independent evidence of its original parent.
+    const binding = attachmentLineageKey(original);
+    if (!binding || binding !== attachmentLineageKey(record.lineage))
+      throw Error("RETENTION_REPLAY_REFERENCE_CONFLICT");
+  }
   await removeCandidates(db, workspaceId, preview.records);
 }

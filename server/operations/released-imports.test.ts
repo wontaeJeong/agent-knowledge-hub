@@ -1,4 +1,4 @@
-import { test, expect, afterAll } from "vitest";
+import { test, expect, afterAll } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
@@ -105,6 +105,7 @@ test("released006 raw chunks/parsed/results/disclosures are real source closure;
   let created = false,
     restored: Pool | undefined;
   try {
+    await f.pool.query("UPDATE import_runs SET processed_inputs=$2,processed_at=now() WHERE workspace_id=$1 AND id='released-run'",[f.workspaceId,{"f:fixture":"synthetic"}]);
     const sourceDb = (await f.pool.query("SELECT current_database() AS name"))
         .rows[0].name,
       dump = run(["pg_dump", "-U", "knowledge", "-d", sourceDb, "-Fc"]);
@@ -116,6 +117,7 @@ test("released006 raw chunks/parsed/results/disclosures are real source closure;
       previewHash: p.previewHash,
       confirm: "ERASE_PREVIEWED_RESOURCE_LINEAGE",
     });
+    expect((await f.pool.query("SELECT processed_inputs,processed_at FROM import_runs WHERE workspace_id=$1 AND id='released-run'",[f.workspaceId])).rows[0]).toEqual({processed_inputs:null,processed_at:null});
     const row = (
       await f.pool.query(
         "SELECT octet_length(data) AS n FROM import_parts WHERE workspace_id=$1",

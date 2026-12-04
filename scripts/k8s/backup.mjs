@@ -17,7 +17,7 @@ if (
   !process.env.CONTENT_DIRECTORY
 ) {
   console.error(
-    "Usage: DATABASE_URL=... CONTENT_DIRECTORY=... node scripts/k8s/backup.mjs CONTEXT NAMESPACE INDEPENDENT_BACKUP_MOUNT",
+    "Usage: DATABASE_URL=... CONTENT_DIRECTORY=... bun scripts/k8s/backup.mjs CONTEXT NAMESPACE INDEPENDENT_BACKUP_MOUNT",
   );
   process.exit(1);
 }
@@ -38,8 +38,10 @@ const base = [
 const run = (args) =>
   execFileSync("kubectl", [...base, ...args], { maxBuffer: 512 * 1024 * 1024 });
 try {
-  const database = (await pool.query("SELECT current_database() AS name"))
-    .rows[0].name;
+  const { name: database, role } = (await pool.query("SELECT current_database() AS name, current_user AS role")).rows[0];
+  const localFixture = context === "kind-knowledge-hub-dev" && namespace === "agent-knowledge-hub-local";
+  if (role !== "knowledge_backup" && !(localFixture && role === "knowledge"))
+    throw Error("DEDICATED_BACKUP_ROLE_REQUIRED");
   // Never gate one DB while accidentally dumping another cluster through kubectl.
   const local = (
     await pool.query(
@@ -49,7 +51,7 @@ try {
   const remote = run([
     "psql",
     "-U",
-    "knowledge",
+    role,
     "-d",
     database,
     "-At",
@@ -78,10 +80,10 @@ try {
     ),
     dumpDatabase: async (signal) =>
       streaming
-        ? kubectlDump(base, database, signal)
+        ? kubectlDump(base, database, role, signal)
         : execFileSync(
             "kubectl",
-            [...base, "pg_dump", "-U", "knowledge", "-d", database, "-Fc"],
+            [...base, "pg_dump", "-U", role, "-d", database, "-Fc"],
             { timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024, stdio: "pipe" },
           ),
   });

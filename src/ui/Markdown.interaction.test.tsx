@@ -1,7 +1,7 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, it, expect } from "vitest";
+import { afterEach, it, expect } from "bun:test";
 import { Markdown, type AttachmentReader, type ImagePreview } from "./Markdown";
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }

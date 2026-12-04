@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type OperationalApi } from "../api";
 import { convenienceHref } from "./route";
 export const inboxTypeLabels = {
+  "outcome-correction":"업무 정정 재확인",
+  "document-request-answered":"문서 요청 답변",
+  "feedback-result": "답변 신고 처리",
   mention: "멘션",
   "document-updated": "문서 변경",
   "review-requested": "검토 요청",
@@ -13,7 +16,10 @@ export const inboxTypeLabels = {
 };
 export type InboxType = keyof typeof inboxTypeLabels;
 export type InboxTarget =
-  | { kind: "document"; pageId: string }
+  | { kind: "document"; pageId: string; version?: number }
+  | {kind:"outcome-corrections"}
+  | {kind:"document-requests"}
+  | { kind: "feedback" }
   | { kind: "comment"; pageId: string; commentId: string }
   | { kind: "review" | "job" | "access-request"; id: string };
 export interface InboxItem {
@@ -42,12 +48,18 @@ export interface InboxProps {
   onNavigate?: (href: string) => boolean | void;
 }
 export function inboxHref(spaceId: string, target: InboxTarget) {
+  if(target.kind==="document-requests" || target.kind==="outcome-corrections")return convenienceHref({kind:"section",spaceId,section:"tasks"});
+  if (target.kind === "feedback")
+    return convenienceHref({ kind: "console", spaceId, tab: "query" });
   return convenienceHref(
     target.kind === "document" || target.kind === "comment"
       ? {
           kind: "document",
           spaceId,
           document: target.pageId,
+          ...(target.kind === "document" && target.version
+            ? { version: target.version }
+            : {}),
           ...(target.kind === "comment" ? { comment: target.commentId } : {}),
         }
       : {
@@ -90,7 +102,11 @@ export function useInbox(
     scope = useRef({ key, query, api, epoch: 0 }),
     expired = useRef(onExpired);
   expired.current = onExpired;
-  if (scope.current.key !== key || scope.current.query !== query || scope.current.api !== api) {
+  if (
+    scope.current.key !== key ||
+    scope.current.query !== query ||
+    scope.current.api !== api
+  ) {
     scope.current = { key, query, api, epoch: scope.current.epoch + 1 };
     generation.current++;
   }
@@ -100,11 +116,21 @@ export function useInbox(
     const request = ++generation.current;
     try {
       const result = await api.get<InboxPage>(`/collaboration/inbox?${query}`);
-      if (!active.current || scope.current.epoch !== epoch || request !== generation.current) return;
+      if (
+        !active.current ||
+        scope.current.epoch !== epoch ||
+        request !== generation.current
+      )
+        return;
       setPage(result);
       setError("");
     } catch (e) {
-      if (!active.current || scope.current.epoch !== epoch || request !== generation.current) return;
+      if (
+        !active.current ||
+        scope.current.epoch !== epoch ||
+        request !== generation.current
+      )
+        return;
       setPage(null);
       setError(inboxFailure(e));
       if (e instanceof ApiError && e.status === 401) expired.current?.();
@@ -153,7 +179,10 @@ export function useInbox(
   }, [refresh]);
   const mutate = async (path: string, body: unknown) => {
     const operation = ++mutationSequence.current;
-    const current = () => active.current && scope.current.epoch === epoch && mutationSequence.current === operation;
+    const current = () =>
+      active.current &&
+      scope.current.epoch === epoch &&
+      mutationSequence.current === operation;
     generation.current++;
     setBusy(true);
     try {
@@ -162,7 +191,8 @@ export function useInbox(
       notify();
     } catch (e) {
       if (!current()) {
-        if (active.current && scope.current.key === key) void currentRefresh.current();
+        if (active.current && scope.current.key === key)
+          void currentRefresh.current();
         return;
       }
       setPage(null);

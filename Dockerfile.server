@@ -1,22 +1,30 @@
-FROM node:24.22.2-bookworm-slim AS build
+FROM oven/bun:1.4.5-slim AS dependencies
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
+
+FROM oven/bun:1.4.5-slim AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
 COPY . .
-RUN npm run build
-RUN npm prune --omit=dev
-FROM node:24.22.2-bookworm-slim
+RUN bun run build
+
+FROM oven/bun:1.4.5-slim
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/dist ./dist
-COPY --from=build --chown=node:node /app/server ./server
-COPY --from=build --chown=node:node /app/src/domain ./src/domain
-COPY --from=build --chown=node:node /app/scripts/migrate.mts ./scripts/migrate.mts
-COPY --from=build --chown=node:node /app/wiki ./wiki
-COPY --from=build --chown=node:node /app/package.json ./package.json
-COPY --from=build --chown=node:node /app/THIRD_PARTY_NOTICES.md ./THIRD_PARTY_NOTICES.md
-COPY --from=build --chown=node:node /app/third-party-licenses ./third-party-licenses
-USER node
+COPY --from=dependencies --chown=bun:bun /app/node_modules ./node_modules
+COPY --from=build --chown=bun:bun /app/dist ./dist
+COPY --from=build --chown=bun:bun /app/server ./server
+COPY --from=build --chown=bun:bun /app/src/domain ./src/domain
+COPY --from=build --chown=bun:bun /app/src/entry.ts ./src/entry.ts
+COPY --from=build --chown=bun:bun /app/scripts/migrate.mts ./scripts/migrate.mts
+COPY --from=build --chown=bun:bun /app/scripts/k8s/operations-storage-graph.mjs ./scripts/k8s/operations-storage-graph.mjs
+COPY --from=build --chown=bun:bun /app/scripts/evaluation/evolution.mjs /app/scripts/evaluation/maintenance.mjs /app/scripts/evaluation/provider.mjs ./scripts/evaluation/
+COPY --from=build --chown=bun:bun /app/wiki ./wiki
+COPY --from=build --chown=bun:bun /app/package.json ./package.json
+COPY --from=build --chown=bun:bun /app/THIRD_PARTY_NOTICES.md ./THIRD_PARTY_NOTICES.md
+COPY --from=build --chown=bun:bun /app/third-party-licenses ./third-party-licenses
+USER bun
 EXPOSE 8080
-CMD ["npm", "run", "start:server"]
+CMD ["bun", "server/runtime/main.ts"]

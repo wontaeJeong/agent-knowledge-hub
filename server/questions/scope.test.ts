@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fixture, adoptFixture, source, page } from "../test-support";
 import { RuntimeService } from "../runtime/knowledge";
 import { AgentService } from "../agents/service";
@@ -13,10 +14,10 @@ beforeEach(async () => {
   f = await fixture();
   await adoptFixture(f.pool, f.workspaceId);
   inputs = [];
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", "http://127.0.0.1:4444/v1");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "scope-fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", "http://127.0.0.1:4444/v1");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "synthetic");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "scope-fixture");
   await approveLocalTransmissionFixture(
     f.pool,
     f.workspaceId,
@@ -45,7 +46,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await f.pool.end();
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 const actor = () => ({
   ...f.reader,

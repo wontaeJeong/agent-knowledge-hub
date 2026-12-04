@@ -272,7 +272,7 @@ export class ScheduledPublicationService {
   async runDue() {
     const rows = (
       await this.pool.query(
-        "SELECT * FROM scheduled_publications WHERE status='scheduled' AND due_at<=clock_timestamp() ORDER BY due_at LIMIT 25",
+        "SELECT * FROM scheduled_publications WHERE status='scheduled' AND COALESCE(retry_at,due_at)<=clock_timestamp() ORDER BY COALESCE(retry_at,due_at),id LIMIT 25",
       )
     ).rows as ScheduledPublicationRow[];
     for (const candidate of rows) {
@@ -286,7 +286,17 @@ export class ScheduledPublicationService {
           ctx.authorization?.sessionId !== candidate.session_id
         )
           throw Error("AUTHORIZATION_REQUIRED");
-      } catch {
+      } catch (error) {
+        if (error instanceof Error && error.message === "AUTH_BACKEND_UNAVAILABLE" &&
+            new Date(candidate.grant_expires_at).getTime() > Date.now()) {
+          await transaction(this.pool, candidate.workspace_id, (db) =>
+            db.query(
+              "UPDATE scheduled_publications SET error_code='AUTH_BACKEND_UNAVAILABLE',retry_at=LEAST(grant_expires_at,clock_timestamp()+interval '15 seconds') WHERE id=$1 AND status='scheduled'",
+              [candidate.id],
+            ),
+          );
+          continue;
+        }
         authFailed = true;
       }
       try {
@@ -319,7 +329,7 @@ export class ScheduledPublicationService {
             `scheduled-publication:${row.id}`,
           );
           await db.query(
-            "UPDATE scheduled_publications SET status='published',finished_at=clock_timestamp(),result=$2,session_id=NULL WHERE id=$1",
+            "UPDATE scheduled_publications SET status='published',error_code=NULL,finished_at=clock_timestamp(),result=$2,session_id=NULL WHERE id=$1",
             [row.id, result],
           );
         });

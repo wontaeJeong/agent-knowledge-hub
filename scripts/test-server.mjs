@@ -144,16 +144,13 @@ export function childInvocation(root, file, env) {
     throw Error("INVALID_SERVER_TEST_FILTER");
   return {
     command: process.execPath,
-    args: [
-      join(root, "node_modules/vitest/vitest.mjs"),
-      "run",
-      file,
-      "--maxWorkers=1",
-    ],
+    // Migrations, local HTTP and concurrent transactions run against real PostgreSQL.
+    // Individual tests may still override this harness timeout.
+    args: ["test", "--timeout=30000", "./" + file],
     options: { cwd: root, env, stdio: ["inherit", "pipe", "pipe"] },
   };
 }
-async function executeVitest({ root, file, env, signal }) {
+async function executeBunTest({ root, file, env, signal }) {
   if (signal?.aborted) return { code: 130, stdout: "", stderr: "" };
   const call = childInvocation(root, file, env);
   return new Promise((resolveResult) => {
@@ -211,7 +208,7 @@ export async function runServerTests({
       connectionTimeoutMillis: 10000,
       query_timeout: 15000,
     }),
-  executeFile = executeVitest,
+  executeFile = executeBunTest,
   stdout = (text) => process.stdout.write(text),
   stderr = (text) => process.stderr.write(text),
   signal,

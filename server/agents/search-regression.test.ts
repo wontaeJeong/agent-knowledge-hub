@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fixture, adoptFixture, page } from "../test-support";
 import { RuntimeService } from "../runtime/knowledge";
 import { AgentService } from "./service";
@@ -130,4 +130,35 @@ test("agent cursor survives repeated calls but rejects changed filters and revok
   await expect(
     agents.search(f.reader, { ...q, cursor: first.nextCursor }),
   ).rejects.toThrow("STALE_CURSOR");
+});
+
+test.each([false, true])("search fills the response page using the final reader scope (history=%s)", async (include_history) => {
+  const id = "onboarding-checklist";
+  const { versions, ...metadata } = page;
+  await f.pool.query("INSERT INTO resources VALUES($1,'page',$2)", [f.workspaceId, id]);
+  await f.pool.query("INSERT INTO resource_readers VALUES($1,'page',$2,'reader')", [f.workspaceId, id]);
+  await f.pool.query("INSERT INTO pages(workspace_id,id,data) VALUES($1,$2,$3)", [f.workspaceId, id, { ...metadata, id }]);
+  await f.pool.query("INSERT INTO versions VALUES($1,$2,1,$3)", [
+    f.workspaceId, id, { ...versions[0], id: "checklist-v1", sourceIds: [], at: "2026-01-01T00:00:00Z" },
+  ]);
+  let checks = 0;
+  const ctx = { ...f.reader, authorization: {
+    assertSession: async () => {},
+    revalidate: async () => {
+      if (++checks === 2) {
+        await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='source' AND resource_id='source-a' AND principal_id='reader'", [f.workspaceId]);
+      }
+    },
+  } };
+  const result = await agents.search(ctx, { query: "기존", include_history, limit: 1 });
+  expect(result.items.map((item) => item.id)).toEqual([id]);
+  expect(result.nextCursor).toBeNull();
+});
+
+test("list and archived search retain lifecycle information while hiding an unreadable replacement", async () => {
+  await f.pool.query("INSERT INTO workflow_document_state(workspace_id,page_id,state,data) VALUES($1,'topic','archived',$2)",
+    [f.workspaceId, { replacementId: "retired-handbook" }]);
+  const [item] = await runtime.pages(f.reader);
+  expect(item).toMatchObject({ id: "topic", lifecycle: "archived", currentRecommendation: false, replacementId: null });
+  expect((await agents.search(f.reader, { query: "기존", archived: true })).items[0].metadata?.replacementId).toBeNull();
 });

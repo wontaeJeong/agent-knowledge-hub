@@ -1,3 +1,4 @@
+import { OutcomeCorrections } from "./outcome-corrections";
 import { DocumentPropertiesService } from "../convenience/properties";
 import { BulkDocumentService } from "../convenience/bulk";
 import type { RuntimeJobsBridge } from "../jobs/runtime";
@@ -28,6 +29,10 @@ export async function handleWorkflowRoute(
     send(status, value);
     return true;
   };
+  if (method === "POST" && route.startsWith("/outcome-corrections/")) {
+    const action = z.enum(["request", "track", "mine", "acknowledge"]).parse(route.slice("/outcome-corrections/".length));
+    return reply(await new OutcomeCorrections(service.pool).act(ctx, action, body));
+  }
   const empty = () => z.object({}).strict().parse(body);
   if (method === "GET") {
     const properties=route.match(/^\/pages\/([^/]+)\/properties$/);if(properties)return reply(await new DocumentPropertiesService(service).read(ctx,properties[1]));

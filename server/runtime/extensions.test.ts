@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, test, expect } from "vitest";
+import { beforeAll, afterAll, test, expect } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
@@ -356,9 +356,9 @@ test("production HTTP accepts durable work before execution and exposes only the
     "Idempotency-Key": "http-durable-query",
   };
   try {
-    expect(
-      (await fetch(url + "/api/v1/execution-identities", { headers })).status,
-    ).toBe(403);
+    const denied = await fetch(url + "/api/v1/execution-identities", { headers });
+    expect(denied.status).toBe(403);
+    await denied.arrayBuffer();
     const identities = await fetch(url + "/api/v1/execution-identities", {
       headers: { Cookie: `akh_session=${ownerCookie}` },
     });
@@ -394,9 +394,11 @@ test("production HTTP accepts durable work before execution and exposes only the
     expect((await replay.json()).id).toBe(receipt.id);
   } finally {
     await jobs.stop();
-    await new Promise<void>((r) => queued.close(() => r()));
+    const closed = new Promise<void>((resolve) => queued.close(() => resolve()));
+    queued.closeAllConnections();
+    await closed;
   }
-});
+}, 15000);
 test("stored answer readback is private, hides internal ACL envelopes and revokes cached content with its sources", async () => {
   const answer = await new RuntimeService(f.pool).query(
       f.editor,
@@ -478,6 +480,14 @@ test("actual probes expose protected measured metrics, keep liveness independent
     expect(text).toContain("akh_model_input_tokens_known 0");
     expect(text).not.toContain(f.workspaceId);
     expect(text).not.toContain("기존 내용");
+    await f.pool.query("ALTER TABLE durable_model_calls RENAME TO unavailable_model_stats");
+    try {
+      expect((await fetch(url + "/readyz")).status).toBe(200);
+      const pages = await fetch(base + "/api/v1/pages", { headers: { cookie: `akh_session=${cookie}` } });
+      expect(pages.status).toBe(200);
+    } finally {
+      await f.pool.query("ALTER TABLE unavailable_model_stats RENAME TO durable_model_calls");
+    }
     expect((await fetch(url + "/readyz")).status).toBe(200);
     shutdown.draining = true;
     expect((await fetch(url + "/readyz")).status).toBe(503);
@@ -501,4 +511,228 @@ test('disabled query policy blocks the direct authenticated URL and cannot be ch
     const denied=await fetch(base+'/api/v1/query',{method:'POST',headers:{Cookie:`akh_session=${cookie}`,Origin:'http://localhost','X-CSRF-Token':'csrf','Content-Type':'application/json'},body:JSON.stringify({question:'기존 내용',mode:'offline'})});
     expect(denied.status).toBe(403);expect(await denied.json()).toMatchObject({code:'FEATURE_DISABLED'});
   }finally{expect((await fetch(base+'/api/v1/policy/features/query',{method:'PUT',headers:ownerHeaders,body:JSON.stringify({expectedRevision:1,enabled:true})})).status).toBe(200);}
+});
+
+test("report-only credentials share an explicitly confirmed knowledge gap once across REST and MCP", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StreamableHTTPClientTransport } =
+    await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const access = new AccessService(f.pool);
+  const expiresAt = new Date(Date.now() + 3600000).toISOString();
+  const { secret: reporter } = await access.issueCredential(f.editor, {
+    actions: ["outcome.report"],
+    expiresAt,
+  });
+  const { secret: reader } = await access.issueCredential(f.editor, {
+    actions: ["knowledge.read"],
+    expiresAt,
+  });
+  const teamId = (await access.effective(f.editor)).space.namespaceId;
+  const input = {
+    used_versions: [],
+    knowledge_status: "not_found",
+    result: "unknown",
+    observations: "private agent observation",
+    idempotency_key: "confirmed-gap",
+  };
+  const share = {
+    targetSpaceId: f.workspaceId,
+    teamId,
+    confirmed: true,
+    message: "온보딩 절차 문서를 요청합니다.",
+  };
+  const post = (key: string, body: unknown, path = "outcomes") =>
+    fetch(base + "/api/v1/agent/" + path, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  expect((await post(reader, input)).status).toBe(403);
+  expect(
+    (await post(reporter, { ...input, knowledge_status: undefined })).status,
+  ).toBe(400);
+  expect(
+    (
+      await post(reporter, {
+        ...input,
+        document_request: { ...share, confirmed: false },
+      })
+    ).status,
+  ).toBe(400);
+  const denied = await post(reporter, {
+    ...input,
+    document_request: { ...share, teamId: "wrong-team" },
+  });
+  expect(denied.ok).toBe(false);
+  const count = async (table: "agent_outcomes" | "workflow_events") =>
+    (
+      await f.pool.query(
+        table === "agent_outcomes"
+          ? "SELECT count(*)::int AS n FROM agent_outcomes WHERE workspace_id=$1 AND data->>'idempotency_key' LIKE 'confirmed-gap%'"
+          : "SELECT count(*)::int AS n FROM workflow_events WHERE workspace_id=$1 AND kind='document-request.created'",
+        [f.workspaceId],
+      )
+    ).rows[0].n;
+  expect(await count("agent_outcomes")).toBe(0);
+  const privateReport = await post(reporter, {
+    ...input,
+    idempotency_key: "confirmed-gap-private",
+  });
+  expect(privateReport.status).toBe(201);
+  const privateReceipt = await privateReport.json();
+  const triage = new RefinementService(f.pool, authorizeInTransaction);
+  expect(
+    (
+      await triage.importAgentSignals(f.editor, {
+        outcomeId: privateReceipt.id,
+      })
+    ).imported,
+  ).toEqual([]);
+  expect(await count("workflow_events")).toBe(0);
+  const mcp = new Client({ name: "report-only", version: "1.0" });
+  try {
+    await mcp.connect(
+      new StreamableHTTPClientTransport(new URL(base + "/api/v1/agent/mcp"), {
+        requestInit: { headers: { Authorization: "Bearer " + reporter } },
+      }),
+    );
+    const body = { ...input, document_request: share };
+    const [http, response] = await Promise.all([
+      post(reporter, body),
+      mcp.callTool({ name: "wiki_report_outcome", arguments: body }),
+    ]);
+    expect(http.status).toBe(201);
+    const receipt = await http.json();
+    expect(receipt.documentRequestId).toMatch(/^dr-/);
+    expect(response.isError).not.toBe(true);
+    expect(JSON.stringify(response.content)).toContain(receipt.id);
+    expect(await count("agent_outcomes")).toBe(2);
+    expect(await count("workflow_events")).toBe(1);
+    const event = (
+      await f.pool.query(
+        "SELECT data FROM workflow_events WHERE workspace_id=$1 AND id=$2",
+        [f.workspaceId, receipt.documentRequestId],
+      )
+    ).rows[0].data;
+    expect(event).toEqual({ teamId, message: share.message });
+    const used = {
+      used_versions: [{ page_id: "topic", version: 1 }],
+      result: "success",
+      observations: "작업 완료",
+      idempotency_key: "version-with-report-scope",
+    };
+    expect((await post(reporter, used)).status).toBe(201);
+    expect((await post(reader, used)).status).toBe(403);
+    const proposal = {
+      idempotency_key: "reporter-proposal",
+      source_refs: [{ id: "source-a", version: 1, location: "content" }],
+      updates: [
+        {
+          id: "topic",
+          title: "제안",
+          summary: "시험",
+          content: "본문",
+          scope: "team",
+          baseVersion: 1,
+          links: [],
+          sourceIds: ["source-a"],
+          facts: [],
+        },
+      ],
+    };
+    expect((await post(reporter, proposal, "changesets")).status).toBe(403);
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("directory-verified service reporter reaches mounted REST and MCP without acquiring read access", async () => {
+  const acl = new AccessService(f.pool);
+  const admin = { workspaceId: f.workspaceId, principalId: "fixture-owner" };
+  const service = await acl.createServicePrincipal(admin, {
+    name: "directory-reporter",
+    expiresAt: new Date(Date.now() + 7200000).toISOString(),
+  });
+  const token = await acl.issueServiceCredential(admin, service.id, {
+    actions: ["outcome.report"],
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  });
+  const runtime = new RuntimeService(f.pool);
+  let active = true;
+  const jobs = createRuntimeJobs(f.pool, runtime, {
+    directoryProviderId: "directory-reporter-test",
+    directoryStatus: async (subject) => ({
+      ...subject,
+      active,
+      verifiedAt: new Date().toISOString(),
+      validUntil: new Date(Date.now() + 30000).toISOString(),
+    }),
+  });
+  const host = createServer(
+    createRuntimeHandler({
+      pool: f.pool,
+      service: runtime,
+      jobs,
+      origin: "http://localhost",
+      workspaceId: f.workspaceId,
+    }),
+  ).listen(0, "127.0.0.1");
+  await once(host, "listening");
+  const url = "http://127.0.0.1:" + (host.address() as { port: number }).port;
+  const headers = {
+    Authorization: "Bearer " + token.secret,
+    "Content-Type": "application/json",
+  };
+  const input = {
+    used_versions: [],
+    knowledge_status: "not_found",
+    result: "unknown",
+    observations: "결과",
+    idempotency_key: "service-through-runtime",
+  };
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StreamableHTTPClientTransport } =
+    await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+  const client = new Client({ name: "fixture-service", version: "1" });
+  const post = (path: string, body: unknown) =>
+    fetch(url + "/api/v1/agent/" + path, {
+      headers,
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  try {
+    const response = await post("outcomes", input);
+    expect(response.status, await response.clone().text()).toBe(201);
+    const receipt = await response.json();
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(url + "/api/v1/agent/mcp"), {
+        requestInit: { headers },
+      }),
+    );
+    expect(
+      JSON.stringify(
+        (
+          await client.callTool({
+            name: "wiki_report_outcome",
+            arguments: input,
+          })
+        ).content,
+      ),
+    ).toContain(receipt.id);
+    expect((await post("read", { page_id: "topic", version: 1 })).ok).toBe(
+      false,
+    );
+    expect(await (await post("outcome-corrections", {})).json()).toMatchObject({items:[]});
+    expect((await client.callTool({name:"wiki_outcome_corrections",arguments:{}})).isError).not.toBe(true);
+    active = false;
+    expect((await post("outcome-corrections", {})).ok).toBe(false);
+    expect((await post("outcomes", input)).ok).toBe(false);
+  } finally {
+    await client.close();
+    await new Promise<void>((r) => host.close(() => r()));
+    await jobs.stop();
+  }
 });

@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { test, expect, vi } from "vitest";
+import { test, expect } from "bun:test";
 import { ShareSelection } from "./ShareSelection";
 import type { OperationalApi } from "./api";
 test("explicit preview fixes selected child versions and discards them on scope changes", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -69,6 +70,6 @@ test("explicit preview fixes selected child versions and discards them on scope 
   } finally {
     await act(async () => root.unmount());
     el.remove();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   }
 });

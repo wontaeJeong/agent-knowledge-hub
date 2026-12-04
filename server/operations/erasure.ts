@@ -549,7 +549,7 @@ async function inventory(db: PoolClient, ctx: Context): Promise<Inventory> {
  * Remove configuration rather than inventing an invalid or colliding target. */
 /** Delete these derived rows or private definitions only inside approved erasure. */
 async function eraseSelectedMetadata(db:PoolClient,row:ProductRow){
- if(!["workflow_document_order","published_page_links","personal_saved_views","personal_saved_view_mutations"].includes(row.table))return false;
+ if(!["refinement_authority_policies","refinement_authority_sources","workflow_document_order","published_page_links","personal_saved_views","personal_saved_view_mutations"].includes(row.table))return false;
  await db.query(`DELETE FROM ${row.table} WHERE ctid=$1::tid`,[row.locator]);
  return true;
 }

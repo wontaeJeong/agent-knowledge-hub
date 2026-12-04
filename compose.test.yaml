@@ -14,3 +14,14 @@ services:
       retries: 20
     tmpfs:
       - /var/lib/postgresql/data
+  server-tests:
+    profiles: [server-tests]
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+    environment:
+      TEST_DATABASE_URL: postgres://knowledge_test:test-only-not-for-deployment@postgres-test:5432/knowledge_test
+    command: ["bun", "run", "test:server"]

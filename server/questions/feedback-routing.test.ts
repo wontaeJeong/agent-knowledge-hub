@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { fixture, adoptFixture } from "../test-support";
 import { RuntimeService } from "../runtime/knowledge";
 import { QuestionsService } from "./service";
@@ -81,6 +81,8 @@ test("real published page version feedback routes current qualified C assignment
       "DELETE FROM access_reviewers WHERE workspace_id=$1 AND principal_id='reviewer'",
       [f.workspaceId],
     );
+    await expect(service.reports.act(reviewer,{action:"claim",feedbackId:report.id,pageId:"topic",version:2})).rejects.toThrow();
+    expect((await service.feedback(reviewer)).items).toEqual([]);
     const revoked = await service.reportFeedback(reader, {
       answerId: answer.id,
       version: 1,

@@ -1,3 +1,4 @@
+import type { PurgeStore } from "./purge-proof";
 import { classHoldMirrorIds } from "../retention/legal-holds";
 import { z } from "zod";
 import type { Context } from "../service";
@@ -34,7 +35,7 @@ export interface AuditExportConfig {
 export function operationsRoutes(
   service: OperationsService,
   exportConfig?: AuditExportConfig,
-  deletionAdapter?: { remove: (hash: string) => Promise<void> },
+  deletionAdapter?: PurgeStore,
 ) {
   return async function handleOperationsRoute({
     method,
@@ -70,9 +71,7 @@ export function operationsRoutes(
     if (method === "POST" && route === "erasure/execute") {
       const receipt = await executeErasure(service, ctx, body);
       if (deletionAdapter && service.options.physicalDeletionGateConfirmed) {
-        const physical = await service.purgeApprovedBlobs(ctx, (h) =>
-          deletionAdapter.remove(h),
-        );
+        const physical = await service.purgeApprovedBlobs(ctx, deletionAdapter);
         const completion = physical.finalized.find(
           (r) =>
             r.previewHash === (body as { previewHash: string }).previewHash,
@@ -228,7 +227,7 @@ export function operationsRoutes(
         .parse(body);
       send(
         200,
-        await service.purgeApprovedBlobs(ctx, (h) => deletionAdapter.remove(h)),
+        await service.purgeApprovedBlobs(ctx, deletionAdapter),
       );
       return true;
     }

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { createServer } from "node:http";
 import * as oidc from "openid-client";
 import { fixture, adoptFixture } from "../test-support";
@@ -109,6 +109,25 @@ test("actual authenticated OIDC/CSRF API selects, independently reviews and reti
       "INSERT INTO resource_readers VALUES($1,'page','topic','fixture-owner'),($1,'source','source-a','fixture-owner')",
       [f.workspaceId],
     );
+    await f.pool.query(
+      "INSERT INTO runtime_jobs(id,workspace_id,principal_id,operation,status) SELECT 'private-job-'||n,$1,'editor','lint','succeeded' FROM generate_series(1,101) n",
+      [f.workspaceId],
+    );
+    await f.pool.query(
+      "INSERT INTO runtime_jobs(id,workspace_id,principal_id,operation,status) VALUES('own-job',$1,'fixture-owner','lint','succeeded')",
+      [f.workspaceId],
+    );
+    const listed = await fetch(base, {
+      headers: { Cookie: "akh_session=fixture-owner" },
+    });
+    expect(listed.status).toBe(200);
+    const listing = await listed.json();
+    expect(listing.truncated).toBe(false);
+    expect(
+      listing.items.map(
+        (item: { selection: { id: string } }) => item.selection.id,
+      ),
+    ).toEqual(["own-job"]);
     const readablePreview = await request("/preview", { selection });
     expect(readablePreview.status).toBe(200);
     const preview = await readablePreview.json();

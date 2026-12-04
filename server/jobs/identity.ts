@@ -1,3 +1,4 @@
+import { identityUnavailable } from "../identity/availability";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -148,7 +149,9 @@ export class RuntimeIdentityAuthority {
         throw Error("UNAUTHENTICATED");
       await this.parent(this.pool, { ...binding, snapshot });
       return snapshot;
-    } catch {
+    } catch (error) {
+      if (identityUnavailable(error))
+        throw Error("AUTH_BACKEND_UNAVAILABLE", { cause: error });
       // Same fail-closed semantics as authenticate: never resurrect this session.
       await this.pool.query(
         "DELETE FROM runtime_sessions WHERE id=$1 AND principal_id=$2",
@@ -249,7 +252,7 @@ export class RuntimeIdentityAuthority {
       subject: row.subject as string | null,
     };
   }
-  async service(db: PoolClient, identity: ExecutionIdentity) {
+  async service(db: PoolClient, identity: ExecutionIdentity, allowReportScope = false) {
     const subject = await this.serviceDescriptor(db, identity);
     if (!this.options.directoryStatus || !this.options.directoryProviderId)
       throw Error("DIRECTORY_STATUS_UNKNOWN");
@@ -268,13 +271,18 @@ export class RuntimeIdentityAuthority {
     if (!proof || proof.active !== true)
       throw Error("DIRECTORY_STATUS_UNKNOWN");
     const ctx = { ...identity };
-    await authorizeActionDb(db, ctx, "knowledge.read");
+    try {
+      await authorizeActionDb(db, ctx, "knowledge.read");
+    } catch (error) {
+      if (!allowReportScope || !(error instanceof Error) || error.message !== "FORBIDDEN") throw error;
+      await authorizeActionDb(db, ctx, "outcome.report");
+    }
     return ctx;
   }
-  async resolve(db: PoolClient, identity: ExecutionIdentity): Promise<Context> {
+  async resolve(db: PoolClient, identity: ExecutionIdentity, allowReportScope = false): Promise<Context> {
     const ctx = { ...identity },
       g = await this.grant(db, ctx);
-    if (!g) return this.service(db, identity);
+    if (!g) return this.service(db, identity, allowReportScope);
     if (
       !(
         await db.query(

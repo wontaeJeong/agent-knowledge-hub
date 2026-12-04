@@ -1,4 +1,4 @@
-import { it, expect, beforeAll, afterAll } from "vitest";
+import { it, expect, beforeAll, afterAll } from "bun:test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdtemp, realpath, rm, readFile } from "node:fs/promises";

@@ -1,4 +1,5 @@
-import { expect, test } from "vitest";
+import { stubEnv, unstubAllEnvs } from "../../tests/support/stubs";
+import { expect, test } from "bun:test";
 import { fixture, source, adoptFixture } from "../test-support";
 import { approveInProcessModelFixture } from "../policy/test-fixture";
 import { RuntimeService } from "./knowledge";
@@ -473,7 +474,6 @@ test.each([
 test("HTTP and real loopback model synthesize an answer into a reviewable proposal", async () => {
   const { createServer } = await import("node:http");
   const { randomUUID } = await import("node:crypto");
-  const { vi } = await import("vitest");
   const { approveLocalTransmissionFixture } =
     await import("../policy/test-fixture");
   const { createRuntimeHandler } = await import("./http");
@@ -549,10 +549,10 @@ test("HTTP and real loopback model synthesize an answer into a reviewable propos
   ]);
   const modelBase = `http://127.0.0.1:${(model.address() as { port: number }).port}/v1`;
   const issuer = `http://127.0.0.1:${(idp.address() as { port: number }).port}`;
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "fixture");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
-  vi.stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "loopback-evolution");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_BASE_URL", modelBase);
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_MODEL", "fixture");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_ALLOW_TRANSMISSION", "true");
+  stubEnv("AGENT_KNOWLEDGE_HUB_LLM_DESTINATION_ID", "loopback-evolution");
   await approveLocalTransmissionFixture(
     f.pool,
     f.workspaceId,
@@ -624,7 +624,7 @@ test("HTTP and real loopback model synthesize an answer into a reviewable propos
       ),
     );
     await f.pool.end();
-    vi.unstubAllEnvs();
+    unstubAllEnvs();
   }
 });
 

@@ -1,7 +1,7 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test } from "vitest";
+import { expect, test } from "bun:test";
 import { GranularRetentionPanel } from "./granular-retention";
 import type { OperationalApi } from "./api";
 (

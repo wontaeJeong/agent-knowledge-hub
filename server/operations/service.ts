@@ -1,3 +1,5 @@
+import type { PurgeStore } from "./purge-proof";
+import { retiredAttachmentRetainsHash } from "../retention/legal-holds";
 import {
   createHash,
   createHmac,
@@ -139,6 +141,7 @@ export async function appendOperationalAudit(
       hash(`${previous}\n${sequence}\n${canonical(body)}`),
     ],
   );
+  return sequence;
 }
 /** Separate encryption and signing keys; the signed head must be independently anchored to detect truncation/rewrite. */
 export function sealExport(
@@ -519,7 +522,8 @@ export class OperationsService {
   /** Explicit legal deletion follow-up; adapter must be idempotent on missing files. No caller-supplied hash/path. */
   async purgeApprovedBlobs(
     ctx: Context,
-    remove: (hash: string) => Promise<void>,
+    store: PurgeStore | ((hash: string) => Promise<void>),
+    verifyTarget?: (db:PoolClient,hash:string)=>Promise<void>,
   ) {
     if (!this.options.physicalDeletionGateConfirmed)
       throw Error("BLOB_REFERENCE_GATE_NOT_CONFIRMED");
@@ -531,19 +535,48 @@ export class OperationsService {
         await this.authorize(db, ctx, "policy.strengthen");
         const candidates = (
           await db.query(
-            "SELECT DISTINCT value AS sha256 FROM operations_tombstones t CROSS JOIN LATERAL jsonb_array_elements_text(t.blob_hashes) WHERE t.workspace_id=$1 AND t.approved_by=$2 AND t.delete_content UNION SELECT DISTINCT value AS sha256 FROM operations_erased_artifacts a CROSS JOIN LATERAL jsonb_array_elements_text(a.hashes) WHERE a.workspace_id=$1 AND a.approved_by=$2",
+            "SELECT DISTINCT value AS sha256 FROM operations_tombstones t CROSS JOIN LATERAL jsonb_array_elements_text(t.blob_hashes) WHERE t.workspace_id=$1 AND t.approved_by=$2 AND t.delete_content UNION SELECT DISTINCT value AS sha256 FROM operations_erased_artifacts a CROSS JOIN LATERAL jsonb_array_elements_text(a.hashes) WHERE a.workspace_id=$1 AND a.approved_by=$2 AND NOT a.purge_completed",
             [ctx.workspaceId, ctx.principalId],
           )
         ).rows;
-        let removed = 0;
+        let removed = 0, confirmedAbsent = 0;
         const removedHashes = new Set<string>();
         for (const { sha256 } of candidates) {
           if (await hashHasLiveReference(db, sha256)) continue;
-          // Exclusive global gate also prevents a new deduplicated reference racing physical removal.
-          await remove(sha256); // irreversible ONLY after a committed, explicit tombstone approval.
-          // Keep immutable metadata/FK history as the deletion receipt; content is inaccessible.
-          // Backup manifests exclude explicitly deleted parent references, so erased bytes are not required.
-          removed++;
+          if (verifyTarget) await verifyTarget(db,sha256);
+          const held = await retiredAttachmentRetainsHash(db, sha256);
+          const origins = (await db.query(
+            `SELECT current_database() AS database, workspace_id,artifact_id,preview_hash,approved_by,purge_size,purge_lineage
+             FROM operations_erased_artifacts WHERE artifact_kind='attachment-version' AND NOT purge_completed AND hashes ? $1
+             ORDER BY workspace_id,artifact_id`, [sha256],
+          )).rows;
+          let newlyRemoved = true;
+          if (origins.length) {
+            const size=origins[0].purge_size;
+            if (size==null || origins.some(origin=>origin.purge_size!==size)) {
+              if (held) continue;
+              throw Error("PURGE_SIZE_CONFLICT");
+            }
+            if (typeof store === "function" || !store.retire) throw Error("PURGE_WITNESS_ADAPTER_REQUIRED");
+            const approval=createHash("sha256").update(JSON.stringify(origins)).digest("hex");
+            const result=await store.retire({hash:sha256,size,approval},held);
+            if (result==="held") continue;
+            if (result !== "confirmed" && result !== "removed") throw Error("PURGE_WITNESS_INVALID");
+            if (held && result === "removed") throw Error("PURGE_HELD_FILE_CHANGED");
+            newlyRemoved = result === "removed";
+          } else {
+            if (held) continue;
+            if (typeof store==="function") await store(sha256);
+            else await store.remove(sha256);
+          }
+          // A hold can acknowledge a proven earlier unlink. Only a fresh unlink
+          // requires the absence of holds as well as live references.
+          await db.query(
+            "UPDATE operations_erased_artifacts SET purge_completed=true WHERE artifact_kind='attachment-version' AND NOT purge_completed AND purge_size IS NOT NULL AND hashes ? $1",
+            [sha256],
+          );
+          if (newlyRemoved) removed++;
+          else confirmedAbsent++;
           removedHashes.add(sha256);
         }
         const finalized: { id: string; previewHash: string }[] = [];
@@ -570,13 +603,7 @@ export class OperationsService {
             hashes.length !== receipt.counts.pending_blob_hashes
           )
             continue;
-          let live = false;
-          for (const { hash } of hashes)
-            if (await hashHasLiveReference(db, hash)) {
-              live = true;
-              break;
-            }
-          if (live) continue;
+          if (!hashes.every(({ hash }) => removedHashes.has(hash))) continue;
           if (
             (
               await db.query(
@@ -618,11 +645,11 @@ export class OperationsService {
         for (const receipt of pruning) {
           const hashes = (
             await db.query(
-              "SELECT DISTINCT value AS hash FROM operations_erased_artifacts a CROSS JOIN LATERAL jsonb_array_elements_text(a.hashes) WHERE a.workspace_id=$1 AND a.approved_by=$2 AND a.preview_hash=$3",
+              "SELECT DISTINCT value AS hash,a.purge_completed FROM operations_erased_artifacts a CROSS JOIN LATERAL jsonb_array_elements_text(a.hashes) WHERE a.workspace_id=$1 AND a.approved_by=$2 AND a.preview_hash=$3",
               [ctx.workspaceId, ctx.principalId, receipt.preview_hash],
             )
           ).rows;
-          if (!hashes.length || hashes.some((r) => !removedHashes.has(r.hash)))
+          if (!hashes.length || hashes.some((r) => !r.purge_completed && !removedHashes.has(r.hash)))
             continue;
           const details = {
             ...receipt.details,
@@ -642,7 +669,7 @@ export class OperationsService {
           finalizedPruning.push(receipt.id);
         }
         await this.append(db, ctx, { operation: "content.blob-purge" });
-        return { removed, finalized, finalizedPruning, allCopiesErased: false };
+        return { removed, confirmedAbsent, finalized, finalizedPruning, allCopiesErased: false };
       },
       true,
     );

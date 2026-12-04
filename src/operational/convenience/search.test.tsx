@@ -1,7 +1,9 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { useFakeTimers, useRealTimers, advanceTimersByTimeAsync } from "../../../tests/support/clock";
+import { stubGlobal, unstubAllGlobals, stubEnv, unstubAllEnvs } from "../../../tests/support/stubs";
 import { act, Profiler } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { OperationalApi } from "../api";
 import type { SearchItem } from "./search-client";
 let roots: ReturnType<typeof createRoot>[] = [];
@@ -9,20 +11,20 @@ afterEach(async () => {
   for (const root of roots) await act(async () => root.unmount());
   roots = [];
   document.body.innerHTML = "";
-  vi.useRealTimers();
+  useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
+  unstubAllGlobals();
+  unstubAllEnvs();
 });
 async function load() {
-  const m = await import(/* @vite-ignore */ String("./QuickOpen")).catch(
+  const m = await import(String("./QuickOpen")).catch(
     () => ({ QuickOpen: undefined }),
   );
   expect(m.QuickOpen, "quick document opening").toBeDefined();
   return m;
 }
 async function mount(Component: any, props: any) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
@@ -59,11 +61,11 @@ async function input(el: HTMLInputElement, value: string) {
   });
 }
 async function tick(ms = 200) {
-  await act(async () => vi.advanceTimersByTimeAsync(ms));
+  await act(async () => advanceTimersByTimeAsync(ms));
 }
 test("IME waits for composition end and debounces 200ms before safe keyword results", async () => {
   const { QuickOpen } = await load();
-  vi.useFakeTimers();
+  useFakeTimers();
   const requests: any[] = [];
   const api = {
     post: async (path: string, body: any) => {
@@ -115,7 +117,7 @@ test("IME waits for composition end and debounces 200ms before safe keyword resu
 });
 test("old responses cannot replace a changed query or API identity and requests are aborted", async () => {
   const { QuickOpen } = await load();
-  vi.useFakeTimers();
+  useFakeTimers();
   let finish: any;
   let signal: AbortSignal | undefined;
   const old = {
@@ -145,7 +147,7 @@ test("old responses cannot replace a changed query or API identity and requests 
 });
 test("keyboard selection opens the exact document, traps Tab and composition Escape does not close", async () => {
   const { QuickOpen } = await load();
-  vi.useFakeTimers();
+  useFakeTimers();
   const opened: any[] = [],
     closed: any[] = [];
   const api = {
@@ -169,7 +171,7 @@ test("keyboard selection opens the exact document, traps Tab and composition Esc
     ),
   );
   expect(q.getAttribute("aria-activedescendant")).toBe(
-    element.querySelector('[role="option"]')?.id,
+    element.querySelector('[role="option"]')!.id,
   );
   await act(async () =>
     q.dispatchEvent(
@@ -208,12 +210,12 @@ test("keyboard selection opens the exact document, traps Tab and composition Esc
   expect(closed).toEqual([true]);
 });
 test("abort signal reaches native keyword transport with no model endpoint", async () => {
-  const m = await import(/* @vite-ignore */ String("./search-client")).catch(
+  const m = await import(String("./search-client")).catch(
     () => ({ searchDocuments: undefined, normalizeSearchFilters: undefined }),
   );
   expect(m.searchDocuments).toBeDefined();
   const calls: any[] = [];
-  vi.stubGlobal("fetch", async (url: any, init: any) => {
+  stubGlobal("fetch", async (url: any, init: any) => {
     calls.push({ url, init });
     return new Response(JSON.stringify(result("real")), { status: 200 });
   });
@@ -294,10 +296,10 @@ test("global shortcut respects editable and other dialog targets, returns focus 
 });
 test("detail filters use the canonical schema, reset cursors and clear failures instead of showing stale rows", async () => {
   const { SearchPage } = await import(
-    /* @vite-ignore */ String("./SearchPage")
+    String("./SearchPage")
   ).catch(() => ({ SearchPage: undefined }));
   expect(SearchPage).toBeDefined();
-  vi.useFakeTimers();
+  useFakeTimers();
   const calls: any[] = [];
   const api = {
     post: async (_p: string, body: any) => {
@@ -354,7 +356,7 @@ test("detail filters use the canonical schema, reset cursors and clear failures 
   expect(element.querySelectorAll("input")[10].value).toBe("");
 });
 test("fixed snapshot reads exact historical metadata and clears old identity/version content before late responses", async () => {
-  const m = await import(/* @vite-ignore */ String("./DocumentSnapshot")).catch(
+  const m = await import(String("./DocumentSnapshot")).catch(
     () => ({ DocumentSnapshot: undefined }),
   );
   expect(m.DocumentSnapshot, "fixed version reader").toBeDefined();
@@ -429,7 +431,7 @@ test("fixed snapshot reads exact historical metadata and clears old identity/ver
 });
 test("detail refresh recovers only removed focused results and never reclaims outside focus", async () => {
   const { SearchPage } = await import("./SearchPage");
-  vi.useFakeTimers();
+  useFakeTimers();
   let empty = false;
   const api = {
     post: async () =>
@@ -498,7 +500,7 @@ test("historical search mode distinguishes latest, older and unknown versions wi
 });
 test("keyboard active result scrolls into view without moving the combobox focus", async () => {
   const { QuickOpen } = await load();
-  vi.useFakeTimers();
+  useFakeTimers();
   const api = {
     post: async () => result("visible"),
   } as unknown as OperationalApi;
@@ -524,7 +526,7 @@ test("keyboard active result scrolls into view without moving the combobox focus
 test("date filters convert explicit local calendar values to ISO and preserve existing ISO without normalizing invalid dates", async () => {
   const m = (await import("./search-client")) as any;
   expect(m.searchDateToIso).toBeDefined();
-  vi.stubEnv("TZ", "Asia/Seoul");
+  stubEnv("TZ", "Asia/Seoul");
   expect(m.searchDateToIso("2026-11-17T09:30")).toBe(
     "2026-11-17T00:30:00.000Z",
   );
@@ -542,7 +544,7 @@ test("date filters convert explicit local calendar values to ISO and preserve ex
       periodTo: m.searchDateToIso("2026-11-17T09:00"),
     }),
   ).toThrow();
-  vi.unstubAllEnvs();
+  unstubAllEnvs();
 });
 test.each(["api", "account", "space", "version"])(
   "fixed snapshot isolates a late response after only %s changes",
@@ -696,7 +698,7 @@ test.each([
   async (surface, phase) => {
     const { QuickOpen } = await load();
     const { SearchPage } = await import("./SearchPage");
-    vi.useFakeTimers();
+    useFakeTimers();
     const requests: {
       path: string;
       body: Record<string, unknown>;
@@ -770,7 +772,7 @@ test.each([
 
 test("a newly ready result commit cannot erase the first Arrow selection", async () => {
   const { QuickOpen } = await load();
-  vi.useFakeTimers();
+  useFakeTimers();
   let selectedAtReady = false;
   const api = {
     post: async () => ({
@@ -834,7 +836,7 @@ test.each([
   "all text fields defer %s IME until the committed value and 200ms",
   async (field, index) => {
     const { SearchPage } = await import("./SearchPage");
-    vi.useFakeTimers();
+    useFakeTimers();
     const requests: Record<string, unknown>[] = [];
     const api = {
       post: async (_path: string, body: Record<string, unknown>) => {
@@ -885,7 +887,7 @@ test.each([
   "advanced %s IME aborts a pending old request and ignores its response",
   async (field, index) => {
     const { SearchPage } = await import("./SearchPage");
-    vi.useFakeTimers();
+    useFakeTimers();
     let finish: ((value: ReturnType<typeof result>) => void) | undefined;
     let signal: AbortSignal | undefined;
     const requests: Record<string, unknown>[] = [];
@@ -943,7 +945,7 @@ test.each([
 );
 test("advanced composition and an obsolete request cannot carry through an identity switch", async () => {
   const { SearchPage } = await import("./SearchPage");
-  vi.useFakeTimers();
+  useFakeTimers();
   let finish: ((value: ReturnType<typeof result>) => void) | undefined;
   const old = {
     post: async () =>
@@ -982,7 +984,7 @@ test("advanced composition and an obsolete request cannot carry through an ident
 });
 test("quick detail action hands off only a committed term and respects cancelled navigation", async () => {
   const { QuickOpen } = await load();
-  vi.useFakeTimers();
+  useFakeTimers();
   const terms: string[] = [];
   const closed: boolean[] = [];
   let allowed = false;
@@ -1025,7 +1027,7 @@ test("quick detail action hands off only a committed term and respects cancelled
 });
 test("an in-memory handoff replaces an already-mounted detail session and rejects stale identity/API bindings", async () => {
   const { SearchPage } = await import("./SearchPage");
-  vi.useFakeTimers();
+  useFakeTimers();
   const bodies: Record<string, unknown>[] = [];
   let finish: ((value: ReturnType<typeof result>) => void) | undefined;
   const api = {
@@ -1101,4 +1103,169 @@ test("an in-memory handoff replaces an already-mounted detail session and reject
   expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain(
     "private code",
   );
+});
+
+test("only a completed zero-hit query offers a team document request without copying the private query", async () => {
+  const { SearchPage } = await import("./SearchPage");
+  useFakeTimers();
+  let fail = true;
+  const api = {
+    get: async () => ({ items: [] }),
+    post: async () => {
+      if (fail) throw Error("검색 실패");
+      return { items: [], nextCursor: null, asof: "now" };
+    },
+  };
+  const { element } = await mount(SearchPage, {
+    api,
+    identityKey: "reader",
+    onOpen: () => true,
+  });
+  await input(element.querySelector("input")!, "개인 업무 메모");
+  await tick();
+  expect(element.textContent).toContain("검색 실패");
+  expect(element.textContent).not.toContain("이 주제 문서 요청");
+  fail = false;
+  await input(element.querySelector("input")!, "두 번째 개인 검색어");
+  await tick();
+  expect(element.textContent).toContain("0건 표시");
+  const request = [...element.querySelectorAll("button")].find(
+    (b) => b.textContent === "이 주제 문서 요청",
+  );
+  expect(request).toBeDefined();
+  await act(async () => request!.click());
+  expect(element.querySelector("textarea")?.value).toBe("");
+});
+
+test("a verified zero-result request retains its confirmed retry across identity rechecks", async () => {
+  const { SearchPage } = await import("./SearchPage");
+  useFakeTimers();
+  const attempts: string[] = [];
+  const api = {
+    get: async (path: string) => ({
+      items:
+        path === "/teams"
+          ? [{ id: "team", name: "Team" }]
+          : [
+              {
+                id: "space",
+                slug: "wiki",
+                namespaceId: "team",
+                namespaceKind: "team",
+                capabilities: ["comment.write"],
+              },
+            ],
+    }),
+    post: async (path: string, body: any) => {
+      if (path.endsWith("/document-requests")) {
+        attempts.push(body.nonce);
+        if (attempts.length === 1) throw Error("response lost");
+        return {};
+      }
+      return { items: [], nextCursor: null, asof: "now" };
+    },
+  } as unknown as OperationalApi;
+  const verification = {
+    checking: false,
+    saving: false,
+    epoch: 0,
+    onFailure: () => {},
+    onDraftChanged: () => {},
+    pendingComposition: { current: null },
+  };
+  const props = {
+    api,
+    identityKey: "reader",
+    onOpen: () => true,
+    verification,
+  };
+  const { element, root } = await mount(SearchPage, props);
+  await input(element.querySelector("input")!, "개인 검색어");
+  await tick();
+  const click = async (label: string) =>
+    act(async () => {
+      Array.from(element.querySelectorAll("button"))
+        .find((b) => b.textContent === label)!
+        .click();
+    });
+  await click("이 주제 문서 요청");
+  await act(async () => {
+    const select = element.querySelector(
+      "select[aria-label='대상 팀과 공간']",
+    )!;
+    (select as HTMLSelectElement).value = "space";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const message = element.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(message, "공유할 내용");
+    message.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    element
+      .querySelector<HTMLFormElement>("textarea")!
+      .closest("form")!
+      .querySelector<HTMLInputElement>("input[type=checkbox]")!
+      .click();
+  });
+  await click("문서 요청 보내기");
+  expect(attempts).toHaveLength(1);
+  for (const checking of [true, false]) {
+    await act(async () =>
+      root.render(
+        <SearchPage
+          {...props}
+          verification={{ ...verification, checking, epoch: 1 }}
+        />,
+      ),
+    );
+    if (checking) expect(element.querySelector("textarea")).toBeNull();
+  }
+  await tick();
+  expect(element.querySelector("textarea")?.value).toBe("공유할 내용");
+  await click("문서 요청 보내기");
+  expect(attempts).toEqual([attempts[0], attempts[0]]);
+});
+
+test("a fresh request queue page removes previously visible team requests while access is checked", async () => {
+  const { DocumentRequestQueue } = await import("./DocumentRequests");
+  let finish: () => void = () => {};
+  const api = {
+    get: async (path: string) => {
+      if (path.includes("?")) {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return { items: [], nextCursor: null };
+      }
+      return {
+        items: [
+          {
+            id: "r",
+            message: "팀 요청 본문",
+            status: "pending",
+            canAnswer: true,
+            answer: null,
+          },
+        ],
+        nextCursor: "r",
+      };
+    },
+  };
+  const { element } = await mount(DocumentRequestQueue, {
+    api,
+    spaceId: "target",
+    canCreate: false,
+  });
+  await act(async () => element.querySelector("button")!.click());
+  expect(element.textContent).toContain("팀 요청 본문");
+  await act(async () =>
+    Array.from(element.querySelectorAll("button"))
+      .find((b) => b.textContent === "다음 문서 요청")!
+      .click(),
+  );
+  expect(element.textContent).not.toContain("팀 요청 본문");
+  await act(async () => finish());
+  expect(element.textContent).not.toContain("팀 요청 본문");
 });

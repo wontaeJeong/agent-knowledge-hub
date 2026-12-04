@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { test, expect } from "bun:test";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -61,6 +61,8 @@ test("actual SDK lists versioned agent tools, rejects identity spoofing and rech
       "wiki_submit_artifact",
       "wiki_propose_change",
       "wiki_report_outcome",
+      "wiki_outcome_corrections",
+      "wiki_acknowledge_correction",
     ]);
     const read = await client.callTool({
       name: "wiki_read",

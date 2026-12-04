@@ -1,4 +1,8 @@
-import { test, expect } from "vitest";
+import {mkdtemp, mkdir,rm,writeFile,realpath,readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
+import {bindExtractedContent} from "./recovery-files";
+import { test, expect } from "bun:test";
 import { createServer, type Server, type IncomingMessage } from "node:http";
 import { generateKeyPairSync, sign, randomUUID, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -61,6 +65,11 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     await f.pool.query("SELECT current_database() AS name")
   ).rows[0].name;
   await adoptFixture(f.pool, f.workspaceId);
+  const extraction=await mkdtemp(join(await realpath(tmpdir()),"akh-verified-restore-"));
+  const content=join(extraction,"content"), retained=Buffer.from("owned recovery bytes "+f.workspaceId), sha=digest(retained);
+  await mkdir(content,{mode:0o700});
+  const old=Buffer.from("owned former attachment "+f.workspaceId), oldHash=digest(old);
+  const manifest=new Map([[sha,retained.length],[oldHash,old.length]]);
   let restored: Pool | undefined,
     app: Server | undefined,
     provider: Server | undefined,
@@ -194,6 +203,8 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
         ["knowledge.read"],
       ],
     );
+    await f.pool.query("INSERT INTO storage_blobs(workspace_id,id,parent_kind,parent_id,sha256,size,mime,filename,scan_state,created_by) VALUES($1,'proof-sibling','source','source-a',$2,$3,'text/plain','fixture','clean','editor')",[f.workspaceId,sha,retained.length]);
+    await f.pool.query("INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage,purge_size) VALUES($1,'attachment-version','slot/1/old',$2,'approved','editor',$3,$4)",[f.workspaceId,JSON.stringify([oldHash]),JSON.stringify([{kind:"source",id:"source-a"}]),old.length]);
     const ledger = readRecoveryLedger(
         await captureRecoveryLedger(f.pool, key, signing),
         key,
@@ -241,7 +252,12 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       database: sourceDatabase,
       systemIdentifier: sourceSystem,
       databaseSha256: digest(dump),
-    });
+    }, false, true);
+    await expect(bindExtractedContent(restored,content,manifest)).rejects.toThrow("RESTORED_BLOB_MISSING");
+    await writeFile(join(content,sha),retained);
+    await writeFile(join(content,oldHash),old);
+    await bindExtractedContent(restored,content,manifest);
+
     expect(
       Number(
         (await restored.query("SELECT count(*) FROM runtime_sessions")).rows[0]
@@ -352,6 +368,31 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       operatorId: owner,
     };
     const preview = await previewCurrentPolicyRelease(restored, config);
+    await expect(refreshRestoredLedger(restored,ledger,join(extraction,"other"))).rejects.toThrow("RESTORE_CONTENT_ROOT_MISMATCH");
+    const releaseRequest={...config,previewId:preview.id,previewHash:preview.previewHash,confirm:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"};
+    await expect(releaseCurrentPolicy(restored,releaseRequest)).rejects.toThrow("RESTORE_CONTENT_BINDING_REQUIRED");
+    await refreshRestoredLedger(restored,ledger,content);
+    await writeFile(join(content,sha),Buffer.alloc(retained.length));
+    await expect(releaseCurrentPolicy(restored,releaseRequest)).rejects.toThrow("BLOB_INTEGRITY_MISMATCH");
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
+    await writeFile(join(content,sha),retained);
+    expect(await readFile(join(content,sha))).toEqual(retained);
+    await f.pool.query("UPDATE operations_erased_artifacts SET purge_completed=true WHERE workspace_id=$1 AND artifact_id='slot/1/old'",[f.workspaceId]);
+    await f.pool.query("INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,placed_by) VALUES($1,'late-file-hold','source','source-a','editor')",[f.workspaceId]);
+    const signedNow=async()=>readRecoveryLedger(await captureRecoveryLedger(f.pool,key,signing),key,signing);
+    await expect(refreshRestoredLedger(restored,await signedNow(),content)).rejects.toThrow("RESTORE_CONTENT_HELD");
+    expect(await readFile(join(content,oldHash))).toEqual(old);
+    const {checkRetainedBackup}=await import("../../scripts/k8s/operations-storage-graph.mjs");
+    const writer=await restored.connect();
+    try {await expect(checkRetainedBackup(writer,content)).rejects.toThrow("RESTORE_CONTENT_BINDING_REQUIRED");}
+    finally {writer.release();}
+    await expect(releaseCurrentPolicy(restored,releaseRequest)).rejects.toThrow("RESTORE_CONTENT_BINDING_REQUIRED");
+    await f.pool.query("UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND id='late-file-hold'",[f.workspaceId]);
+    const afterHold=await signedNow();
+    await refreshRestoredLedger(restored,afterHold,content);
+    await expect(readFile(join(content,oldHash))).rejects.toMatchObject({code:"ENOENT"});
+    await refreshRestoredLedger(restored,afterHold,content);
+    expect(await readFile(join(content,sha))).toEqual(retained);
     const unusedPreview = await previewCurrentPolicyRelease(restored, config);
     await expect(
       releaseCurrentPolicy(restored, {
@@ -520,6 +561,7 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     if (app) await new Promise<void>((r) => app!.close(() => r()));
     if (provider) await new Promise<void>((r) => provider!.close(() => r()));
     await restored?.end();
+    await rm(extraction,{recursive:true,force:true});
     await f.pool.end();
     if (created) run(["dropdb", "-U", "knowledge", database]);
     await cleanup();

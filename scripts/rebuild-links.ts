@@ -9,7 +9,7 @@ if (
   process.argv.length > 4
 )
   throw Error(
-    "Usage: node --import tsx scripts/rebuild-links.ts WORKSPACE [AFTER]",
+    "Usage: bun scripts/rebuild-links.ts WORKSPACE [AFTER]",
   );
 if (!process.env.DATABASE_URL) throw Error("DATABASE_URL_REQUIRED");
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });

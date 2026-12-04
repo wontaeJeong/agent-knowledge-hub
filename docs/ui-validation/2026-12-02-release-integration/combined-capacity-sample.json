@@ -1,0 +1,43 @@
+{
+  "mode": "scoped",
+  "profile": "sample",
+  "rounds": 20,
+  "lanes": 1,
+  "elapsedMs": 380,
+  "requestsPerSecond": 210.3,
+  "committedWrites": 20,
+  "peakPoolWaiting": 0,
+  "heapPeakMiB": 37,
+  "lockedSamples": 43,
+  "samples": 76,
+  "paths": {
+    "current": {
+      "p95Ms": 10.1,
+      "firstHalfP95Ms": 14.8,
+      "secondHalfP95Ms": 7.5,
+      "p95Sql": 64,
+      "bytes": 4280
+    },
+    "pinned": {
+      "p95Ms": 18,
+      "firstHalfP95Ms": 18.3,
+      "secondHalfP95Ms": 16.8,
+      "p95Sql": 64,
+      "bytes": 4280
+    },
+    "write": {
+      "p95Ms": 18.2,
+      "firstHalfP95Ms": 18.8,
+      "secondHalfP95Ms": 7.6,
+      "p95Sql": 8,
+      "bytes": 4
+    },
+    "list": {
+      "p95Ms": 25.6,
+      "firstHalfP95Ms": 38.6,
+      "secondHalfP95Ms": 18.1,
+      "p95Sql": 181,
+      "bytes": 9266
+    }
+  }
+}

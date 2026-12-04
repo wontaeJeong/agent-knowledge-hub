@@ -1,7 +1,9 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { useFakeTimers, useRealTimers, advanceTimersByTimeAsync } from "../../../tests/support/clock";
+import { stubGlobal, unstubAllGlobals } from "../../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "bun:test";
 import { Home } from "./Home";
 import { ApiError } from "../api";
 const names = [
@@ -35,11 +37,11 @@ afterEach(async () => {
   roots = [];
   document.body.innerHTML = "";
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
+  unstubAllGlobals();
+  useRealTimers();
 });
 async function mount(get: (p: string) => Promise<any>) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -61,14 +63,14 @@ const widget = (el: Element) =>
   el.querySelector('[data-home-widget="drafts"]')!;
 const trigger = async (kind: string) =>
   act(async () => {
-    if (kind === "timer") await vi.advanceTimersByTimeAsync(30000);
+    if (kind === "timer") await advanceTimersByTimeAsync(30000);
     else if (kind === "focus") window.dispatchEvent(new Event("focus"));
     else document.dispatchEvent(new Event("visibilitychange"));
   });
 test.each(["focus", "visibility", "timer"])(
   "unchanged current page and focused node survive automatic %s revalidation",
   async (kind) => {
-    if (kind === "timer") vi.useFakeTimers();
+    if (kind === "timer") useFakeTimers();
     const calls: string[] = [];
     const { el } = await mount(async (p) => {
       calls.push(p);
@@ -220,7 +222,7 @@ test("an error DTO clears current rows without stealing outside focus", async ()
 });
 
 test("repeated automatic checks do not starve an in-flight revalidation failure", async () => {
-  vi.useFakeTimers();
+  useFakeTimers();
   let fail: (reason: unknown) => void = () => {};
   let requests = 0;
   const { el } = await mount(async (p) =>

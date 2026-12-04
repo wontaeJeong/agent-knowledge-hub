@@ -1,11 +1,12 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
+import { stubGlobal, unstubAllGlobals } from "../../tests/support/stubs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "bun:test";
 import { QuestionsWorkbench } from "./questions";
 import { OperationalApi } from "./api";
 test("a reopened pending turn offers resume and cancellation", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const api = {
     get: vi.fn(async (path: string) =>
       path === "/questions/threads"
@@ -48,10 +49,10 @@ test("a reopened pending turn offers resume and cancellation", async () => {
   expect(api.post).toHaveBeenCalledWith("/jobs-v2/job/cancel", {});
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 test("an active question exposes cancellation without waiting for polling to finish", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const api = {
     get: vi.fn(async (path: string) =>
       path === "/questions/threads"
@@ -97,11 +98,11 @@ test("an active question exposes cancellation without waiting for polling to fin
   expect(api.post).toHaveBeenCalledWith("/jobs-v2/job/cancel", {});
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 test("a citation opens its version through the selected-space API", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const api = {
     get: vi.fn(async (path: string) =>
       path === "/questions/threads"
@@ -156,7 +157,7 @@ test("a citation opens its version through the selected-space API", async () => 
   expect(host.textContent).toContain("selected content");
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 test.each([
@@ -167,7 +168,7 @@ test.each([
 ])(
   "%s terminal result refreshes revision for changed prompt %s",
   async (status, changed) => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     let revision = 0;
     const writes: {
       expectedRevision: number;
@@ -238,12 +239,12 @@ test.each([
     expect(writes[0].nonce).not.toBe(writes[1].nonce);
     await act(async () => root.unmount());
     host.remove();
-    vi.unstubAllGlobals();
+    unstubAllGlobals();
   },
 );
 
 test("history fetches older pages with an opaque cursor", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const turn = (id: string) => ({
     id,
     question: id,
@@ -301,11 +302,11 @@ test("history fetches older pages with an opaque cursor", async () => {
   expect(host.textContent).toContain("newer");
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 test("a thread with revoked history submits its opaque continuation", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const token = "c".repeat(64);
   const api = {
     get: vi.fn(async (path: string) =>
@@ -361,11 +362,11 @@ test("a thread with revoked history submits its opaque continuation", async () =
   );
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 test("loading an older page clears cached history when source scope changed", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let reads = 0;
   const api = {
     get: vi.fn(async (path: string) => {
@@ -451,13 +452,13 @@ test("loading an older page clears cached history when source scope changed", as
   expect(host.textContent).not.toContain("revoked snapshot");
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 test("answer, feedback and search versions resolve inside the selected workspace", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const seen: string[] = [];
-  vi.stubGlobal(
+  stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
       const space = new Headers(init.headers).get("X-Space-Id")!;
@@ -589,11 +590,11 @@ test("answer, feedback and search versions resolve inside the selected workspace
     "space-b",
     "space-b",
   ]);
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });
 
 test("an uncertain submission failure retains the original nonce and revision", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let attempts = 0;
   const writes: { nonce: string; expectedRevision: number }[] = [];
   const api = {
@@ -644,5 +645,5 @@ test("an uncertain submission failure retains the original nonce and revision", 
   expect(writes[0].expectedRevision).toBe(writes[1].expectedRevision);
   await act(async () => root.unmount());
   host.remove();
-  vi.unstubAllGlobals();
+  unstubAllGlobals();
 });

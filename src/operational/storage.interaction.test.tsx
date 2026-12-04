@@ -1,8 +1,8 @@
-// @vitest-environment jsdom
+/** @jest-environment jsdom */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
-import { it, expect, vi } from "vitest";
+import { it, expect, vi } from "bun:test";
 import { StoragePanel } from "./storage";
 import { OperationalApi } from "./api";
 (

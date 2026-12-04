@@ -18,18 +18,18 @@ Chromium 158.0.8127.18, 390×844, 밝은 테마, PostgreSQL 17.11, 임시 포트
 
 <details><summary>같은 범위 재실행</summary>
 
-지원 Node 24와 의존성을 설치하고 Chromium이 설치된 Playwright 모듈 경로, CREATE DATABASE 가능한 루프백 전용 테스트 DB를 제공한다. 실행마다 고유 DB를 생성한다. 시딩을 일회성 자식 프로세스에서 실행해 풀이 반환되기 전에 실패해도 해당 연결을 회수한다. 정상 실행은 브라우저, 작업자, 서버 세 개, 풀, 생성한 DB, 관리자 풀의 정리 결과를 각각 확인한다. DROP이 거절되면 DB 이름과 사유를 실패 기록에 남긴다.
+저장소에 고정한 Bun과 의존성을 설치하고 Chromium이 설치된 Playwright 모듈 경로, CREATE DATABASE 가능한 루프백 전용 테스트 DB를 제공한다. 실행마다 고유 DB를 생성한다. 시딩을 일회성 자식 프로세스에서 실행해 풀이 반환되기 전에 실패해도 해당 연결을 회수한다. 정상 실행은 브라우저, 작업자, 서버 세 개, 풀, 생성한 DB, 관리자 풀의 정리 결과를 각각 확인한다. DROP이 거절되면 DB 이름과 사유를 실패 기록에 남긴다.
 
 캡처는 OS가 만든 전용 임시 경로에 모은다. 12단계와 8개 정리의 성공을 확인한 뒤 UUID별 파일을 복사하고 각각의 SHA-256을 검산한다. 마지막에 `latest.md`를 원자적으로 교체하며, 이전 실행 디렉터리는 보존한다. 실패 시 콘솔의 `FAILED_RECORD`가 해당 실행의 임시 진단 JSON을 가리킨다. [정리·게시 구현](capture-support.mjs)
 
 ```sh
-npm run build
+bun run build
 AKH_C12_SYNTHETIC=1 TEST_DATABASE_URL="$LOOPBACK_TEST_DB_URL" \
   PLAYWRIGHT_MODULE="$LOCAL_PLAYWRIGHT_MODULE" \
-  node_modules/.bin/tsx docs/ui-validation/2026-11-18-convenience-acceptance/capture.ts
+  bun docs/ui-validation/2026-11-18-convenience-acceptance/capture.ts
 ```
 
-같은 환경 변수로 `node --test docs/ui-validation/2026-11-18-convenience-acceptance/capture-lifecycle.test.mjs`를 실행하면 실패 경로를 검사한다.
+설치된 Chrome을 사용하려면 `PLAYWRIGHT_CHANNEL=chrome`을 지정한다. 같은 환경 변수로 `bun test --isolate --timeout 120000 ./docs/ui-validation/2026-11-18-convenience-acceptance/capture-lifecycle.test.mjs`를 실행하면 실패 경로를 검사한다.
 
 </details>
 
