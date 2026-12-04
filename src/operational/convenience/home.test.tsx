@@ -281,3 +281,80 @@ test("access approval is rendered as an access decision rather than unpublished 
     el.querySelector('[data-home-widget="accessRequests"]')?.textContent,
   ).not.toContain("발행 전");
 });
+
+test("only a complete home with an authorized first action links to the operational destination", async () => {
+  const h = { ...summary(), firstAction: "search" };
+  const { el, root, Home, props } = await mount(
+    { get: async () => h },
+    "reader",
+  );
+  expect(
+    el.querySelector('a[href="/?app=1&space=s&section=search"]')?.textContent,
+  ).toBe("팀 문서 찾기");
+  await act(async () => root.render(<Home {...props} tasksOnly />));
+  expect(el.textContent).not.toContain("팀 문서 찾기");
+  await act(async () => root.render(<Home {...props} capabilities={[]} />));
+  expect(el.textContent).not.toContain("팀 문서 찾기");
+  await act(async () =>
+    root.render(
+      <Home
+        {...props}
+        api={{ get: async () => ({ ...h, firstAction: "upload" }) }}
+        capabilities={["knowledge.read", "source.create"]}
+      />,
+    ),
+  );
+  expect(
+    el.querySelector('a[href="/?app=1&space=s#imports"]')?.textContent,
+  ).toBe("첫 자료 올리기");
+  await act(async () =>
+    root.render(
+      <Home
+        {...props}
+        api={{
+          get: async () => ({
+            ...h,
+            favorites: { status: "error", items: [], nextCursor: null },
+          }),
+        }}
+      />,
+    ),
+  );
+  expect(el.textContent).not.toContain("팀 문서 찾기");
+});
+
+test("an empty home recovers from a partial read with a single coalesced authority refresh", async () => {
+  const calls: string[] = [];
+  let release: (v: unknown) => void = () => {};
+  const { el } = await mount({
+    get: async (path: string) => {
+      calls.push(path);
+      if (calls.length === 1)
+        return {
+          ...summary(),
+          favorites: { status: "error", items: [], nextCursor: null },
+        };
+      return new Promise((r) => {
+        release = r;
+      });
+    },
+  });
+  expect(el.textContent).not.toContain("팀 문서 찾기");
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(calls).toEqual(["/convenience/home", "/convenience/home"]);
+  await act(async () => release({ ...summary(), firstAction: "search" }));
+  expect(el.textContent).toContain("팀 문서 찾기");
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(el.textContent).not.toContain("팀 문서 찾기");
+  await act(async () =>
+    release({
+      ...summary(),
+      firstAction: "search",
+      favorites: { status: "error", items: [], nextCursor: null },
+    }),
+  );
+  expect(el.textContent).not.toContain("팀 문서 찾기");
+});

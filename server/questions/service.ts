@@ -843,7 +843,7 @@ export class QuestionsService {
     };
   }
   search(ctx: Context, raw: unknown = {}) {
-    return this.searcher.search(ctx, raw);
+    return this.searcher.search(ctx, raw, 0, true);
   }
   reportFeedback(ctx: Context, raw: unknown) {
     return this.reports.report(ctx, raw);

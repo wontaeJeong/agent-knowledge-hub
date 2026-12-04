@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { convenienceHref } from "./route";
 import { Button } from "../../ui/primitives";
 import { ApiError, type OperationalApi } from "../api";
 import { personalFailure, usePersonalKey } from "./personal-client";
@@ -27,8 +28,12 @@ interface Page {
   items: Item[];
   nextCursor: string | null;
   partial?: boolean;
+  restricted?: true;
 }
-type Summary = Record<Widget, Page>;
+type Summary = Record<Widget, Page> & {
+  firstActionUnavailable?: true;
+  firstAction?: "search" | "search-personal" | "upload";
+};
 const labels: Record<Widget, string> = {
   recent: "최근 문서",
   favorites: "즐겨찾기",
@@ -64,6 +69,7 @@ export interface HomeProps {
   principalId: string;
   capabilities: readonly string[];
   tasksOnly?: boolean;
+  landingReady?: boolean;
   onError?: (e: unknown) => void;
   onNavigate?: (href: string) => boolean | void;
 }
@@ -77,30 +83,45 @@ export function Home(props: HomeProps) {
 function HomeSession({
   api,
   tasksOnly,
+  spaceId,
+  landingReady = true,
   onError,
   onNavigate,
   capabilities,
 }: HomeProps) {
   const [summary, setSummary] = useState<Summary | null>(null),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [checkingSummary, setCheckingSummary] = useState(false);
+  const reading = useRef(false);
   const active = useRef(false),
     seq = useRef(0),
     handler = useRef(onError);
   handler.current = onError;
-  const refresh = useCallback(async () => {
-    const n = ++seq.current;
-    setSummary(null);
-    setError("");
-    try {
-      const h = await api.get<Summary>("/convenience/home");
-      if (active.current && n === seq.current) setSummary(h);
-    } catch (e) {
-      if (active.current && n === seq.current) {
-        setError(personalFailure(e));
-        handler.current?.(e);
+  const refresh = useCallback(
+    async (background = false) => {
+      if (background && reading.current) return;
+      reading.current = true;
+      setCheckingSummary(true);
+      const n = ++seq.current;
+      if (!background) setSummary(null);
+      setError("");
+      try {
+        const h = await api.get<Summary>("/convenience/home");
+        if (active.current && n === seq.current) setSummary(h);
+      } catch (e) {
+        if (active.current && n === seq.current) {
+          setError(personalFailure(e));
+          handler.current?.(e);
+        }
+      } finally {
+        if (active.current && n === seq.current) {
+          reading.current = false;
+          setCheckingSummary(false);
+        }
       }
-    }
-  }, [api]);
+    },
+    [api],
+  );
   useEffect(() => {
     active.current = true;
     void refresh();
@@ -109,6 +130,42 @@ function HomeSession({
       seq.current++;
     };
   }, [refresh]);
+  const firstPages =
+    summary &&
+    (Object.keys(labels) as Widget[]).every(
+      (k) =>
+        !summary[k]?.nextCursor &&
+        !summary[k]?.items.some((item) => k !== "reviews" || item.assigned),
+    );
+  const uncertain =
+    summary &&
+    ((Object.keys(labels) as Widget[]).some(
+      (k) => summary[k]?.status === "error" && !summary[k]?.restricted,
+    ) ||
+      summary.firstActionUnavailable);
+  const watch = !!(
+    !tasksOnly &&
+    firstPages &&
+    (summary?.firstAction || uncertain)
+  );
+  const recheck = useCallback(() => {
+    void refresh(true);
+  }, [refresh]);
+  useEffect(() => {
+    if (!watch) return;
+    const verify = () => {
+      if (document.visibilityState !== "hidden") recheck();
+      else setCheckingSummary(true);
+    };
+    window.addEventListener("focus", verify);
+    document.addEventListener("visibilitychange", verify);
+    const timer = window.setInterval(verify, 30000);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", verify);
+      document.removeEventListener("visibilitychange", verify);
+    };
+  }, [watch, recheck]);
   const focus = useCurrentListFocus<HTMLDivElement>({
     rowSelector: "[data-home-item]",
     fallbackSelector: "[data-home-summary-fallback]",
@@ -133,10 +190,22 @@ function HomeSession({
         <p role="status">내 문서와 작업을 불러오는 중…</p>
       ) : (
         <div className="op-personal-documents personal-home">
+          {!tasksOnly &&
+            landingReady &&
+            !checkingSummary &&
+            summary.firstAction && (
+              <HomeFirstAction
+                current={summary}
+                capabilities={capabilities}
+                spaceId={spaceId}
+                onNavigate={onNavigate}
+              />
+            )}
           {widgets.map((widget) => (
             <HomeWidget
               key={widget}
               widget={widget}
+              refreshSummary={watch ? recheck : undefined}
               initial={summary[widget]}
               api={api}
               onError={onError}
@@ -149,8 +218,65 @@ function HomeSession({
     </div>
   );
 }
+function HomeFirstAction({
+  current,
+  capabilities,
+  spaceId,
+  onNavigate,
+}: Pick<HomeProps, "capabilities" | "spaceId" | "onNavigate"> & {
+  current: Summary;
+}) {
+  const action = current?.firstAction;
+  if (
+    !action ||
+    !capabilities.includes("knowledge.read") ||
+    (action === "upload" && !capabilities.includes("source.create"))
+  )
+    return null;
+  if (
+    !(Object.keys(labels) as Widget[]).every((k) => {
+      const p = current[k];
+      return (
+        p &&
+        (p.status === "ready" ||
+          (k === "drafts" &&
+            p.restricted &&
+            !capabilities.includes("draft.write"))) &&
+        !p.partial &&
+        !p.nextCursor &&
+        !p.items.some((item) => k !== "reviews" || item.assigned)
+      );
+    })
+  )
+    return null;
+  const upload = action === "upload";
+  const href = convenienceHref(
+    upload
+      ? { kind: "console", spaceId, tab: "imports" }
+      : { kind: "section", spaceId, section: "search" },
+  );
+  return (
+    <section className="op-panel home-first-action" aria-label="첫 행동">
+      <h2>이 공간에서 시작하기</h2>
+      <a
+        className="button primary"
+        href={href}
+        onClick={(e) => {
+          if (onNavigate?.(href) === false) e.preventDefault();
+        }}
+      >
+        {upload
+          ? "첫 자료 올리기"
+          : action === "search-personal"
+            ? "내 문서 찾기"
+            : "팀 문서 찾기"}
+      </a>
+    </section>
+  );
+}
 function HomeWidget({
   widget,
+  refreshSummary,
   initial,
   api,
   onError,
@@ -158,6 +284,7 @@ function HomeWidget({
   capabilities,
 }: {
   widget: Widget;
+  refreshSummary?: () => void;
   initial: Page;
   api: OperationalApi;
   onError?: HomeProps["onError"];
@@ -168,6 +295,9 @@ function HomeWidget({
     [busy, setBusy] = useState(false),
     [checking, setChecking] = useState(false),
     [error, setError] = useState("");
+  useEffect(() => {
+    setPage(initial);
+  }, [initial]);
   const live = useRef(true),
     seq = useRef(0),
     requested = useRef<string | null>(null),
@@ -183,6 +313,10 @@ function HomeWidget({
     async (cursor: string | null = requested.current, background = false) => {
       // Repeated focus/visibility/timer events must not supersede a slow check
       // forever: its timeout/error must be allowed to clear the current rows.
+      if (refreshSummary) {
+        if (!background) refreshSummary();
+        return;
+      }
       if (background && backgroundRequest.current === seq.current) return;
       requested.current = cursor;
       const n = ++seq.current;
@@ -212,10 +346,15 @@ function HomeWidget({
         }
       }
     },
-    [api, widget],
+    [api, widget, refreshSummary],
   );
   useEffect(() => {
     live.current = true;
+    if (refreshSummary)
+      return () => {
+        live.current = false;
+        seq.current++;
+      };
     const reload = () => {
       if (document.visibilityState !== "hidden")
         void read(requested.current, true);
@@ -230,7 +369,7 @@ function HomeWidget({
       window.removeEventListener("focus", reload);
       document.removeEventListener("visibilitychange", reload);
     };
-  }, [read]);
+  }, [read, refreshSummary]);
   const permitted = widget !== "drafts" || capabilities.includes("draft.write");
   return (
     <section
@@ -250,7 +389,11 @@ function HomeWidget({
       {busy ? (
         <p role="status">불러오는 중…</p>
       ) : page.status === "error" ? (
-        <p role="alert">{error || "목록을 불러오지 못했습니다."}</p>
+        <p role={page.restricted && !permitted ? undefined : "alert"}>
+          {page.restricted && !permitted
+            ? "초안 작성 권한이 없습니다."
+            : error || "목록을 불러오지 못했습니다."}
+        </p>
       ) : (
         <>
           {!page.items.length && (

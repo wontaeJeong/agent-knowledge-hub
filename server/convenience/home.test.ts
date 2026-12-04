@@ -354,3 +354,69 @@ test("request cursors bind only server-chosen feed dependencies and reject relev
     f.home.widget(f.editor, "accessRequests", first.nextCursor),
   ).rejects.toThrow("STALE_CURSOR");
 });
+
+test("first action uses current access and complete personal history, including activity outside home widgets", async () => {
+  const f = await setup();
+  const { createRuntimeJobs } = await import("../jobs/runtime");
+  const jobs = createRuntimeJobs(f.pool, new RuntimeService(f.pool));
+  const { HomeService } = await import("./home");
+  const home = new HomeService(f.pool, f.workflows, f.governance, jobs.jobs);
+  const writer = {
+    ...f.ctx,
+    authorization: {
+      revalidate: async () => {},
+      assertSession: async () => {},
+    },
+  };
+  try {
+    expect((await home.read(f.reader)).firstAction).toBe("search");
+    expect((await home.read(writer)).firstAction).toBe("upload");
+    expect((await f.home.read(f.reader)).firstAction).toBeUndefined(); // missing jobs backend
+    const reader = { ...f.reader, authorization: writer.authorization };
+    const { QuestionsService } = await import("../questions/service");
+    const questions = new QuestionsService(f.pool, {
+      runtime: new RuntimeService(f.pool),
+      authorize: authorizeInTransaction,
+      runQuery: async () => {
+        throw Error("UNUSED");
+      },
+    });
+    await questions.search(reader, { query: "" });
+    expect((await home.read(reader)).firstAction).toBe("search");
+    for (const query of ["private-words-1", "private-words-2"])
+      await questions.search(reader, { query });
+    const marks = await f.pool.query(
+      "SELECT id,resource_id,data FROM workflow_events WHERE workspace_id=$1 AND kind='home.search-used'",
+      [f.workspaceId],
+    );
+    expect(marks.rows).toHaveLength(1);
+    expect(marks.rows[0]).toMatchObject({ resource_id: "home", data: {} });
+    expect(JSON.stringify(marks.rows)).not.toContain("private-words");
+    expect((await home.read(reader)).firstAction).toBeUndefined();
+    await f.pool.query(
+      "DELETE FROM workflow_events WHERE workspace_id=$1 AND kind='home.search-used'",
+      [f.workspaceId],
+    );
+    await f.pool.query(
+      "INSERT INTO question_threads(workspace_id,id,principal_id) VALUES($1,'my-old-question','reader')",
+      [f.workspaceId],
+    );
+    expect((await home.read(f.reader)).firstAction).toBeUndefined();
+    expect((await home.read(writer)).firstAction).toBe("upload");
+    await f.pool.query(
+      "INSERT INTO feature_policies VALUES($1,'imports',false,1)",
+      [f.workspaceId],
+    );
+    expect((await home.read(writer)).firstAction).toBe("search");
+    await f.pool.query(
+      "INSERT INTO audit(workspace_id,principal_id,operation,resource_id) VALUES($1,'reviewer','question.feedback.claim','previous-report')",
+      [f.workspaceId],
+    );
+    expect((await home.read(writer)).firstAction).toBeUndefined();
+    await expect(
+      home.read({ ...f.reader, principalId: "no-membership" }),
+    ).rejects.toThrow();
+  } finally {
+    await jobs.stop();
+  }
+});

@@ -1041,6 +1041,7 @@ function OperationalWorkspace({
           <>
             {personalLanding && location.kind !== "invalid" && (
               <PersonalLanding
+                landingReady={dataReady && !error}
                 api={api}
                 spaceId={identity.workspaceId}
                 principalId={identity.principalId}

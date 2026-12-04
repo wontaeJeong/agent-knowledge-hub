@@ -7,3 +7,14 @@
   scrollbar-gutter: stable;
   padding-right: 0.35rem;
 }
+
+.personal-home .home-first-action {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+.personal-home .home-first-action h2 {
+  margin: 0;
+}
