@@ -1,3 +1,4 @@
+import { firstAction, type FirstAction } from "./first-action";
 import type { Pool } from "pg";
 import type { Context } from "../service";
 import { transaction } from "../database";
@@ -36,8 +37,12 @@ export interface HomePage {
   items: HomeItem[];
   nextCursor: string | null;
   partial?: boolean;
+  restricted?: true;
 }
-export type HomeSummary = Record<HomeWidget, HomePage>;
+export type HomeSummary = Record<HomeWidget, HomePage> & {
+  firstAction?: FirstAction;
+  firstActionUnavailable?: true;
+};
 const fatal = (e: unknown) =>
   e instanceof Error &&
   /UNAUTHENTICATED|SESSION_|CREDENTIAL_REVOKED|IDENTITY_REVOKED/.test(
@@ -214,7 +219,7 @@ export class HomeService {
   }
   async read(ctx: Context): Promise<HomeSummary> {
     await ctx.authorization?.revalidate();
-    await this.binding(ctx);
+    const admission = await this.binding(ctx);
     // Sequential independent transactions also avoid exhausting the shared pool.
     const result = {} as HomeSummary;
     for (const widget of homeWidgets) {
@@ -223,9 +228,39 @@ export class HomeService {
       } catch (e) {
         if (fatal(e)) throw e;
         result[widget] = { status: "error", items: [], nextCursor: null };
+        if (
+          widget === "drafts" &&
+          e instanceof Error &&
+          e.message === "FORBIDDEN"
+        )
+          result[widget].restricted = true;
       }
     }
     await ctx.authorization?.revalidate();
+    const complete = homeWidgets.every((k) => {
+      const page = result[k];
+      return (
+        (page.status === "ready" || page.restricted) &&
+        !page.partial &&
+        !page.nextCursor &&
+        !page.items.some((item) => k !== "reviews" || item.assigned)
+      );
+    });
+    if (complete && admission === (await this.binding(ctx))) {
+      try {
+        const action = await transaction(this.pool, ctx.workspaceId, (db) =>
+          firstAction(db, ctx, !!result.drafts.restricted),
+        );
+        if (action) result.firstAction = action;
+      } catch (e) {
+        if (
+          fatal(e) ||
+          (e instanceof Error && ["FORBIDDEN", "NOT_FOUND"].includes(e.message))
+        )
+          throw e;
+        result.firstActionUnavailable = true; // The UI retries this with the rest of the home summary.
+      }
+    }
     return result;
   }
 }
