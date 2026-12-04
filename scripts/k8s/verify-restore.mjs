@@ -19,7 +19,8 @@ import {
   promoteVerifiedArchive,
   discardVerifiedArchive,
 } from "./operations-stream.mjs";
-import { backupReferenceRows } from "./operations-storage-graph.mjs";
+import { bindExtractedContent, rejectHeldArchiveExclusions } from "../../server/operations/recovery-files.ts";
+import { requireRestoredBlobReferences } from "./operations-storage-graph.mjs";
 const [file] = process.argv.slice(2);
 const env = process.env;
 if (
@@ -142,18 +143,11 @@ try {
           : manifest.database.sha256,
       }
     : undefined;
-  const security = await secureRestoredDatabase(pool, ledger, identity);
+  const security = await secureRestoredDatabase(pool, ledger, identity, false, !!identity);
   recoveryRoot = await mkdtemp(
     join(await realpath(env.RESTORE_STAGING_DIRECTORY || tmpdir()), "akh-verified-restore-"),
   );
   const destination = join(recoveryRoot, "content");
-  const referenceClient = await pool.connect();
-  let refs;
-  try {
-    refs = await backupReferenceRows(referenceClient);
-  } finally {
-    referenceClient.release();
-  }
   const available = new Map(
     streaming
       ? verified.manifest.entries
@@ -161,12 +155,13 @@ try {
           .map((e) => [e.name, e.size])
       : bundle.files.map((f) => [f.sha256, f.size]),
   );
-  for (const ref of refs)
-    if (
-      !security.deletedHashes.includes(ref.sha256) &&
-      available.get(ref.sha256) !== ref.size
-    )
-      throw Error("RESTORED_BLOB_MISSING");
+  const referenceClient = await pool.connect();
+  try {
+    await requireRestoredBlobReferences(referenceClient, available, security.deletedHashes);
+    await rejectHeldArchiveExclusions(referenceClient,available,security.deletedHashes);
+  } finally {
+    referenceClient.release();
+  }
   if (streaming) {
     await promoteVerifiedArchive(verified, destination, security.deletedHashes);
     verified = null;
@@ -179,6 +174,8 @@ try {
       await dir.close();
     }
   } else await restoreFiles(bundle, destination, security.deletedHashes);
+  if (identity) await bindExtractedContent(pool, destination, available);
+  else if (process.argv.includes("--retain-quarantined")) throw Error("VERIFIED_BACKUP_BINDING_REQUIRED");
   receipt = identity && {version:1,...identity,capturedAt:manifest.metadata.capturedAt,schemaSha256:manifest.metadata.schemaSha256};
   successful = true;
 } catch {

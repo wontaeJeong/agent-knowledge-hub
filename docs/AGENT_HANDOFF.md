@@ -1,5 +1,56 @@
 # 에이전트 인계
 
+## 2026-12-04 · PR #65 DOMPurify 보안 패치
+
+공개 HEAD `6887d18`의 Linux 의존성 감사 실패에 대응해 `package.json`의 DOMPurify 직접 의존성을 3.5.0으로 고정했다. Mermaid 12.3.0도 `bun.lock`의 같은 버전을 사용한다. `THIRD_PARTY_NOTICES.md`에 배포 버전을 갱신했고 두 배포 라이선스 파일은 기존 고지 사본과 바이트 단위로 일치했다. [공식 보안 권고](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
+
+Bun 1.4.5의 frozen install 및 production moderate 감사(260 패키지·보고 0건), Markdown·Mermaid와 이미지 권한 회귀 11건, 전체 `bun run check` 716건을 통과했다. 운영체제 전용 4건은 현 macOS에서 건너뛰었다. Chrome 158로 최종 웹 빌드의 두 크기와 두 테마를 재촬영했다. 기존 이미지 4장과 바이트 단위로 일치했다. [화면·소스 지문과 키보드 동작](pr-assets/granular-retention/README.md)
+
+## 2026-12-04 · PR #65 일반 보류 복원과 공간 간 승인 지문
+
+LIF-005·LIF-006·VER-012. `server/operations/recovery.ts`와 `server/retention/legal-holds.ts`는 격리본의 일반 보류 이력이 같은 원본의 서명 원장에서 이어지는지 삭제 재적용 전과 보류 교체 트랜잭션 안에서 확인한다. `server/retention/granular.ts`는 현재 선택한 첨부 SHA에 연결된 전역 저장 참조만 개별 검토 지문에 넣는다. 호스트·백업의 공통 CAS 조회와 전역 100,000 참조 상한은 적용한다. `server/retention/granular.test.ts`에 독립 승인, 다른 공간의 공유 파일, 보류 주체·대상·원본 및 구형 원장 거부 회귀를 추가했다.
+
+합성 PostgreSQL 17.6의 업무 서비스 회귀 35파일 330건을 통과했다. 보류 증거를 보강한 최종 granular 파일도 단독 62건, 단언 400개를 통과했다. 별도 원본·복원 클러스터의 레거시 및 AKH3 writer/검증 CLI에서 전역 잠금 대기, 이전 원장의 최초 복원 거부, 같은 시각의 보존 DB 재생 거부, 새 해제 적용, 격리·파일 보존 및 동시 재생을 확인했다. 각 포맷 드라이버의 전용 복원 DB 7개가 정리됐다. 제한된 백업 역할, 148 덤프의 정상 복원·체크섬 불일치 및 같은 클러스터 거부, 구 바이너리 기동 차단도 확인했다. 원장의 발행 이후 원본에서 발생한 변경과 서비스 밖 사본의 상태는 이 검증으로 관측할 수 없다.
+
+## 2026-12-04 · PR #65와 신규 사용자 홈 통합 검증
+
+LIF-005·LIF-006·VER-012·UXC-05. 독립 검토를 마친 보존·복구 커밋 `1b7e07c`과 홈·검색 커밋 `a503024`를 통합했다. 두 부모에서 같은 경로를 수정한 것은 이 문서와 `docs/MISTAKE_LOG.md` 두 곳이며, 실수 기록 파일 끝의 서로 다른 두 항목을 모두 보존했다. 보존·복구·스키마·화면 코드는 보존 검토본과 일치하고 #113의 홈·검색·패키지 잠금·화면 자료도 해당 커밋과 일치한다. `bun install --frozen-lockfile`로 DOMPurify 3.4.18을 설치했다.
+
+통합 빌드에서 Bun 1.4.5 전체 검사 716건, PG17.6 보존·복구 및 홈·검색 회귀 35파일 328건이 통과했다. Bun 전체 검사의 플랫폼 전용 시험 4건은 건너뛰었다. 두 포맷의 제한 역할 백업·재생·현재 정책 적용 경합, 두 클러스터의 실제 복구 CLI, 148 실덤프 복원·체크섬 불일치 거부 및 구 바이너리 거부를 다시 확인했다. Chrome 158에서 실서버 선택·미리보기와 키보드 포커스를 1440/390 너비의 라이트·다크 화면에 남겼다. 운영 배포와 사내 인수는 별도 절차다. [현재 화면과 환경](pr-assets/granular-retention/README.md)
+
+## 2026-12-04 · PR #65 격리본의 백업·복구 역할
+
+LIF-006·LIF-005·VER-012. `scripts/k8s/operations-storage-graph.mjs`와 `server/operations/recovery-files.ts`에서 두 백업 형식은 공유 파일 잠금과 독점 변경 잠금을 획득한 동안 바인딩을 읽고 파일을 검증한다. `server/operations/current-policy.ts`의 정책 적용, `server/operations/recovery.ts`의 서명 원장 재생, 최초 파일 바인딩과 물리 삭제는 기존 행 잠금을 사용한다. 복사본의 원본·클러스터·해시·디렉터리 검증은 계속 적용한다.
+
+`server/runtime/database-roles.sql`은 전용 migrator가 154를 포함한 스키마를 적용한 뒤 같은 트랜잭션에서 실행한다. 이미 마이그레이션을 완료한 DB도 전용 migrator로 재실행하면 앱 역할의 복구 관측 테이블 권한이 SELECT로 정리된다. 별도 복구 클러스터에서는 덤프 ACL을 가져오지 않고 복구 소유자가 관측 행을 관리한다. `scripts/k8s/database-roles-smoke.sh`, `database-roles-smoke.mts`, `retained-backup-roles.mjs`에 신규·기존 사이트 권한과 두 writer 회귀를 추가했다.
+
+합성 PG17.6에서 사이트 SQL과 동등한 권한으로 일반 소스·검증된 격리본의 두 writer, 내용 변조 차단, 백업 중 실제 재생·정책 적용의 잠금 대기와 완료를 확인했다. 다른 PG17.6 클러스터의 실제 덤프에서도 바인딩 조회만 허용한 계정의 두 포맷 백업과 복구 전용 로그인에 의한 관측 갱신이 성공했다. 인접 PG 회귀 26파일 248건, Bun 1.4.5 전체 검사, 양 포맷 CLI, 출시 148 덤프와 구 바이너리 호환 검사를 통과했다. 합성 클러스터에 사이트 LOGIN 이름을 추가하지 않았으며 실제 사내 사이트와 지식 품질 효과는 미검증이다.
+
+## 2026-12-04 · PR #65 클래스 보류 해제 후 복구
+
+LIF-005·LIF-006·VER-012. `server/retention/service.ts`는 클래스 해제와 같은 트랜잭션에서 감사 순번을 mirror에 기록한다. `server/operations/service.ts`가 해당 순번을 반환한다. `server/retention/legal-holds.ts` 및 `server/operations/recovery.ts`는 원본과 일치하는 서명과 복원 시점의 클래스 관측 순번을 사용해 과거 행을 조정한다. `server/migrations/154-attachment-purge-lineage.sql`이 저장 구조를 추가하고 `server/retention/inventory.ts`가 복구 제어 표를 분류한다. `server/retention/granular.test.ts`에서 다른 공간·클래스, 페이지·원본·공간 보류, 출처 불명 구형 상태, 대상 자체의 감사 기록, 재보류와 반복 처리를 검증했다.
+
+두 PostgreSQL 17.6 클러스터에서 legacy·AKH3의 신규 복원과 동일 격리본의 동시·반복 재생을 실행했다. 활성 보류 시 대상 파일·형제 보존, 공식 백업 거부와 영수증 부재를 확인했다. 적법한 해제 후에는 완료된 대상의 파일 부재, 형제 바이트, 격리, 새 영수증의 archive SHA와 두 writer의 백업을 확인했다. 인접 PG 회귀 26파일 248건, Bun 1.4.5 전체 check, K8s 정적 44건, 별도 PG archive 1건, 출시 148 실덤프·체크섬 불일치·기존 바이너리 검사를 통과했다. 보류가 해제됐다는 클래스별 근거가 없는 소스는 담당자가 현재 정책을 확인하고 해당 클래스의 결정을 명시적으로 기록해야 한다. 사내 재해복구 훈련·외부 사본 삭제·지식 품질 효과와 Task 13 공유 편집방은 미검증이다. [클래스 보류 복구 계약](implementation/2026-11-17-granular-retention.md)
+
+## 2026-12-04 · PR #65 세 번째 보존·복구 검토
+
+LIF-005·LIF-006·VER-012. 두 공식 백업 형식의 격리 복구본을 같은 DB와 사설 content 경로에서 최신 서명 원장으로 갱신한다. 현재 파일과 원장이 불일치하면 정책 해제와 해당 사본의 백업을 차단한다. 첨부의 호스트 제거는 DB 영수증과 별도로 관찰한 unlink를 서명해 기록한다. 장애 뒤 새 보류가 있으면 존재하는 파일을 보존하고, 앞선 작업의 내구성 있는 부재만 확인한다. 불명확한 부재는 미완료 상태를 유지한다. 두 PG17 클러스터에서 legacy·AKH3의 정상·실패·재시도와 형제 파일 보존을 확인했다. 원본 근거의 보존과 검토 가능한 변경 이력을 위한 작업이며 지식 품질 개선 및 외부 사본 삭제는 미검증이다. [복구·수동 정합화 절차](implementation/2026-11-17-granular-retention.md)
+
+## 2026-12-04 · PR #65 두 번째 독립 검토 후속
+
+LIF-005·VER-012. `server/retention/canonical-lineage.ts`를 기준으로 기존 페이지 링크, 고정 버전, 수동 원본 출처, 상위 문서를 같은 원조상 집합에 묶었다. 첨부 바이트의 크기·물리 제거 확인을 154 마이그레이션과 서명 원장에 보존한다. 운영 백업 두 형식과 격리 복원은 대기 중인 실제 파일을 요구한다. 답변 또는 선택한 첨부 자체의 계보를 증명할 수 없는 경우 조회와 과거 영수증을 숨긴다. 원본을 읽을 수 있는 관리자의 독립 검토와 정확한 보류 사유는 유지한다.
+
+이 변경은 근거의 원권한·법적 보존을 지키면서 삭제를 검토하고 복구할 수 있게 한다. 공유 편집방의 후속 회귀는 Task 13에서 이관하며 외부 사본의 삭제와 지식 품질 효과는 미검증이다. [스키마·호환성·검증 범위](implementation/2026-11-17-granular-retention.md)
+
+## 2026-12-04 PR #65 보존·복구 독립 검토 후속
+
+LIF-005·VER-012. 기준 main `dee8c47`의 마이그레이션 149–153, 도메인 권한, 독립 클러스터 복구 계정과 Bun 1.4.5 계약을 유지했다. 신규 154는 이미 삭제한 첨부의 공간·부모·조상에 걸리는 보류를 실제 파일 정리 전에 재검사하도록 서명 원장에 최소 계보를 추가한다. 이전에 배포된 SQL과 체크섬은 보존한다. 현재 독자에게 드러나는 작업 목록·답변의 확인된 인용·서명 복구 격리는 [구현과 실제 검증](implementation/2026-11-17-granular-retention.md)을 따른다.
+
+- 변경 경로는 `server/retention`의 개별 정리·목록·계보 검사와 HTTP/복구 회귀, `server/operations`의 물리 삭제와 서명 원장, migration 154, 기존 PR 시험의 Bun 연결이다. 정상·실패 복구와 실제 PostgreSQL 파일 테스트를 구분했다.
+- 서로 다른 PostgreSQL 17.6에서 출시 148 덤프의 공식 site 복구 CLI를 실행했다. 복구 계정은 비슈퍼유저였다. 정상 시 영수증 생성, 변조한 체크섬과 동일 클러스터 거부, 임시 복구 DB 정리를 확인했다. 독립 실행에서 실제 `299c5e4` DB 바이너리는 같은 덤프를 복구 전 허용하고 현 원장 재생 후 거부했다.
+- 최종 제품 코드의 PostgreSQL 인접 회귀는 25파일 240건이 통과했다. 이후 시험만 보강해, 동일한 서명 지문의 답변이지만 고정 인용 버전이 없는 과거 덤프에서 원본 보존·격리도 확인했다. 그 파일 전체 57건이 다시 통과했다. Bun 검사는 프런트 593·스크립트 48·가져오기 23·평가 46·릴리즈 상태 4·요구사항 251개와 타입·빌드·smoke를 통과했다.
+- 허용된 원본·근거를 보존하며 더 이상 쓰이지 않는 자료만 독립 검토로 정리하는 유지관리 경로를 시험했다. 운영 인수·외부 백업의 완전 삭제·지식 품질 개선은 미검증이다. 공유 편집방 실회귀는 기존 Task 13 인계가 남는다.
+
 ### 2026-12-02 · DI-05~18/24 · 주간 대화 입력 비교
 
 - ImportWorkbench와 imports/service·comparison, 파서 및 마이그레이션 153에서 같은 공간·사용자·출처의 이전 모델 정리 입력을 비교한다. 원문별 선택은 기존 입력 revision과 재분석 경로를 거쳐 실제 정리 범위에 적용된다. 이미 처리된 기록이 사라졌다는 이유로 삭제하지 않는다.
@@ -56,6 +107,34 @@ CORE-005·007의 운영 화면에서 질문 근거의 버전·본문과 완료�
 - `server/imports/`의 파서 자식은 세 OS에서 호스트 직접 편입을 지원한다. Linux 커널은 데이터 영역, Windows Job Object는 private commit, macOS는 게스트 WebAssembly 선형 메모리와 QuickJS 할당을 256 MiB로 제한한다. 부모는 30초가 지나면 자식을 종료한다. macOS의 Bun·IPC 메모리는 게스트 한도에 포함되지 않는다. CI에서 macOS와 Windows는 각 호스트의 PostgreSQL과 Bun으로 편입 서비스를 실행한다.
 - 로컬 macOS 호스트의 Bun 1.4.5와 폐기 가능한 PostgreSQL 16으로 편입 서비스 13건(62개 assertion)을 통과했다. 실제 파서 자식으로 ZIP·CSV·JSON·텍스트, EUC-KR·UTF-16LE, 시간 제한·할당 거부·재시도를 확인했다. 같은 호스트에서 일반화 JSON 23,624,921바이트의 19,000레코드가 30초 안에 편입 파서를 통과했다. 호스팅된 두 OS에서는 PostgreSQL 17을 사용한다.
 - 로컬 Docker 저장장치 I/O 오류로 중단된 전수 실행은 성공 집계에서 제외한다. 최종 커밋별 3개 OS 기본 검사, Linux PostgreSQL 전체 회귀, 정적·운영 이미지와 K8s 검사 결과는 [PR 필수 검사](https://github.com/wontaeJeong/agent-knowledge-hub/pull/92/checks)를 따른다. 실제 모델 또는 운영 클러스터 배포는 수행하지 않았다.
+
+
+## 2026-12-02 PR #65 개별 자료 정리의 main 통합
+
+- LIF-005·VER-012. 기준 `299c5e4`와 공개 PR 머리 `f3eccae`를 부모로 보존했다. `a98c6cd..f3eccae`의 21개 경로에 후속 보안 변경 6개 경로를 추가했다. `server/retention`, `server/operations`, migration 131/132, `server/convenience/bulk-retention-recovery.test.ts`, 운영 보존 패널·시험·기존 화면 캡처가 해당 범위다. 140–148과 기존 기능 이력을 보존했다.
+- `inventory.ts`에서 main의 개인 보기·일괄 작업·문서 연결·제어 테이블을 유지하고 계획·서명 지문·발행 링크 검사를 결합했다. `workflows.tsx`는 기존 문서 기능과 보존 패널을 함께 연결했다. `AGENT_HANDOFF`, `CURRENT_STATUS`, `MISTAKE_LOG`는 양쪽 기록을 합쳤다.
+- `4795a67`의 비공개 본문·부모·과거 원본 접근 검사, `83cdb20`의 보존 권한과 서명 복구, `5b5bc87`·`1dc3955`의 C8 역사적 링크 보존·C10 삭제/복구·현재 독자별 영수증, `b1412b0`의 비동기 신원 갱신 뒤 최종 조회를 이식했다. 통합본 `1d0d0ad`의 실제 서비스, 개별 삭제, HTTP와 C10 시험 원본을 대조했다. 선택·미리보기·독립 검토·실행·재생·실제 파일 삭제 및 현재 접근 검사는 기존 도메인과 HTTP 양쪽에서 검증했다.
+- Node 24.22.2의 `npm run check`가 프런트 574·Node 48·import 16·평가 41·요구사항 251개, 서버 타입·빌드·HTTP smoke를 통과했다. PostgreSQL 17.11 컨테이너에서 보존·복구·C10 회귀 24파일 232건이 기본 시간 제한으로 통과했다. 빈 DB 설치와 실제 기준 main의 148 DB에 131/132 추가 후 두 번 실행, 기존 전체 체크섬·삭제 기록·개인 보기·네 가지 fence와 구버전 기동 거부를 확인했다. 11월 화면 캡처는 원래의 실제 Chromium 증거이며 이번 실행은 UI 회귀와 실제 OIDC/CSRF API를 확인했다.
+- Task 13의 공유 편집방 테이블은 현재 기준에 없다. Task 13 통합 때 `1d0d0ad:server/retention/granular-private-graph.test.ts`의 `addPrivate("room")` 분기와 “hidden %s bodies”의 `room` 행을 복원해 실행해야 한다. 이번 단독 검증에는 source/page/version·비공개 초안·불명확 계보 차단만 포함한다. 외부 백업의 물리 삭제, 대규모 공간 성능과 지식 품질 효과는 미검증이다.
+
+## 2026-11-17 Task 11 개별 삭제·이력 정리
+
+### PR #65 독립 검토 보완
+
+- 후속 재리뷰(34bb231 기준): 구조화된 타인 답변이 배열 형태만으로 unknown에서 제외되어 본문 매칭 여부가 삭제 가능 여부에 드러나는 추가 Important를 확인했다. 현재 `granular.ts`는 본인 소유·승인 대기 아님·엄격한 입력/인용 형태·현재/과거 원본 ACL을 먼저 검사한다. 읽을 수 없는 미선택 답변은 본문과 무관한 고정 UNKNOWN_REFERENCE이며, 자동 후보 목록/잘림 계산에서도 제외한다. 본인 읽기 가능한 답변의 정상 참조 검사는 유지한다.
+- 판단/권한: 명시적 선택 대상의 기존 Admin/전체 계보 검사는 유지하며 검토자가 답변 작성자여야 한다는 조건은 추가하지 않는다. 함께 선택한 답변·종료 작업은 같은 트랜잭션에서 지우는 대상이므로 서로를 미선택 소비자로 분류하지 않는다. 타인의 미선택 비공개 답변은 관련 없는 정리도 보수적으로 차단할 수 있으며 검토자의 읽기 범위가 다르면 재검토가 필요하다. 이 제약을 삭제 성공으로 숨기지 않는다. hold-class/서명 원장/132 migration/운영 구성은 이번 후속에서 바꾸지 않았다.
+- 후속 검증: 3유형 본문 불변성, source ACL 회수, 승인 대기, 타인/본인 목록, 차단 영수증, private-answer 복구 차단의 RED를 확인했다. 수정 후 native granular41·OIDC/CSRF HTTP1·retention30 총72시험과 전체 `npm run check`가 통과했다. 이전 signed 실제 10복원 checkpoint와 INSERT/UPDATE fence도 같은 granular 파일에서 재검증했다. 공개 push는 부모가 알린 자동 승인 거부/사용자 승인 대기 때문에 시도하지 않고 로컬 커밋으로 남긴다.
+
+- LIF-005/VER-012와 North Star 불변식 1·3·5·6·8: `server/retention/{granular,inventory}.ts`, `server/operations/recovery.ts`, 신규 migration `132-retention-artifact-identity.sql` 및 `granular.test.ts`를 보완했다. 소비자 ID·테이블·개수와 본문 매칭 사유 차이를 제거하면서 fail-closed 삭제 차단/현재 접근 검사를 유지한다.
+- 기존 공통 signed-ledger import의 충돌 무시(기준 a98c6cd에도 존재)를 거부하도록 수정하고, 이번 새 runtime 유형은 별도 전체 행 `identity_hash`로 복원 내용까지 바인딩한다. CAS `hashes`와 분리하고 종료 실행 timestamp를 UTC로 정규화한다. 구형 ID-only 원장은 현재 복원 내용의 삭제 근거로 사용하지 않는다. 서명된 전체 inventory에 없는 복원 tombstone도 거부한다. 충돌 시 자료와 기동 격리를 보존한다.
+- RED→GREEN: 비공개 ID 2개, 본문 매칭 oracle 1개, signed actual dump/restore 3유형과 timezone 사례를 재현했다. granular 32·native HTTP 1시험과 전체 `npm run check`(프런트 215, Node 48, import 16, 평가 41, 요구사항 251, 타입/빌드/smoke)가 통과했다. 각 유형의 정확/변경/원장충돌과 unsigned 추가 tombstone의 총 10복원 checkpoint와 INSERT/UPDATE fence를 실제 PostgreSQL17.6에서 확인한다. 새 실제 복구 시험의 기본 5초 초과를 숨기지 않고 해당 시험만 30초로 정했다. 최종 영향 범위 native 20파일 194시험도 통과했다. 실제 dump/restore와 현재 권한/보존/법정 삭제/공통 CAS/첨부 회귀를 포함한다.
+- [보완 계약/현재 한계](implementation/2026-11-17-granular-retention.md#pr-65-독립-검토-보완--2026-11-17). UI 코드 변경은 없으며 전체 App·사내 운영 인수나 외부 백업 삭제 완료를 주장하지 않는다. 기존 131 체크섬과 최소 1 node/1 app/1 DB 구성은 유지한다.
+
+- 요구사항: LIF-005, VER-012. 새 선택 유형은 `attachment-version`/`runtime-answer`/`runtime-job`이며 기존 source/page/workspace 법정 삭제와 초안/발행본/원본 보존은 유지한다. Owner의 preview-bound 요청과 작성자/요청자 외 Admin의 독립 검토, 실행 전 현재 ACL/과거 원본/정책/참조 재검사, 원자적 tombstone·영수증·실패 기록을 연결했다.
+- 변경 파일: `server/retention/{granular,service,http,inventory,drafts}.ts`, `server/operations/{service,recovery}.ts`, migration `131-granular-retention.sql`, `src/operational/{granular-retention,workflows}.tsx`와 인접 회귀. 새 테이블은 typed inventory의 정확한 SQL schema 계약으로 분류하며 미분류/추가 본문은 차단한다. 새 원장 유형은 기존 signed recovery replay 및 DB INSERT/UPDATE fence에 연결한다.
+- 검증: Node 24 전체 `npm run check`(251개 요구사항, 타입/빌드/smoke 포함), 실제 PostgreSQL 새 granular 22개·OIDC/CSRF HTTP 1개·보존/법정 삭제/복구/공통 CAS/첨부 lifecycle 회귀. 임시 무공유 DB와 합성 CAS 파일만 사용했다. 실제 Chromium 1440/390에서 선택/미리보기와 가로 넘침 없음 확인. 본문/비밀/실자료를 화면 근거에 넣지 않았다.
+- 한계: [구현/운영 경계](implementation/2026-11-17-granular-retention.md), [화면 환경](pr-assets/granular-retention/README.md). 수동 선택과 기존 설정의 최소 기간을 지키며 새 자동 삭제 기본값/daemon/서비스/운영 리소스 증설은 없다. 현재 Lint·질문 스레드·append-only 정련·가져오기/내보내기·색인 등은 임의 새 삭제 유형으로 승격하지 않는다. 기존 법정 삭제/보존 그래프에 남으며 unknown refs는 차단한다. CAS 물리 정리 전 `blocked`, 외부 사본까지 `allCopiesErased=true`를 주장하지 않는다. 큰 공간과 100건 초과 granular recovery 분할은 후속 조건이다. 최종 App 전체 동시 인증은 PR 54와 조합 인수가 필요하다.
+
 
 ## 2026-11-18 C12 연결 인수
 

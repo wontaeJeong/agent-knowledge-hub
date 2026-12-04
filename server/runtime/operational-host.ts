@@ -14,6 +14,6 @@ export async function createOperationalHost(options:{pool:Pool;authorize:Workflo
   if((await lstat(auditRoot)).isSymbolicLink()||await realpath(auditRoot)!==auditRoot)throw Error('UNSAFE_STORAGE_ROOT');
   const audit=createFileAuditTarget({pool:options.pool,root:auditRoot,contentRoot:content,encryptionKey:key,signingKey});
   const service=new OperationsService(options.pool,operationsAuthorizer(options.authorize,{adminAuditMetadataExport:env.AKH_ADMIN_AUDIT_METADATA_EXPORT_ENABLED==='true'}),{physicalDeletionGateConfirmed:true});
-  const deletion=new PhysicalDeletionStore(content);
+  const deletion=new PhysicalDeletionStore(content,signingKey);
   return {service,audit,route:operationsRoutes(service,{encryptionKey:key,signingKey,archiveTarget:audit.target,readAnchor:id=>audit.readAnchor(id),anchor:(name,body,fence)=>audit.anchor(name,body,fence)},deletion)};
 }

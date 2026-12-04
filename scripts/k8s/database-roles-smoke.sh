@@ -33,7 +33,18 @@ SQL
   psql_source < deploy/database/provision.sql
   export TEST_DATABASE_URL="postgres://knowledge_migrator:migrate-synthetic$target"
   DATABASE_URL="$TEST_DATABASE_URL" bun run migrate:server
+  if [[ $scenario == legacy ]]; then
+    # The site migrator must also correct existing explicit privileges on reruns.
+    psql_source <<<"GRANT ALL ON operations_recovery_class_observations TO knowledge_app"
+    DATABASE_URL="$TEST_DATABASE_URL" bun run migrate:server
+  fi
   RUNTIME_TEST_URL="postgres://knowledge_app:runtime-synthetic$target" bun scripts/k8s/database-roles-smoke.mts
+  clone="akh_ops_restore_$(openssl rand -hex 16)"
+  docker exec "$source_db" createdb -U knowledge -T knowledge "$clone"
+  clone_target="@127.0.0.1:$port/$clone"
+  TEST_DATABASE_URL="postgres://knowledge:synthetic-dba-only$clone_target" \
+    BACKUP_TEST_URL="postgres://knowledge_backup:backup-synthetic$clone_target" \
+    bun scripts/k8s/retained-backup-roles.mjs
   dbname="restore_$scenario"
   docker exec "$recovery_db" createdb -U knowledge_restore "$dbname"
   docker exec "$source_db" pg_dump -U knowledge_backup -d knowledge -Fc |

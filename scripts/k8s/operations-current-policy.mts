@@ -3,6 +3,7 @@ import { Pool } from "pg";
 import { sealExport } from "../../server/operations/service";
 import { OperationsService } from "../../server/operations/service";
 import { authorizeInTransaction } from "../../server/access";
+import { boundPurgeFile } from "../../server/operations/recovery-files";
 import { PhysicalDeletionStore } from "../../server/operations/filesystem";
 import {
   readRecoveryLedger,
@@ -70,6 +71,7 @@ try {
               env.AUDIT_EXPORT_KEY,
               env.AUDIT_SIGNING_KEY,
             ),
+            env.AKH_BLOB_ROOT ?? env.CONTENT_DIRECTORY,
           ),
           null,
           2,
@@ -150,6 +152,7 @@ try {
             throw Error("EXPLICIT_PHYSICAL_PURGE_CONFIRMATION_REQUIRED");
           const deletion = new PhysicalDeletionStore(
             env.AKH_BLOB_ROOT ?? env.CONTENT_DIRECTORY ?? "",
+            env.AUDIT_SIGNING_KEY,
           );
           if (
             !/\/akh-verified-restore-[a-zA-Z0-9]+\/content$/.test(deletion.root)
@@ -157,7 +160,7 @@ try {
             throw Error("ISOLATED_RESTORE_CONTENT_DIRECTORY_REQUIRED");
           console.log(
             JSON.stringify(
-              await service.purgeApprovedBlobs(ctx, (h) => deletion.remove(h)),
+              await service.purgeApprovedBlobs(ctx,deletion,(db,hash)=>boundPurgeFile(db,deletion.root,hash)),
               null,
               2,
             ),

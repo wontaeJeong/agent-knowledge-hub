@@ -7,3 +7,6 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO knowledge_backup;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO knowledge_backup;
 GRANT INSERT, UPDATE ON operations_backups TO knowledge_backup;
 REVOKE INSERT, UPDATE, DELETE ON operations_backups, operations_recovery_acl, operations_recovery_releases FROM knowledge_app;
+-- Only the isolated recovery owner records and advances signed source observations.
+REVOKE ALL PRIVILEGES ON operations_recovery_class_observations FROM knowledge_app;
+GRANT SELECT ON operations_recovery_class_observations TO knowledge_app;

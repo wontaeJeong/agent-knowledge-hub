@@ -375,6 +375,9 @@ test("version pruning blocks retained references, legal holds and stale preview"
   await f.pool.query("INSERT INTO pages(workspace_id,id,data) SELECT workspace_id,'isolated',jsonb_set(data,'{id}','\"isolated\"') FROM pages WHERE workspace_id=$1 AND id='topic'",[f.workspaceId]);
   const older={...pageVersion(),sourceIds:[]},newer={...older,id:'v2',number:2,at:new Date(now).toISOString()};
   await f.pool.query("INSERT INTO versions VALUES($1,'isolated',1,$2),($1,'isolated',2,$3)",[f.workspaceId,older,newer]);
+  // The test inspects this version's retained-reference and hold reasons.
+  // Grant its operator current page read independently of the workspace role.
+  await f.pool.query("INSERT INTO resource_readers VALUES($1,'page','isolated','fixture-owner')",[f.workspaceId]);
   await service.setPolicy(admin(),{expectedRevision:0,policy:{...policy,drafts:null,publishedVersions:1}});
   const before=await service.previewRetention(admin());
   await f.pool.query("INSERT INTO workflow_events(workspace_id,id,principal_id,kind,resource_id,data) VALUES($1,'retained-ref','editor','reference','isolated',$2)",[f.workspaceId,{pageId:'isolated',version:1}]);

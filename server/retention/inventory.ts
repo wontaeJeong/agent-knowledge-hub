@@ -7,6 +7,7 @@ import { releasedImportTables, releasedImportProjection } from "../operations/re
 // The same storage/product graph classes as operations erasure, including immutable
 // histories and released private imports. Unknown/new classes are never deleted.
 const productTables = new Set([
+  "content_retention_plans",
   "personal_saved_views","personal_saved_view_mutations",
   "workflow_bulk_requests","workflow_bulk_items",
   "published_page_links","workflow_document_order","scheduled_publications","sources","pages","versions","batches","requests","publications","approvals",
@@ -43,7 +44,14 @@ function privateProjection(table:string):string | undefined {
   if (table === "batches") return `(to_jsonb(t)-'data') || jsonb_build_object('sourceIds',(SELECT jsonb_agg(s->'id') FROM jsonb_array_elements(t.data->'snapshots') s),'pageIds',(SELECT jsonb_agg(u->'id') FROM jsonb_array_elements(t.data->'updates') u),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "scheduled_publications") return `(to_jsonb(t)-'session_id'-'request_key'-'result') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "collaboration_subscriptions") return `(to_jsonb(t)-'target') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
-  if (table === "versions") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('at',t.data->'at','sourceIds',t.data->'sourceIds','pageIds',t.data->'pageIds','provenance',jsonb_build_object('pageIds',t.data->'provenance'->'pageIds','sourceIds',t.data->'provenance'->'sourceIds'),'dependencyVersions',t.data->'dependencyVersions','linkReferences',(SELECT jsonb_agg(jsonb_build_object('targetPageId',ref->'targetPageId')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.data->'linkReferences')='array' THEN t.data->'linkReferences' ELSE '[]'::jsonb END) ref WHERE jsonb_typeof(ref->'targetPageId')='string')),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
+  if (table === "versions") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('at',t.data->'at','sourceIds',t.data->'sourceIds','pageIds',t.data->'pageIds','provenance',CASE WHEN NOT (t.data ? 'provenance') OR t.data->'provenance'='null'::jsonb THEN NULL WHEN jsonb_typeof(t.data->'provenance')='object' THEN jsonb_build_object('pageIds',t.data->'provenance'->'pageIds','sourceIds',t.data->'provenance'->'sourceIds') ELSE 'false'::jsonb END,'dependencyVersions',t.data->'dependencyVersions','linkReferences',CASE
+      WHEN NOT (t.data ? 'linkReferences') THEN NULL
+      WHEN jsonb_typeof(t.data->'linkReferences') <> 'array' THEN 'false'::jsonb
+      ELSE (SELECT coalesce(jsonb_agg(jsonb_build_object('targetPageId', CASE
+        WHEN jsonb_typeof(ref->'targetPageId')='string' AND (ref->>'targetPageId') ~ '^[a-zA-Z0-9_-]{1,100}$'
+        THEN ref->'targetPageId' ELSE NULL END)), '[]'::jsonb)
+        FROM jsonb_array_elements(t.data->'linkReferences') ref)
+      END),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "sources") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('id',t.data->'id','createdAt',t.data->'createdAt','targetPageId',t.data->'targetPageId','importId',t.data->'importId','importRunId',t.data->'importRunId','manualProvenance',t.data->'manualProvenance'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "pages") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('id',t.data->'id','links',t.data->'links'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "runtime_execution_grants") return `(to_jsonb(t)-'credential_id'-'parent_credential_id'-'parent_session_id'-'parent_session_snapshot'-'request_key') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
@@ -86,6 +94,8 @@ export async function inventory(
   // configuration/index-maintenance metadata, never product content or resource lineage. Freeze
   // the exact SQL-visible schema: a future content column must fail closed.
   const compatibleControls: Record<string, string[]> = {
+    operations_erased_artifacts: ["workspace_id:text:NO","artifact_kind:text:NO","artifact_id:text:NO","hashes:jsonb:NO","preview_hash:text:NO","approved_by:text:NO","created_at:timestamp with time zone:NO","identity_hash:text:YES","purge_lineage:jsonb:YES","purge_size:integer:YES","purge_completed:boolean:NO"],
+    content_retention_plans: ["workspace_id:text:NO","id:text:NO","requested_by:text:NO","selection:jsonb:NO","preview_hash:text:NO","policy_revision:integer:NO","state:text:NO","reviewed_by:text:YES","review_hash:text:YES","receipt:jsonb:YES","created_at:timestamp with time zone:NO","expires_at:timestamp with time zone:NO"],
     workflow_personal_library_state:["workspace_id:text:NO","principal_id:text:NO","revision:bigint:NO"],
     workflow_personal_library_mutations:["workspace_id:text:NO","principal_id:text:NO","mutation_id:text:NO","payload_hash:text:NO","visibility_hash:text:NO","revision:bigint:NO","created_at:timestamp with time zone:NO"],
     collaboration_inbox_state:["workspace_id:text:NO","principal_id:text:NO","next_sequence:bigint:NO","revision:bigint:NO"],
@@ -136,7 +146,7 @@ export async function inventory(
   );
   // Every workspace table must be explicitly classified, including plain
   // text tables: unknown schemas may contain untracked references.
-  const controls = new Set(["access_audit","access_batch_authors","access_credentials","access_grants","access_review_rules","access_reviewers","access_shares","access_source_policy","access_spaces","access_triage","audit","content_retention_holds","content_retention_policies","content_retention_receipts","durable_budget_days","durable_budget_limits","feature_policies","legacy_v1_access_grants","legacy_v1_access_invitations","legacy_v1_access_reviewers","legacy_v1_access_spaces","legacy_v1_access_triage","memberships","operations_audit_archives","operations_audit_chain","operations_erased_artifacts","operations_erasure_receipts","operations_legal_holds","operations_policy","operations_recovery_acl","operations_tombstones","resource_readers","resources","runtime_sessions","storage_tickets","usage_events"]);
+  const controls = new Set(["access_audit","access_batch_authors","access_credentials","access_grants","access_review_rules","access_reviewers","access_shares","access_source_policy","access_spaces","access_triage","audit","content_retention_holds","content_retention_policies","content_retention_receipts","durable_budget_days","durable_budget_limits","feature_policies","legacy_v1_access_grants","legacy_v1_access_invitations","legacy_v1_access_reviewers","legacy_v1_access_spaces","legacy_v1_access_triage","memberships","operations_audit_archives","operations_audit_chain","operations_erased_artifacts","operations_erasure_receipts","operations_legal_holds","operations_policy","operations_recovery_acl","operations_recovery_class_observations","operations_tombstones","resource_readers","resources","runtime_sessions","storage_tickets","usage_events"]);
   controls.add("legacy_compat_memberships");
   controls.add("storage_collector_connections");
   controls.add("workflow_personal_library_state");
