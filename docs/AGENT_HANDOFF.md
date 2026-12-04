@@ -1,5 +1,11 @@
 # 에이전트 인계
 
+## 2026-12-04 · PR #65 DOMPurify 보안 패치
+
+공개 HEAD `6887d18`의 Linux 의존성 감사 실패에 대응해 `package.json`의 DOMPurify 직접 의존성을 3.5.0으로 고정했다. Mermaid 12.3.0도 `bun.lock`의 같은 버전을 사용한다. `THIRD_PARTY_NOTICES.md`에 배포 버전을 갱신했고 두 배포 라이선스 파일은 기존 고지 사본과 바이트 단위로 일치했다. [공식 보안 권고](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
+
+Bun 1.4.5의 frozen install 및 production moderate 감사(260 패키지·보고 0건), Markdown·Mermaid와 이미지 권한 회귀 11건, 전체 `bun run check` 716건을 통과했다. 운영체제 전용 4건은 현 macOS에서 건너뛰었다. Chrome 158로 최종 웹 빌드의 두 크기와 두 테마를 재촬영했다. 기존 이미지 4장과 바이트 단위로 일치했다. [화면·소스 지문과 키보드 동작](pr-assets/granular-retention/README.md)
+
 ## 2026-12-04 · PR #65 일반 보류 복원과 공간 간 승인 지문
 
 LIF-005·LIF-006·VER-012. `server/operations/recovery.ts`와 `server/retention/legal-holds.ts`는 격리본의 일반 보류 이력이 같은 원본의 서명 원장에서 이어지는지 삭제 재적용 전과 보류 교체 트랜잭션 안에서 확인한다. `server/retention/granular.ts`는 현재 선택한 첨부 SHA에 연결된 전역 저장 참조만 개별 검토 지문에 넣는다. 호스트·백업의 공통 CAS 조회와 전역 100,000 참조 상한은 적용한다. `server/retention/granular.test.ts`에 독립 승인, 다른 공간의 공유 파일, 보류 주체·대상·원본 및 구형 원장 거부 회귀를 추가했다.
