@@ -1,15 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { parseEnv } from "node:util";
 import { fileURLToPath } from "node:url";
-import { parseAllDocuments } from "yaml";
+import { parse, parseAllDocuments, stringify } from "yaml";
+import { kindConfig, localEnvironment, localResources, localUrls } from "./local-config.mjs";
 import { splitRelease, migrationJob } from "./release.mjs";
 import { localOperationalSecrets,localModelPolicyRegistry } from "./local-secrets.mjs";
 
 process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
-const cluster = "knowledge-hub-dev";
-const context = `kind-${cluster}`;
+const environment = localEnvironment(process.cwd());
+const { cluster, context, image, kubeconfig } = environment;
+const kubeconfigArgs = kubeconfig ? ["--kubeconfig", kubeconfig] : [];
 const namespace = "agent-knowledge-hub-local";
 const run = (bin, args, input) =>
   execFileSync(bin, args, {
@@ -19,7 +22,7 @@ const run = (bin, args, input) =>
     maxBuffer: 8 * 1024 * 1024,
   });
 const k = (args, input) =>
-  run("kubectl", ["--context", context, "-n", namespace, ...args], input);
+  run("kubectl", [...kubeconfigArgs, "--context", context, "-n", namespace, ...args], input);
 const apply = (obj) => k(["apply", "-f", "-"], JSON.stringify(obj));
 const command = process.argv[2] || "status";
 try {
@@ -30,19 +33,19 @@ try {
     )
       throw Error("DOCKER_MEMORY_AT_LEAST_4_GIB_REQUIRED");
     const names = run("kind", ["get", "clusters"]).trim().split("\n");
-    if (!names.includes(cluster))
+    if (kubeconfig) mkdirSync(dirname(kubeconfig), { recursive: true, mode: 0o700 });
+    if (!names.includes(cluster)) {
+      const config = kindConfig(parse(readFileSync("deploy/kind.yaml", "utf8")), environment);
       console.log(
         run("kind", [
-          "create",
-          "cluster",
-          "--config",
-          "deploy/kind.yaml",
-          "--image",
-          "kindest/node:v1.34.0",
-          "--wait",
-          "120s",
-        ]),
+          "create", "cluster", "--name", cluster, "--config", "-",
+          "--image", "kindest/node:v1.34.0", "--wait", "120s", ...kubeconfigArgs,
+        ], stringify(config)),
       );
+    } else if (kubeconfig && !existsSync(kubeconfig)) {
+      run("kind", ["export", "kubeconfig", "--name", cluster, ...kubeconfigArgs]);
+    }
+    const urls = localUrls(environment);
     k(["apply", "-f", "deploy/overlays/local/namespace.yaml"]);
     let password;
     try {
@@ -141,7 +144,7 @@ try {
         "-f",
         "Dockerfile.server",
         "-t",
-        "knowledge-hub:dev",
+        image,
         ".",
       ]),
     );
@@ -149,7 +152,7 @@ try {
       run("kind", [
         "load",
         "docker-image",
-        "knowledge-hub:dev",
+        image,
         "--name",
         cluster,
       ]),
@@ -162,7 +165,7 @@ try {
         return d.toJSON();
       })
       .filter(Boolean);
-    const { infrastructure, application } = splitRelease(resources);
+    const { infrastructure, application } = splitRelease(localResources(resources, environment, urls));
     if (application.length !== 1) throw Error("APPLICATION_MANIFEST_REQUIRED");
     console.log(
       apply({ apiVersion: "v1", kind: "List", items: infrastructure }),
@@ -210,17 +213,18 @@ try {
       ]),
     );
     console.log(
-      "앱 http://localhost:28080 · Keycloak http://localhost:28081 · 합성 계정 reviewer/writer/reader, 비밀번호 local-test-only",
+      "앱 " + urls.app + " · Keycloak " + urls.idp + " · 합성 계정 reviewer/writer/reader, 비밀번호 local-test-only",
     );
     console.log(
       "로컬 클러스터는 NetworkPolicy 강제/사내 TLS·SSO·운영 백업 검증을 대신하지 않습니다.",
     );
-  } else if (command === "status") console.log(k(["get", "pods,pvc,jobs"]));
+  } else if (command === "urls") console.log(JSON.stringify({ cluster, ...localUrls(environment) }));
+  else if (command === "status") console.log(k(["get", "pods,pvc,jobs"]));
   else if (command === "logs")
     console.log(k(["logs", "deployment/knowledge-app", "--tail=100"]));
   else
     throw Error(
-      "Use: bun scripts/k8s/local.mjs up [--model-env /absolute/path] | status | logs",
+      "Use: bun scripts/k8s/local.mjs up [--model-env /absolute/path] | status | logs | urls",
     );
 } catch (error) {
   // A child process may have received secrets via stdin. Never echo its command,

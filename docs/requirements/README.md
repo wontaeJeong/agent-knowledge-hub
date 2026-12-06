@@ -53,4 +53,4 @@
 
 ## 기준 문서 재생성
 
-build_requirements.py와 build_acceptance.py는 이 문서 묶음의 생성 보조 코드다. 서비스 구현 코드나 실행 가능한 인수 테스트는 아니다. 요구사항 변경 시 두 스크립트를 순서대로 실행하고 추적 관계와 문서를 다시 검토한다. source-audit.json은 검토한 시점의 스냅샷이므로 최신 코드 검토 없이 새 커밋으로 바꾸지 않는다.
+build_requirements.py와 build_acceptance.py는 이 문서 묶음의 생성 보조 코드다. 서비스 구현 코드나 실행 가능한 인수 테스트는 아니다. 요구사항 변경 시 저장소 루트에서 `uv run --no-project docs/requirements/build_requirements.py`, `uv run --no-project docs/requirements/build_acceptance.py`를 순서대로 실행하고 추적 관계와 문서를 다시 검토한다. source-audit.json은 검토한 시점의 스냅샷이므로 최신 코드 검토 없이 새 커밋으로 바꾸지 않는다.

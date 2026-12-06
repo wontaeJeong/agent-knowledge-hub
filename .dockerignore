@@ -15,4 +15,7 @@ demo-dist
 .local-wiki-demo
 .codegraph
 .playwright-mcp
+.local-kind
+test-results
+release
 *.tsbuildinfo

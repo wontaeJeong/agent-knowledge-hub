@@ -34,14 +34,21 @@ Bun 1.4.5, Docker가 필요하다. 아래 자격증명/포트는 합성 시험 �
 
 ```sh
 bun install --frozen-lockfile
-docker compose -p akh-publication-test -f compose.test.yaml up -d --wait
-export TEST_DATABASE_URL='postgres://knowledge_test:test-only-not-for-deployment@127.0.0.1:55439/knowledge_test'
-docker compose -p akh-publication-test -f compose.test.yaml run --build --rm server-tests
+export COMPOSE_PROJECT_NAME=akh-publication-test  # 워크트리마다 고유 이름 선택
+docker compose -f compose.test.yaml run --build --rm server-tests
+docker compose -f compose.test.yaml down --volumes
 bun run check:server
-DATABASE_URL="$TEST_DATABASE_URL" bun run db:migrate
 ```
 
-전체 서버 회귀는 PostgreSQL 17 클라이언트를 포함한 Linux 시험 이미지에서 실행한다. macOS·Windows·Linux에서 호스트 편입 경로만 검사하려면 데이터베이스 생성 권한이 있는 폐기 가능한 PostgreSQL의 `TEST_DATABASE_URL`을 설정하고 `bun scripts/test-server.mjs server/imports/service.test.ts`를 실행한다. 이 명령은 파일 전용 DB와 호스트의 Bun 파서 자식을 사용한다.
+전체 서버 회귀는 PostgreSQL 17 클라이언트를 포함한 Linux 시험 이미지에서 실행한다. 기본 시험 DB는 Compose 네트워크 내부에 둔다. 호스트에서 접속해야 할 때만 loopback에 임의 포트를 할당한다.
+
+```sh
+docker compose -f compose.test.yaml -f compose.test.host.yaml up -d --wait postgres-test
+db_address=$(docker compose -f compose.test.yaml -f compose.test.host.yaml port postgres-test 5432)
+export TEST_DATABASE_URL="postgres://knowledge_test:test-only-not-for-deployment@${db_address}/knowledge_test"
+bun scripts/test-server.mjs server/imports/service.test.ts
+docker compose -f compose.test.yaml -f compose.test.host.yaml down --volumes
+``` macOS·Windows·Linux에서 호스트 편입 경로만 검사하려면 데이터베이스 생성 권한이 있는 폐기 가능한 PostgreSQL의 `TEST_DATABASE_URL`을 설정하고 `bun scripts/test-server.mjs server/imports/service.test.ts`를 실행한다. 이 명령은 파일 전용 DB와 호스트의 Bun 파서 자식을 사용한다.
 
 시험은 고유 workspace fixture를 만들며 외부 DB에 자동 fallback하지 않는다. **폐기 가능한 시험 DB에서만 실행한다.** rollback 시험은 테이블 constraint를 일시 추가하므로 운영 DB/공유 개발 DB에서 실행하면 안 된다. 시험 compose는 localhost 포트와 tmpfs를 사용한다. 컨테이너 제거 시 시험 데이터는 사라진다.
 

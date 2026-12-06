@@ -34,6 +34,12 @@ jobs:
         if: runner.os == 'Linux'
         run: bun audit --production --audit-level=moderate
       - run: bun run check
+      - name: Install the locked Playwright Chromium
+        if: runner.os == 'Linux'
+        run: bunx --bun --no-install playwright install --with-deps chromium
+      - name: Run the desktop and mobile browser smoke
+        if: runner.os == 'Linux'
+        run: bun run test:browser
       - name: Start a native PostgreSQL instance for host imports
         if: runner.os == 'macOS' || runner.os == 'Windows'
         uses: ikalnytskyi/action-setup-postgres@325155bfd7807b2a21ac9c2c7bb9b9a6eacc44df # v9

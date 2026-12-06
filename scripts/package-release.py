@@ -7,7 +7,7 @@ import sys
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-out = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root.parent / "release"
+out = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / "release"
 out.mkdir(parents=True, exist_ok=True)
 
 def git(*args):
@@ -18,7 +18,7 @@ if git("status", "--porcelain"):
 if not (root / "dist/index.html").is_file():
     raise SystemExit("Run bun run build first.")
 bundle = out / "agent-knowledge-hub.bundle"
-subprocess.run(["git", "-C", str(root), "bundle", "create", str(bundle), "--all"], check=True)
+subprocess.run(["git", "-C", str(root), "bundle", "create", str(bundle), "HEAD", "refs/heads/main"], check=True)
 subprocess.run(["git", "-C", str(root), "bundle", "verify", str(bundle)], check=True)
 icons = out / "agent-knowledge-hub-brand-kit.zip"
 with zipfile.ZipFile(icons, "w", zipfile.ZIP_DEFLATED) as z:
@@ -58,7 +58,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Git 번들은 main 이력을 보존합니다. 원격 푸시 상태와는 별개입니다. 소스에서 모델 연결로 실행하려면 bun run build 후 bun run demo를 사용하세요.
+Git 번들은 패키지를 생성한 커밋과 main 이력을 보존합니다. 원격 푸시 상태와는 별개입니다. 소스에서 모델 연결로 실행하려면 bun run build 후 bun run demo를 사용하세요.
 
 ## 지침과 요구사항
 
