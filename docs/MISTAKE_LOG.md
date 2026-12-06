@@ -1,5 +1,13 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - Bounded shared-room inspection under competing processes
+
+PR #123 initial full CI reported DONE false from one of two concurrent 128-room previews; the other workspace writer completed in 3.327 seconds. The CI log did not identify which room proofs were missing. In a separate synthetic one-CPU container, two processes each proved 56 of 128 canonical states before the 14-second per-inspection cutoff. This reproduces a plausible cause, not proof of the exact CI cause. Raising only that inspection cutoff to 45 seconds allowed both processes to prove all 128 states in 32.9 and 33.1 seconds under the same synthetic limit. An initial diagnostic container omitted one required module and did not run. The two-worker global cap, one background inspector per process, two queued waiters, 14-second queue wait, per-worker limits, cancellation and opaque fallback remain unchanged. A slow inspection can now take longer, and real deployment latency and cross-process load are not established by this test. The changed product code subsequently passed 314 tests across 27 synthetic PostgreSQL files and the full local check; final CI remains required.
+
+### 2026-12-07 - Shared-room two-cluster restore fixture isolation
+
+An initial two-format restore test dumped the whole synthetic test database but included files from only the current workspace in its archive. Both formats failed with the generic restore error. A fresh database passed the first legacy case and showed three total blobs, only two current, before the AKH3 case failed; a diagnostic copy identified RESTORED_BLOB_MISSING for that AKH3 failure. The specific causes of the two initial generic failures were not independently identified. The diagnostic first used a Bun filter without ./ and did not run. A new standalone file creates one isolated fixture and both pre-retirement archive formats; the official CLI restored each into a separate synthetic PG17 cluster, replayed the current signed ledger, kept quarantine, preserved the shared room and removed the retired attachment reference. No production data or generic CLI error behavior was changed. The first attempt to record this entry failed with an input encoding error and wrote no documentation.
+
 ### 2026-12-07 — 공동 방 수정의 최신 main 통합
 
 기존 b236678 후보를 #122가 병합된 main에 3방향 적용할 때 보존 그래프와 인계·실수 문서가 충돌했다. 공동 방 검사와 기존 Git 원본 검증·웹훅 결속·같은 공간 저장소 범위를 함께 보존하도록 수동 결합했으며 문서 양쪽 이력을 유지했다. 서버 타입 검사는 통과했다. 이 결합본의 PostgreSQL 회귀·복구 CLI·독립 리뷰와 CI는 아직 실행 전이며 기존 후보의 242건 성공으로 대체하지 않는다.

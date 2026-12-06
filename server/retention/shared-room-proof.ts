@@ -60,7 +60,9 @@ export async function inspectPreparedSharedRooms(items:SharedRoomInspection[],si
   const admitted=await acquireInspection(signal);
   if(!admitted){if(signal?.aborted)throw Error("REQUEST_ABORTED");return proven;}
   try {
-    const cutoff=performance.now()+14000;
+    // Concurrent processes share host CPU; allow more inspection time while
+    // retaining one worker for interactive edits and the opaque fallback.
+    const cutoff=performance.now()+45000;
     // Leave one of the two global workers available for interactive room sync.
     for(const item of items) {
       if(signal?.aborted)throw Error("REQUEST_ABORTED");
