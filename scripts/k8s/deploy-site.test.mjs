@@ -102,3 +102,25 @@ test("operational secrets are strong, independent, allowlisted and redacted", ()
   backup.backup.data.BACKUP_KEYS_JSON = encoded(JSON.stringify({ v1: "c".repeat(32) }));
   assert.ok(liveSecretFailures(backup, "knowledge-tls").length);
 });
+
+
+test("site admission validates its optional inbound webhook Secret without exposing it", () => {
+  const secrets = goodSecrets();
+  const binding = {
+    id: "synthetic-connection",
+    workspaceId: "fixture-space",
+    principalId: "fixture-actor",
+    credentialId: "fixture-scope",
+    streams: ["fixture-stream"],
+    mode: "offline",
+    secret: "synthetic-inbound-secret-with-length",
+  };
+  const configure = (connections) => {
+    secrets.app.data.AKH_INBOUND_WEBHOOKS_JSON = encoded(JSON.stringify(connections));
+    return liveSecretFailures(secrets, "knowledge-tls");
+  };
+  assert.deepEqual(configure([binding]), []);
+  const errors = configure([binding, {...binding, id:"other-connection"}]);
+  assert.deepEqual(errors, ["inbound webhook configuration invalid"]);
+  assert.equal(JSON.stringify(errors).includes(binding.secret), false);
+});

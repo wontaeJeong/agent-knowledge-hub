@@ -1,3 +1,4 @@
+import {webhookErrorStatuses} from "../integrations/webhooks";
 import {executionErrorStatuses} from '../refinement/execution';
 import {governanceErrorStatuses} from '../workflows/governance/http';
 /** Explicit public codes only: native/provider messages and paths must never become responses. */
@@ -5,6 +6,7 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
   Object.freeze(
     Object.assign(Object.create(null), {
       ...executionErrorStatuses,
+      ...webhookErrorStatuses,
       ...governanceErrorStatuses,
       PERSONAL_LIBRARY_CAPACITY:409,
       FAVORITE_BOUNDARY:409,

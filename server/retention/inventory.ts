@@ -1,6 +1,7 @@
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
+import { assertWebhookReceiptColumns, maxWebhookReceipts, webhookReceiptTable } from "../integrations/webhook-lifecycle";
 import type { PoolClient } from "pg";
 import type { ProductRow } from "../operations/erasure";
 import { releasedImportTables, releasedImportProjection } from "../operations/released-imports";
@@ -8,6 +9,7 @@ import { releasedImportTables, releasedImportProjection } from "../operations/re
 // histories and released private imports. Unknown/new classes are never deleted.
 const productTables = new Set([
   "content_retention_plans",
+  webhookReceiptTable,
   "personal_saved_views","personal_saved_view_mutations",
   "workflow_bulk_requests","workflow_bulk_items",
   "published_page_links","workflow_document_order","scheduled_publications","sources","pages","versions","batches","requests","publications","approvals",
@@ -90,6 +92,7 @@ export async function inventory(
       "SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,column_name",
     )
   ).rows;
+  assertWebhookReceiptColumns(columns);
   // These independently introduced control tables contain authority or host
   // configuration/index-maintenance metadata, never product content or resource lineage. Freeze
   // the exact SQL-visible schema: a future content column must fail closed.
@@ -165,6 +168,7 @@ export async function inventory(
   if (unknown.length || foreignRefs.some(r=>Object.hasOwn(compatibleControls,r.name) || (!tables.includes(r.name) && !controls.has(r.name)))) throw Error("RETENTION_GRAPH_UNSUPPORTED");
   const rows: ProductRow[] = [];
   for (const table of tables) {
+    if (table === webhookReceiptTable) continue; // Its reference-only ledger has a separate bound.
     const scoped = columns.some(
       (c) => c.table_name === table && c.column_name === "workspace_id",
     );
@@ -197,6 +201,14 @@ export async function inventory(
     );
     rows.push(...r.rows.map((row) => ({ table, ...row })));
     if (rows.length > 10000) throw Error("RETENTION_GRAPH_BOUND");
+  }
+  if (tables.includes(webhookReceiptTable)) {
+    const receipts = await db.query(
+      "SELECT ctid::text AS locator, jsonb_build_object('id',id,'source_id',source_id,'job_id',job_id) AS data FROM inbound_webhook_receipts WHERE workspace_id=$1 LIMIT $2",
+      [workspaceId, maxWebhookReceipts + 1],
+    );
+    if (receipts.rows.length > maxWebhookReceipts) throw Error("RETENTION_GRAPH_BOUND");
+    for (const receipt of receipts.rows) rows.push({ table: webhookReceiptTable, ...receipt });
   }
   return rows;
 }
