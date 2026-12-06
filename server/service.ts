@@ -57,59 +57,68 @@ export class KnowledgeService {
       this.pool,
       ctx.workspaceId,
       async (db) => {
-        if ((await membership(db, ctx)) === "reader") throw Error("FORBIDDEN");
-        const managed = await authorizeManaged(db, ctx, "source.create");
-        if (managed)
-          for (const principalId of readers) {
-            if (managed.legacyRole) {
-              if (!(await legacyStoredRole(db, ctx.workspaceId, principalId)))
-                throw Error("VALIDATION_FAILED");
-            } else {
-              const recipient = await effectiveAccess(db, {
-                workspaceId: ctx.workspaceId,
-                principalId,
-              });
-              if (!recipient.role) throw Error("VALIDATION_FAILED");
-            }
-            await db.query(
-              "INSERT INTO memberships VALUES($1,$2,'reader') ON CONFLICT DO NOTHING",
-              [ctx.workspaceId, principalId],
-            );
-          }
-        const members = await db.query(
-          "SELECT principal_id FROM memberships WHERE workspace_id=$1 FOR SHARE",
-          [ctx.workspaceId],
-        );
-        const allowed = new Set(members.rows.map((m) => m.principal_id));
-        if (
-          !readers.length ||
-          !readers.includes(ctx.principalId) ||
-          readers.some((p) => !allowed.has(p)) ||
-          !/^[a-zA-Z0-9_-]{1,100}$/.test(source.id) ||
-          !source.title?.trim() ||
-          !source.content?.trim() ||
-          source.content.length > 100_000 ||
-          !["team", "company", "private"].includes(source.scope) ||
-          source.processed !== false
-        )
-          throw Error("VALIDATION_FAILED");
-        const exists = await db.query(
-          "SELECT id FROM sources WHERE workspace_id=$1 AND id=$2",
-          [ctx.workspaceId, source.id],
-        );
-        if (exists.rowCount) throw Error("ALREADY_EXISTS");
-        await addResource(db, ctx.workspaceId, "source", source.id, [
-          ...new Set(readers),
-        ]);
-        await db.query(
-          "INSERT INTO sources(workspace_id,id,data) VALUES($1,$2,$3)",
-          [ctx.workspaceId, source.id, source],
-        );
-        await audit(db, ctx, "source.register", source.id);
+        await this.registerSourceDb(db, ctx, source, readers);
         await onRegistered?.(db);
       },
       { principalId: ctx.principalId, operation: "source.register" },
     );
+  }
+  /** Trusted orchestration only: caller must hold the standard workspace transaction lock. */
+  async registerSourceDb(
+    db: PoolClient,
+    ctx: Context,
+    source: Source,
+    readers: string[],
+  ): Promise<void> {
+    if ((await membership(db, ctx)) === "reader") throw Error("FORBIDDEN");
+    const managed = await authorizeManaged(db, ctx, "source.create");
+    if (managed)
+      for (const principalId of readers) {
+        if (managed.legacyRole) {
+          if (!(await legacyStoredRole(db, ctx.workspaceId, principalId)))
+            throw Error("VALIDATION_FAILED");
+        } else {
+          const recipient = await effectiveAccess(db, {
+            workspaceId: ctx.workspaceId,
+            principalId,
+          });
+          if (!recipient.role) throw Error("VALIDATION_FAILED");
+        }
+        await db.query(
+          "INSERT INTO memberships VALUES($1,$2,'reader') ON CONFLICT DO NOTHING",
+          [ctx.workspaceId, principalId],
+        );
+      }
+    const members = await db.query(
+      "SELECT principal_id FROM memberships WHERE workspace_id=$1 FOR SHARE",
+      [ctx.workspaceId],
+    );
+    const allowed = new Set(members.rows.map((m) => m.principal_id));
+    if (
+      !readers.length ||
+      !readers.includes(ctx.principalId) ||
+      readers.some((p) => !allowed.has(p)) ||
+      !/^[a-zA-Z0-9_-]{1,100}$/.test(source.id) ||
+      !source.title?.trim() ||
+      !source.content?.trim() ||
+      source.content.length > 100_000 ||
+      !["team", "company", "private"].includes(source.scope) ||
+      source.processed !== false
+    )
+      throw Error("VALIDATION_FAILED");
+    const exists = await db.query(
+      "SELECT id FROM sources WHERE workspace_id=$1 AND id=$2",
+      [ctx.workspaceId, source.id],
+    );
+    if (exists.rowCount) throw Error("ALREADY_EXISTS");
+    await addResource(db, ctx.workspaceId, "source", source.id, [
+      ...new Set(readers),
+    ]);
+    await db.query(
+      "INSERT INTO sources(workspace_id,id,data) VALUES($1,$2,$3)",
+      [ctx.workspaceId, source.id, source],
+    );
+    await audit(db, ctx, "source.register", source.id);
   }
   async readPage(ctx: Context, id: string, version?: number) {
     return transaction(

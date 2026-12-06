@@ -55,6 +55,31 @@ export async function readers(
   const tables = await db.query(
     "SELECT to_regclass('workflow_document_state') AS documents,to_regclass('workflow_source_state') AS sources",
   );
+  if (kind === "source") {
+    const provenance = (
+      await db.query(
+        "SELECT data->'gitProvenance' AS p FROM sources WHERE workspace_id=$1 AND id=$2",
+        [workspace, id],
+      )
+    ).rows[0]?.p;
+    if (provenance) {
+      if(typeof provenance.repositoryHash!=="string"||typeof provenance.pathHash!=="string") return [];
+      if((await db.query("SELECT 1 FROM source_sync_retirements WHERE workspace_id=$1 AND repository_hash=$2 AND (kind='connection' OR path_hash=$3) LIMIT 1",[workspace,provenance.repositoryHash,provenance.pathHash])).rowCount)return [];
+      const maximum = provenance.freshnessMaxAgeMs;
+      if (
+        !Number.isSafeInteger(maximum) ||
+        maximum < 60000 ||
+        maximum > 3600000 ||
+        typeof provenance.connectionId !== "string"
+      )
+        return [];
+      const fresh = await db.query(
+        "SELECT 1 FROM source_sync_connections WHERE workspace_id=$1 AND id=$2 AND commit_id IS NOT NULL AND data->>'syncedAt' IS NOT NULL AND EXTRACT(EPOCH FROM (clock_timestamp()-(data->>'syncedAt')::timestamptz))*1000 BETWEEN 0 AND $3",
+        [workspace, provenance.connectionId, maximum],
+      );
+      if (!fresh.rowCount) return [];
+    }
+  }
   if (kind === "source" && tables.rows[0].sources) {
     const s = await db.query(
       "SELECT state FROM workflow_source_state WHERE workspace_id=$1 AND source_id=$2",

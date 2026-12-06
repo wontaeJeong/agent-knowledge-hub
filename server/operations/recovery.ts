@@ -3,6 +3,7 @@ import {
   attachmentLineageKey, assertRecoveryHoldContinuity, classHoldMirrorIds, hasMismatchedClassHoldTarget, signedLegalHoldAuthority,
   initializeRecoveryClassObservations, retainArchivedClassMirrors, reconcileRecoveryClassHold, type RecoveryHold,
 } from "../retention/legal-holds";
+import {captureSourceSyncRetirements,replaySourceSyncRetirements,type SourceSyncRetirement} from "../source-sync/retention";
 import { replayRetentionTombstones } from "../retention/drafts";
 import { Client, type Pool } from "pg";
 import { randomUUID } from "node:crypto";
@@ -62,6 +63,7 @@ export async function captureRecoveryLedger(
         "SELECT DISTINCT workspace_id,resource_id AS import_id,principal_id FROM audit WHERE operation='import.remove'",
       )
     ).rows;
+    const sourceSyncRetirements = await captureSourceSyncRetirements(db);
     const sealed = sealExport(
       {
         version: 2,
@@ -73,6 +75,7 @@ export async function captureRecoveryLedger(
         erasureScopes,
         source,
         nativeInputRemovals,
+        sourceSyncRetirements,
       },
       key,
       signingKey,
@@ -88,6 +91,7 @@ export async function captureRecoveryLedger(
 }
 interface RecoveryLedger {
   version: 1 | 2;
+  sourceSyncRetirements?: SourceSyncRetirement[];
   source?: { database: string; systemIdentifier: string };
   nativeInputRemovals?: {
     workspace_id: string;
@@ -335,6 +339,7 @@ export async function secureRestoredDatabase(
         }
       }
     }
+    const sourceSyncTargets = await replaySourceSyncRetirements(quarantine,ledger.sourceSyncRetirements);
     if (ledger.version === 2) {
       for (const workspaceId of new Set((ledger.erasedArtifacts ?? []).filter(a => ["draft","published-version","source-snapshot","attachment-version","runtime-answer","runtime-job"].includes(a.artifact_kind)).map(a => a.workspace_id)))
         if ((await quarantine.query("SELECT 1 FROM workspaces WHERE id=$1",[workspaceId])).rowCount)
@@ -347,6 +352,7 @@ export async function secureRestoredDatabase(
         .filter((t) => t.delete_content)
         .map((t) => t.workspace_id),
       ...(ledger.erasureScopes ?? []).map((s) => s.workspace_id),
+      ...sourceSyncTargets.map(t=>t.workspaceId),
     ]))
       if (
         (
@@ -358,9 +364,12 @@ export async function secureRestoredDatabase(
         await replayProductErasure(
           quarantine,
           workspaceId,
-          ledger.tombstones
-            .filter((t) => t.workspace_id === workspaceId && t.delete_content)
-            .map((t) => ({ kind: t.resource_kind, id: t.resource_id })),
+          [
+            ...ledger.tombstones
+              .filter((t) => t.workspace_id === workspaceId && t.delete_content)
+              .map((t) => ({ kind: t.resource_kind, id: t.resource_id })),
+            ...(sourceSyncTargets.find(t=>t.workspaceId===workspaceId)?.sourceIds??[]).map(id=>({kind:"source" as const,id})),
+          ],
           (ledger.erasureScopes ?? []).some(
             (s) => s.workspace_id === workspaceId && s.scope === "workspace",
           ),

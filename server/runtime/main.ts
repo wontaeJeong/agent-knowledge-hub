@@ -1,5 +1,9 @@
 import { ScheduledPublicationService } from "../jobs/scheduled-publication";
 import {
+  SourceSyncService,
+  sourceSyncConfigurationFromEnvironment,
+} from "../source-sync/service";
+import {
   InboundWebhooks,
   webhookConfigurationFromEnvironment,
   webhookExecutionBindings,
@@ -148,6 +152,11 @@ if (process.argv.includes("--migrate")) {
       ),
     },
   );
+  const sourceSync = new SourceSyncService(
+    pool,
+    sourceSyncConfigurationFromEnvironment(),
+  );
+  await sourceSync.initialize();
   const operationalHost = await createOperationalHost({
     pool,
     authorize: authorizeInTransaction,
@@ -320,6 +329,7 @@ if (process.argv.includes("--migrate")) {
       artifacts,
       collector,
       refinement,
+      sourceSync,
       operations,
       jobs,
       webhooks,
