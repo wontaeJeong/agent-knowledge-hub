@@ -68,34 +68,26 @@ function targetRow(r: ProductRow, s: Selection) {
         r.data.id === s.id;
 }
 /** Bodies remain inside PostgreSQL. IDs in private bodies are conservatively treated as references. */
-async function privateMentions(
-  db: PoolClient,
-  workspaceId: string,
-  rows: ProductRow[],
-  tokens: string[],
-  excluded: ProductRow[],
+async function hasPrivateMention(
+  db: PoolClient, rows: ProductRow[], tokens: string[], excluded: Set<ProductRow>,
 ) {
-  const result: ProductRow[] = [];
-  for (const table of new Set(
-    rows.filter((r) => !excluded.includes(r)).map((r) => r.table),
-  )) {
-    // inventory has already validated the explicit table/scope set; inspect only
-    // rows with workspace_id here. Non-workspace child rows are handled in inventory.
-    const locators = rows
-      .filter((r) => r.table === table && !excluded.includes(r))
-      .map((r) => r.locator);
+  const locatorsByTable = new Map<string, string[]>();
+  for (const row of rows) {
+    if (excluded.has(row)) continue;
+    const locators = locatorsByTable.get(row.table);
+    if (locators) locators.push(row.locator);
+    else locatorsByTable.set(row.table, [row.locator]);
+  }
+  for (const [table, locators] of locatorsByTable) {
     const found = await db.query(
-      `SELECT t.ctid::text AS locator FROM "${table}" t WHERE t.ctid::text=ANY($1::text[]) AND EXISTS(SELECT 1 FROM unnest($2::text[]) token WHERE position(token in to_jsonb(t)::text)>0)`,
+      `SELECT 1 FROM "${table}" t WHERE t.ctid::text=ANY($1::text[])
+       AND EXISTS(SELECT 1 FROM unnest($2::text[]) token WHERE position(token in to_jsonb(t)::text)>0)
+       LIMIT 1`,
       [locators, tokens],
     );
-    for (const f of found.rows) {
-      const row = rows.find(
-        (r) => r.table === table && r.locator === f.locator,
-      );
-      if (row) result.push(row);
-    }
+    if (found.rowCount) return true;
   }
-  return result;
+  return false;
 }
 /** Hash the entire typed record in PostgreSQL without materializing private content. */
 async function runtimeIdentity(
@@ -280,6 +272,143 @@ async function readableCanonicalRows(
     }),
   );
 }
+// Only fixed object properties are structural. Keys in identifier maps are
+// values in the product contract. An unclassified shape stays opaque.
+const slotContentShapes = {
+  sources: {
+    objects: {
+      "": ["id","title","tool","project","content","scope","verification","createdAt","processed","targetPageId","authorPrincipalId","projectVerified","collection","external","manualProvenance","manualDisclosureId","manualRevision","importId","importOwnerId","importRunId","importRecordKeys","importWithdrawn"],
+      manualProvenance: ["sourceIds","pageIds"],
+      collection: ["format","kind","omitted"],
+      external: ["id","version","sessionId"],
+    },
+    arrays: ["manualProvenance.sourceIds","manualProvenance.pageIds","importRecordKeys"],
+    maps: ["collection.omitted"], numbers: ["manualRevision","external.version"],
+    booleans: ["processed","projectVerified","importWithdrawn"],
+  },
+  pages: {
+    objects: {
+      "": ["id","title","summary","category","scope","status","owner","tags","favorite","reused","links","verifiedAt","facts"],
+      "facts[]": ["key","context","value","sourceId","quote"],
+    },
+    arrays: ["tags","links","facts"], maps: [], numbers: ["reused"], booleans: ["favorite"],
+  },
+  versions: {
+    objects: {
+      "": ["id","number","content","author","reason","at","sourceIds","pageIds","linkReferences","batchId","proposedBy","publishedBy","responsibleUserId","producer","provenance","dependencyVersions"],
+      "linkReferences[]": ["targetPageId","label","sourceBlockId"],
+      producer: ["kind","principalId","provider","model"],
+      provenance: ["sourceIds","pageIds"],
+    },
+    arrays: ["sourceIds","pageIds","linkReferences","provenance.sourceIds","provenance.pageIds"],
+    maps: ["dependencyVersions"], numbers: ["number"], booleans: [],
+  },
+} as const;
+
+// Preserve relational privacy during signed replay as well as interactive
+// review. Inspect possible link destinations, never surrounding prose/labels.
+// Allow a continued destination within the same Markdown block/blockquote.
+const markdownDestination = String.raw`\](?:\(|:)[[:blank:]]*(?:(?:\r\n?|\n)[[:blank:]]*(?:>[[:blank:]]*)*)?(?:<([^>\r\n]*)|([^[:space:]<>]+))`;
+const automaticUrl = String.raw`(?:^|[^A-Za-z0-9_])((?:https?://|www[.])[^[:space:]<>"']+)`;
+const ambiguousDestination = String.raw`[\\]|&(#[xX]?[[:xdigit:]]|[A-Za-z][A-Za-z0-9]*([^A-Za-z0-9=]|$))`;
+
+/** Inspect current-readable canonical values inside PostgreSQL once per set of
+ * slots. Include historical versions. Private content and arbitrary map keys
+ * never leave the database; only requested slot IDs may be returned. */
+async function canonicalSlotBlockers(db: PoolClient, workspaceId: string, readable: Set<ProductRow>, slotIds: string[]) {
+  const blocked = new Set<string>();
+  if (!slotIds.length) return blocked;
+  for (const [table, shape] of Object.entries(slotContentShapes)) {
+    const locators = [...readable].filter(r => r.table === table).map(r => r.locator);
+    if (!locators.length) continue;
+    const found = await db.query<{ slot: string }>(`
+      WITH RECURSIVE nodes(path, value) AS (
+        SELECT ''::text, t.data FROM "${table}" t WHERE t.workspace_id=$1 AND t.ctid::text=ANY($2::text[])
+        UNION ALL
+        SELECT child.path, child.value FROM nodes n CROSS JOIN LATERAL (
+          SELECT concat_ws('.',nullif(n.path,''),e.key), e.value FROM jsonb_each(
+            CASE WHEN $3::jsonb->'objects' ? n.path AND jsonb_typeof(n.value)='object' THEN n.value ELSE '{}'::jsonb END) e
+          UNION ALL
+          SELECT n.path || '[]', e.value FROM jsonb_array_elements(
+            CASE WHEN $3::jsonb->'arrays' ? n.path AND jsonb_typeof(n.value)='array' THEN n.value ELSE '[]'::jsonb END) e
+        ) child(path,value)
+      ), opaque AS (
+        SELECT 1 FROM nodes n WHERE CASE
+          WHEN n.value='null'::jsonb AND n.path<>'' THEN false
+          WHEN $3::jsonb->'objects' ? n.path THEN jsonb_typeof(n.value)<>'object' OR EXISTS (
+            SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(n.value)='object' THEN n.value ELSE '{}'::jsonb END) k
+            WHERE NOT ($3::jsonb->'objects'->n.path ? k))
+          WHEN $3::jsonb->'arrays' ? n.path THEN jsonb_typeof(n.value)<>'array'
+          WHEN $3::jsonb->'maps' ? n.path THEN jsonb_typeof(n.value)<>'object' OR EXISTS (
+            SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(n.value)='object' THEN n.value ELSE '{}'::jsonb END) e
+            WHERE jsonb_typeof(e.value)<>'number')
+          WHEN $3::jsonb->'numbers' ? n.path THEN jsonb_typeof(n.value)<>'number'
+          WHEN $3::jsonb->'booleans' ? n.path THEN jsonb_typeof(n.value)<>'boolean'
+          ELSE jsonb_typeof(n.value)<>'string' END
+      ), strings AS (
+        SELECT value #>> '{}' AS text FROM nodes WHERE jsonb_typeof(value)='string'
+        UNION ALL
+        SELECT k FROM nodes n CROSS JOIN LATERAL jsonb_object_keys(
+          CASE WHEN $3::jsonb->'maps' ? n.path AND jsonb_typeof(n.value)='object' THEN n.value ELSE '{}'::jsonb END) k
+      ), ambiguous_strings AS (
+        SELECT text FROM strings WHERE text ~ $5
+      ), destinations AS (
+        SELECT m[1] AS angle_destination,m[2] AS bare_destination FROM ambiguous_strings
+          CROSS JOIN LATERAL regexp_matches(text,$6,'g') m
+        UNION ALL
+        SELECT NULL,m[1] FROM ambiguous_strings CROSS JOIN LATERAL regexp_matches(text,$7,'gi') m
+      ), addresses AS (
+        SELECT COALESCE(angle_destination, CASE WHEN position('(' in bare_destination)>0
+          THEN bare_destination ELSE split_part(bare_destination,')',1) END) AS address FROM destinations
+      ), paths AS (
+        -- Only the path can route to an attachment. A literal ? starts the
+        -- query. Keep &#... intact because its # is part of a character
+        -- reference in a potentially transformed path, not a URL fragment.
+        SELECT regexp_replace(regexp_replace(split_part(address,'?',1),'(?<!&)#.*$',''),
+          '^(https?://|//|www[.])[A-Za-z0-9.:-]+(?=/|$)','','i') AS path FROM addresses
+      )
+      SELECT slot FROM unnest($4::text[]) slot WHERE EXISTS(SELECT 1 FROM opaque)
+        OR EXISTS(SELECT 1 FROM paths WHERE path ~ $5)
+        OR EXISTS(SELECT 1 FROM strings WHERE text ~ ('(^|[^A-Za-z0-9_-])_{0,3}' || slot || '_{0,3}([^A-Za-z0-9_-]|$)'))`,
+      [workspaceId,locators,JSON.stringify(shape),slotIds,ambiguousDestination,markdownDestination,automaticUrl],
+    );
+    for (const {slot} of found.rows) blocked.add(slot);
+  }
+  return blocked;
+}
+
+/** Recognize only the connector's generated, single-source success receipt.
+ * Keep caller-chosen idempotency keys and result JSON in PostgreSQL. The key
+ * identifies a retry; the only product binding in this envelope is the source.
+ * Additional columns, keys or bindings must remain opaque until classified. */
+async function registeredSourceReceipts(
+  db: PoolClient, workspaceId: string, readable: Set<ProductRow>,
+) {
+  const readableIds = [...readable]
+    .filter(row => row.table === "sources")
+    .map(row => String(row.data.id));
+  const result = await db.query<{ locator: string; source_id: string }>(
+    `SELECT a.ctid::text AS locator, s.id AS source_id
+     FROM agent_requests a JOIN sources s ON s.workspace_id=a.workspace_id
+       AND s.id=a.result->>'source_id'
+     WHERE a.workspace_id=$1 AND s.id=ANY($2::text[])
+       AND a.operation='artifact' AND a.key ~ '^[a-zA-Z0-9_-]{1,100}$'
+       AND a.fingerprint ~ '^[a-f0-9]{64}$'
+       AND (to_jsonb(a) - ARRAY['workspace_id','principal_id','operation','key',
+                                'fingerprint','result','resources','created_at'])='{}'::jsonb
+       AND EXISTS(SELECT 1 FROM audit e WHERE e.workspace_id=a.workspace_id
+           AND e.operation='source.register' AND e.principal_id=a.principal_id AND e.resource_id=s.id)
+       AND s.data->>'id'=s.id AND s.data->>'tool'='local-selected-file'
+       AND s.id='artifact-' || left(encode(sha256(convert_to(
+         concat('[',to_json(a.workspace_id),',',to_json(a.principal_id),',',to_json(a.key),']'),
+         'UTF8')), 'hex'),48)
+       AND a.result=jsonb_build_object('schemaVersion','1.0','source_id',s.id,
+                                      'status','registered','published',false)
+       AND a.resources=jsonb_build_array(jsonb_build_object('kind','source','id',s.id))`,
+    [workspaceId, readableIds],
+  );
+  return new Map(result.rows.map(r => [r.locator, r.source_id]));
+}
 async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
   const rows = (await inventory(db, ctx.workspaceId)).filter(
       (r) => r.table !== "content_retention_plans",
@@ -316,7 +445,24 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     ])
   ).rows;
   const canonical = canonicalGraph(rows);
+  const readableCanonical = await readableCanonicalRows(db, ctx, rows, canonical, recovery);
+  const sourceByReceipt = rows.some(r => r.table === "agent_requests")
+    ? await registeredSourceReceipts(db, ctx.workspaceId, readableCanonical)
+    : new Map<string, string>();
+  const registrationOrigins = new Map<string, Set<string>>();
+  for (const sourceId of new Set(sourceByReceipt.values())) {
+    const origin = canonical.closure([{ kind: "source", id: sourceId }]);
+    if (origin) registrationOrigins.set(sourceId, new Set(origin.map(r => `${r.kind}:${r.id}`)));
+  }
+  const registrations = new Map<ProductRow, Set<string>>();
+  for (const row of rows) {
+    if (row.table !== "agent_requests") continue;
+    const sourceId = sourceByReceipt.get(row.locator);
+    const origin = sourceId && registrationOrigins.get(sourceId);
+    if (origin) registrations.set(row, origin);
+  }
   return {
+    slotCache: new Map<string, boolean>(),
     rows,
     storage,
     policy,
@@ -327,13 +473,8 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     accessPolicy,
     readableAnswers: await readableAnswerIds(db, ctx, rows, canonical),
     canonical,
-    readableCanonical: await readableCanonicalRows(
-      db,
-      ctx,
-      rows,
-      canonical,
-      recovery,
-    ),
+    readableCanonical,
+    registrations,
   };
 }
 /** Exact supported artifact classes only. All unknown schemas and unlineaged private consumers fail closed. */
@@ -357,8 +498,16 @@ export async function previewPruning(
     accessPolicy,
     readableAnswers,
     readableCanonical,
+    registrations,
+    slotCache,
     canonical,
   } = graph ?? (await pruningGraph(db, ctx, recovery));
+  const slotIds = [...new Set(d.selection.flatMap(s => s.kind === "attachment-version" ? [s.slotId] : []))];
+  const missingSlots = slotIds.filter(slotId => !slotCache.has(slotId));
+  if (missingSlots.length) {
+    const blockers = await canonicalSlotBlockers(db, ctx.workspaceId, readableCanonical, missingSlots);
+    for (const slotId of missingSlots) slotCache.set(slotId, blockers.has(slotId));
+  }
   const chosen = rows.filter((r) => d.selection.some((s) => targetRow(r, s)));
   const records: Candidate[] = [];
   for (const s of d.selection) {
@@ -502,8 +651,18 @@ export async function previewPruning(
       if (!recovery) throw Error("NOT_FOUND");
       reasons.push("UNKNOWN_REFERENCE");
     }
+    const selectedLineage = new Set(lineage.map((r) => `${r.kind}:${r.id}`));
+    const excludedRows = new Set(excluded);
+    if (s.kind === "attachment-version" && complete) {
+      // Leave the source and its history in the ordinary reference scan. Only
+      // its strictly typed retry receipt can be independent of this attachment.
+      const selectedKeys = [...selectedLineage];
+      for (const [receipt, origin] of registrations) {
+        if (!selectedKeys.some(key => origin.has(key))) excludedRows.add(receipt);
+      }
+    }
     const unknown = rows.filter((r) => {
-      if (excluded.includes(r)) return false;
+      if (excludedRows.has(r)) return false;
       if (readableCanonical.has(r)) return false;
       if (
         r.table === "runtime_answers" &&
@@ -520,12 +679,9 @@ export async function previewPruning(
     });
     // Classify before any body-sensitive decision. No need to inspect unknown
     // bodies: their presence always yields the same bounded blocker category.
-    const rawReferences = unknown.length
-      ? []
-      : await privateMentions(db, ctx.workspaceId, rows, tokens, excluded);
-    if (unknown.length || rawReferences.length)
+    if (unknown.length || (s.kind === "attachment-version" && slotCache.get(s.slotId)) ||
+        await hasPrivateMention(db, rows, tokens, excludedRows))
       reasons.push("UNKNOWN_REFERENCE");
-    const selectedLineage = new Set(lineage.map((r) => `${r.kind}:${r.id}`));
     if (
       holds.some(
         (h) =>

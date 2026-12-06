@@ -1,3 +1,8 @@
+import { spawnSync } from "node:child_process";
+import { previewPruning } from "./granular";
+import { AgentService } from "../agents/service";
+import { localKnowledge } from "../agents/local-knowledge";
+import { RuntimeService } from "../runtime/knowledge";
 import { operationsRoutes } from "../operations/routes";
 import { previewErasure, replayProductErasure } from "../operations/erasure";
 import { beforeEach, afterEach, expect, test } from "bun:test";
@@ -58,8 +63,7 @@ const blobHash = (s: string) =>
   createHash("sha256")
     .update(f.workspaceId + s)
     .digest("hex");
-async function attachment(kind: "page" | "source" = "page") {
-  const parentId = kind === "page" ? "topic" : "source-a";
+async function attachment(kind: "page" | "source" = "page", parentId = kind === "page" ? "topic" : "source-a", slotId = "file-slot") {
   for (const [id, hash] of [
     ["old-file", "a"],
     ["head-file", "b"],
@@ -69,16 +73,16 @@ async function attachment(kind: "page" | "source" = "page") {
       [f.workspaceId, id, blobHash(hash), kind, parentId],
     );
   await f.pool.query(
-    "INSERT INTO storage_attachment_slots VALUES($1,'file-slot',$2,$3,'head-file',2,false)",
-    [f.workspaceId, kind, parentId],
+    "INSERT INTO storage_attachment_slots VALUES($1,$4,$2,$3,'head-file',2,false)",
+    [f.workspaceId, kind, parentId, slotId],
   );
   await f.pool.query(
-    "INSERT INTO storage_attachment_versions VALUES($1,'file-slot',1,'old-file'),($1,'file-slot',2,'head-file')",
-    [f.workspaceId],
+    "INSERT INTO storage_attachment_versions VALUES($1,$2,1,'old-file'),($1,$2,2,'head-file')",
+    [f.workspaceId, slotId],
   );
   return {
     kind: "attachment-version" as const,
-    slotId: "file-slot",
+    slotId,
     revision: 1,
   };
 }
@@ -97,6 +101,277 @@ async function plan(selection: unknown[]) {
   });
   return p;
 }
+async function registerIndependentSource(content = "Unrelated synthetic work") {
+  const access = new AccessService(f.pool);
+  const credential = await access.issueCredential(f.editor, {
+    actions: ["source.create", "knowledge.read"],
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+  });
+  const ctx = await access.authenticateCredential(credential.secret);
+  const agents = new AgentService(f.pool, new RuntimeService(f.pool), authorizeInTransaction);
+  const result = await localKnowledge(agents, ctx, "knowledge-register", {
+    idempotency_key: "new-source",
+    artifact: {
+      title: "Registered source", targetPageId: "topic", scope: "team",
+      tool: "local-selected-file", verification: "미검증", content,
+      readers: ["editor", "reviewer", "reader", "fixture-owner"],
+    },
+  });
+  return result as { source_id: string };
+}
+
+async function independentAttachment(slotId = "file-slot") {
+  const parent = "independent-" + randomUUID();
+  await f.pool.query("INSERT INTO resources VALUES($1,'source',$2)", [f.workspaceId, parent]);
+  await f.pool.query(
+    "INSERT INTO sources(workspace_id,id,data) SELECT workspace_id,$2,data||jsonb_build_object('id',$2::text) FROM sources WHERE workspace_id=$1 AND id='source-a'",
+    [f.workspaceId, parent],
+  );
+  await f.pool.query(
+    "INSERT INTO resource_readers SELECT workspace_id,kind,$2,principal_id FROM resource_readers WHERE workspace_id=$1 AND kind='source' AND resource_id='source-a'",
+    [f.workspaceId, parent],
+  );
+  return { selection: [await attachment("source", parent, slotId)], parent };
+}
+
+test("independent knowledge-register needs fresh attachment approval and preserves the head", async () => {
+  const { selection } = await independentAttachment();
+  const old = await plan(selection);
+  await registerIndependentSource();
+  const preview = await service.previewPruning(actor(), { selection });
+  expect(preview.records[0].reasons).toEqual([]);
+  expect(preview.hash).not.toBe(old.previewHash);
+  await expect(service.executePruning(actor(), {
+    planId: old.id, previewHash: old.previewHash,
+  })).rejects.toThrow("RETENTION_PREVIEW_STALE");
+  const fresh = await plan(selection);
+  expect(await service.executePruning(actor(), {
+    planId: fresh.id, previewHash: fresh.previewHash,
+  })).toMatchObject({ deleted: 1, physicalPurgePending: 1 });
+  expect((await f.pool.query(
+    "SELECT blob_id FROM storage_attachment_versions WHERE workspace_id=$1 AND slot_id='file-slot'",
+    [f.workspaceId],
+  )).rows).toEqual([{ blob_id: "head-file" }]);
+});
+
+test("registration receipts with unknown results, bindings or operations keep an attachment blocked", async () => {
+  const { selection } = await independentAttachment();
+  await registerIndependentSource();
+  const receipt = (await f.pool.query(
+    "SELECT operation,result,resources,fingerprint FROM agent_requests WHERE workspace_id=$1",
+    [f.workspaceId],
+  )).rows[0];
+  const validPreview = await service.previewPruning(actor(), { selection });
+  expect(validPreview.records[0].eligible).toBe(true);
+  const sourceId = receipt.result.source_id;
+  await f.pool.query("UPDATE audit SET principal_id='other' WHERE workspace_id=$1 AND operation='source.register' AND resource_id=$2",[f.workspaceId, sourceId]);
+  expect((await service.previewPruning(actor(), { selection })).records[0].reasons).toContain("UNKNOWN_REFERENCE");
+  await f.pool.query("UPDATE audit SET principal_id='editor' WHERE workspace_id=$1 AND operation='source.register' AND resource_id=$2",[f.workspaceId, sourceId]);
+  for (const changes of [
+    { result: { ...receipt.result, note: "PRIVATE_RESULT" } },
+    { result: { ...receipt.result, schemaVersion: "0.9" } },
+    { result: { ...receipt.result, source_id: "source-a" } },
+    { resources: [] },
+    { resources: [{ kind: "source", id: "source-a" }] },
+    { resources: [{ kind: "source", id: sourceId, extra: true }] },
+    { resources: [...receipt.resources, { kind: "page", id: "topic" }] },
+    { fingerprint: "legacy-digest" },
+    { operation: "answer.file" },
+  ]) {
+    const entry = { ...receipt, ...changes };
+    await f.pool.query(
+      "UPDATE agent_requests SET operation=$2,result=$3,resources=$4,fingerprint=$5 WHERE workspace_id=$1",
+      [f.workspaceId, entry.operation, entry.result, JSON.stringify(entry.resources), entry.fingerprint],
+    );
+    const blocked = await service.previewPruning(actor(), { selection });
+    expect(blocked.records[0].reasons).toContain("UNKNOWN_REFERENCE");
+    expect(JSON.stringify(blocked)).not.toContain("PRIVATE_RESULT");
+  }
+});
+
+test("registration keeps references, shared source lineage, lost access and active holds blocking attachment cleanup", async () => {
+  const { selection, parent } = await independentAttachment();
+  const registered = await registerIndependentSource("Retain old-file as source evidence");
+  const reasons = async () => (await service.previewPruning(actor(), { selection })).records[0].reasons;
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+  await f.pool.query(
+    "UPDATE sources SET data=jsonb_set(data,'{content}',to_jsonb('Retain file-slot revision 1'::text)) WHERE workspace_id=$1 AND id=$2",
+    [f.workspaceId, registered.source_id],
+  );
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+  await f.pool.query(
+    "UPDATE sources SET data=jsonb_set(data,'{content}',to_jsonb('Independent source'::text)) WHERE workspace_id=$1 AND id=$2",
+    [f.workspaceId, registered.source_id],
+  );
+  expect(await reasons()).toEqual([]);
+  await ordinaryWorkspaceHold(true);
+  expect(await reasons()).toContain("LEGAL_HOLD");
+  await ordinaryWorkspaceHold(false);
+  await f.pool.query(
+    "UPDATE sources SET data=data||jsonb_build_object('manualProvenance',$3::jsonb) WHERE workspace_id=$1 AND id=$2",
+    [f.workspaceId, registered.source_id, { pageIds: [], sourceIds: [parent] }],
+  );
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+  await f.pool.query("UPDATE sources SET data=data-'manualProvenance' WHERE workspace_id=$1 AND id=$2",
+    [f.workspaceId, registered.source_id]);
+  await f.pool.query(
+    "DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='source' AND resource_id=$2 AND principal_id='fixture-owner'",
+    [f.workspaceId, registered.source_id],
+  );
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+});
+
+test("registration receipts keep uncertain restored attachments quarantined and allow replay with an independent source", async () => {
+  const { parent } = await independentAttachment();
+  await registerIndependentSource();
+  const db = await f.pool.connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("SELECT pg_advisory_xact_lock(822025)");
+    await db.query(
+      "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage) VALUES($1,'attachment-version','file-slot/1/old-file',$2,$3,'fixture-owner',$4)",
+      [f.workspaceId, JSON.stringify([blobHash("a")]), "a".repeat(64),
+        JSON.stringify([{ kind: "source", id: parent }])],
+    );
+    await db.query("SAVEPOINT valid_registration");
+    await db.query("UPDATE agent_requests SET resources='[]'::jsonb WHERE workspace_id=$1", [f.workspaceId]);
+    await expect(replayRetentionTombstones(db, f.workspaceId)).rejects.toThrow("RETENTION_REPLAY_REFERENCE_CONFLICT");
+    const files = async () => (await db.query(
+      "SELECT blob_id FROM storage_attachment_versions WHERE workspace_id=$1 AND slot_id='file-slot' ORDER BY revision",
+      [f.workspaceId],
+    )).rows.map(r => r.blob_id);
+    expect(await files()).toEqual(["old-file", "head-file"]);
+    await db.query("ROLLBACK TO SAVEPOINT valid_registration");
+    await replayRetentionTombstones(db, f.workspaceId);
+    expect(await files()).toEqual(["head-file"]);
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+});
+
+test("legal short slot IDs distinguish canonical schema keys from actual content with or without a registration", async () => {
+  const { selection } = await independentAttachment("id");
+  const reasons = async () => (await service.previewPruning(actor(), { selection })).records[0].reasons;
+  expect(await reasons()).toEqual([]);
+  await registerIndependentSource("Ordinary identity and evidence contain no slot reference.");
+  expect(await reasons()).toEqual([]);
+  await f.pool.query("UPDATE versions SET data=jsonb_set(data,'{content}',to_jsonb('Retain /attachments/id?revision=1'::text)) WHERE workspace_id=$1 AND page_id='topic'", [f.workspaceId]);
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+});
+
+test("slot-only references in canonical records protect attachments before any registration", async () => {
+  const { selection } = await independentAttachment("slot-only");
+  const reasons = async () => (await service.previewPruning(actor(), { selection })).records[0].reasons;
+  expect(await reasons()).toEqual([]);
+  await f.pool.query("UPDATE sources SET data=jsonb_set(data,'{content}',to_jsonb('Retain slot-only revision 1'::text)) WHERE workspace_id=$1 AND id='source-a'", [f.workspaceId]);
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+});
+
+test("attachment references in URL paths, Markdown, structured values and unclassified maps are protected", async () => {
+  const { selection } = await independentAttachment("-edge-");
+  const reasons = async () => (await service.previewPruning(actor(), { selection })).records[0].reasons;
+  expect(await reasons()).toEqual([]);
+  for (const text of ["/api/v1/storage/attachments/-edge-/versions/1", "/api/v1/storage/attachments/-edge-", "__-edge-__"]) {
+    await f.pool.query("UPDATE versions SET data=jsonb_set(data,'{content}',to_jsonb($2::text)) WHERE workspace_id=$1 AND page_id='topic'", [f.workspaceId,text]);
+    expect(await reasons(), text).toContain("UNKNOWN_REFERENCE");
+  }
+  await f.pool.query("UPDATE versions SET data=jsonb_set(data,'{content}',to_jsonb('Independent'::text)) WHERE workspace_id=$1 AND page_id='topic'", [f.workspaceId]);
+  await f.pool.query("UPDATE pages SET data=jsonb_set(data,'{facts}',$2) WHERE workspace_id=$1 AND id='topic'",
+    [f.workspaceId, JSON.stringify([{ key: "-edge-", context: "", value: "x", sourceId: "source-a", quote: "" }])]);
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+  await f.pool.query("UPDATE pages SET data=jsonb_set(data,'{facts}','[]') WHERE workspace_id=$1 AND id='topic'", [f.workspaceId]);
+  expect(await reasons()).toEqual([]);
+  await f.pool.query("UPDATE versions SET data=data||jsonb_build_object('legacyIndex',$2::jsonb) WHERE workspace_id=$1 AND page_id='topic'",
+    [f.workspaceId, { "-edge-": { archived: true } }]);
+  expect(await reasons()).toContain("UNKNOWN_REFERENCE");
+});
+
+test("product-rendered external query and escaped attachment destinations have the expected retention decisions", async () => {
+  const cases = [
+    { markdown: "[external](https://example.invalid/docs?lang=en&utm_source=wiki)",
+      href: "https://example.invalid/docs?lang=en&utm_source=wiki", eligible: true },
+    { markdown: String.raw`[history](/api/v1/storage/attachments/guide\-one/versions/1)`,
+      href: "/api/v1/storage/attachments/guide-one/versions/1", eligible: false },
+    { markdown: "[current](/api/v1/storage/attachments/guide&#45;one?lang=en&utm_source=wiki#preview)",
+      href: "/api/v1/storage/attachments/guide-one?lang=en&utm_source=wiki#preview", eligible: false },
+  ];
+  // Install the browser globals in a child so the real DOMPurify/Marked setup
+  // does not replace the PostgreSQL test process's own globals.
+  const child = spawnSync(process.execPath, ["--preload", "./tests/support/dom.ts", "--eval", `
+    const { renderMarkdown } = await import("./src/ui/Markdown.tsx");
+    const result = (await Bun.stdin.json()).map(text => {
+      const documentRoot = document.createElement("div");
+      documentRoot.innerHTML = renderMarkdown(text);
+      return documentRoot.querySelector("a")?.getAttribute("href");
+    });
+    console.log(JSON.stringify(result));
+  `], { input: JSON.stringify(cases.map(c => c.markdown)), encoding: "utf8" });
+  expect(child.status, child.stderr).toBe(0);
+  expect(JSON.parse(child.stdout)).toEqual(cases.map(c => c.href));
+  const { selection } = await independentAttachment("guide-one");
+  await registerIndependentSource();
+  for (const item of cases) {
+    await f.pool.query("UPDATE versions SET data=jsonb_set(data,'{content}',to_jsonb($2::text)) WHERE workspace_id=$1 AND page_id='topic'", [f.workspaceId,item.markdown]);
+    expect((await service.previewPruning(actor(), { selection })).records[0].eligible).toBe(item.eligible);
+  }
+});
+
+test.each([false, true])("ordinary punctuation outside a Markdown link destination cannot block an independent slot (registered=%s)", async (registered) => {
+  const { selection } = await independentAttachment("guide-one");
+  const controls = [
+    "Q1/Q2 R&D planning",
+    "[external](https://example.invalid/docs?lang=en&utm_source=wiki)",
+    "https://example.invalid/docs?lang=en&utm_source=wiki",
+    "[other](/docs?label=R&amp;D&utm_campaign=alpha#section)",
+    "[other](/docs#R&amp;D)",
+    String.raw`Windows C:\temp on macOS/Linux`,
+    "[R&D planning](/docs/ordinary) and R&D on macOS/Linux",
+    "[ordinary](/docs/ordinary \"R&D planning\")",
+    "R&D prep\n\n[ordinary][doc]\n\n[doc]: /docs/ordinary",
+    "R&D prep\n\n[ordinary][doc]\n\n[doc]:\n  /docs/ordinary",
+  ];
+  if (registered) await registerIndependentSource();
+  for (const content of controls) {
+    await f.pool.query("UPDATE versions SET data=jsonb_set(data,'{content}',to_jsonb($2::text)) WHERE workspace_id=$1 AND page_id='topic'",[f.workspaceId,content]);
+    const p = await service.previewPruning(actor(), { selection });
+    expect(p.records[0].reasons, content).toEqual([]);
+  }
+});
+
+test("attachment links that Markdown can transform stay protected in preview and recovery preflight", async () => {
+  const { selection } = await independentAttachment("guide-one");
+  const db = await f.pool.connect();
+  try {
+    const ordinary = "[other](/api/v1/storage/attachments/other-slot?view=1&lang=en)";
+    await f.pool.query("UPDATE versions SET data=jsonb_set(data,'{content}',to_jsonb($2::text)) WHERE workspace_id=$1 AND page_id='topic'", [f.workspaceId, ordinary]);
+    expect((await service.previewPruning(actor(), { selection })).records[0].eligible).toBe(true);
+    for (const markdown of [
+      "[history](/api/v1/storage/attachments/guide-one/versions/1)",
+      String.raw`[history](/api/v1/storage/attachments/guide\-one/versions/1)`,
+      "[current](/api/v1/storage/attachments/guide&#45;one)",
+      "[current](/api/v1/storage/attachments/guide&#45;one?lang=en&utm_source=wiki#preview)",
+      "[legacy](/files/other&unknown;name)",
+      "[history][binding]\n\n[binding]: /api/v1/storage/attachments/guide&#45;one/versions/1",
+      "[history][binding]\n\n[binding]:\n  /api/v1/storage/attachments/guide&#45;one/versions/1",
+      "[history][binding]\r\r[binding]:\r  /api/v1/storage/attachments/guide&#45;one/versions/1",
+      "[history][binding]\r\n\r\n[binding]:\r\n  /api/v1/storage/attachments/guide&#45;one/versions/1",
+    ]) {
+      await f.pool.query("UPDATE versions SET data=jsonb_set(data,'{content}',to_jsonb($2::text)) WHERE workspace_id=$1 AND page_id='topic'", [f.workspaceId,markdown]);
+      const preview = await service.previewPruning(actor(), { selection });
+      expect(preview.records[0].reasons).toEqual(["UNKNOWN_REFERENCE"]);
+      await db.query("BEGIN READ ONLY");
+      const recovered = await previewPruning(db, { workspaceId: f.workspaceId, principalId: "signed-recovery-ledger" }, { selection }, true);
+      expect(recovered.records[0].reasons).toEqual(preview.records[0].reasons);
+      await db.query("ROLLBACK");
+    }
+    expect((await db.query("SELECT blob_id FROM storage_attachment_versions WHERE workspace_id=$1 ORDER BY revision",[f.workspaceId])).rows).toEqual([{blob_id:"old-file"},{blob_id:"head-file"}]);
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+});
+
 test("official backup manifest keeps the exact retired bytes until host purge completes", async () => {
   const selected=await attachment(), bytes=Buffer.from(f.workspaceId+"a"), old={sha256:blobHash("a"),size:bytes.length};
   const root=await mkdtemp(join(await realpath(tmpdir()),"akh-approved-"));
