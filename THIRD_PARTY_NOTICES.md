@@ -42,4 +42,7 @@ Original available direct-package license texts are included under third-party-l
 
 Brand wordmark outlines use a subset of DejaVu Sans glyphs (Bitstream Vera license; DejaVu changes are public domain). The original copyright and license notice is retained in third-party-licenses/dejavu-font-license.txt. No font file is loaded by the app. The original project-specific hexagon-book symbol and workspace icon paths are maintained separately.
 
+The operational server image installs Debian's Git system package for optional local source synchronization. Distribution copyright/license notices remain in `/usr/share/doc/git/copyright`; preserve them when redistributing the image and include the package in the corporate OSS review. Upstream source and license: [git/git](https://github.com/git/git), [COPYING](https://github.com/git/git/blob/master/COPYING).
+
+The local Git adapter uses the existing system Perl executable solely as a fixed file-descriptor `fchdir` launcher before execing Git. Preserve the distribution notices for both system packages; no supplied script, command or external module is evaluated.
 The bundled Yjs 13.6.33 MIT copyright and permission notice are preserved verbatim in `third-party-licenses/yjs-LICENSE.txt`.

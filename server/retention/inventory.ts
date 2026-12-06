@@ -1,6 +1,7 @@
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
+import { sourceSyncSchemas } from "../source-sync/retention";
 import { assertSharedDraftSchema } from "../workflows/realtime/schema";
 import { assertWebhookReceiptColumns, maxWebhookReceipts, webhookReceiptTable } from "../integrations/webhook-lifecycle";
 import type { PoolClient } from "pg";
@@ -9,6 +10,7 @@ import { releasedImportTables, releasedImportProjection } from "../operations/re
 // The same storage/product graph classes as operations erasure, including immutable
 // histories and released private imports. Unknown/new classes are never deleted.
 const productTables = new Set([
+  "source_sync_connections", "source_sync_files",
   "workflow_shared_rooms","workflow_shared_presence",
   webhookReceiptTable,
   "personal_saved_views","personal_saved_view_mutations",
@@ -55,7 +57,7 @@ function privateProjection(table:string):string | undefined {
   if (table === "runtime_execution_grants") return `(to_jsonb(t)-'credential_id'-'parent_credential_id'-'parent_session_id'-'parent_session_snapshot'-'request_key') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "durable_jobs") return `(to_jsonb(t)-'input'-'checkpoint'-'result'-'idempotency_key'-'credential_id') || jsonb_build_object('input',jsonb_build_object('pageIds',t.input->'pageIds','sourceIds',t.input->'sourceIds'),'private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "durable_job_outbox") return `(to_jsonb(t)-'payload') || jsonb_build_object('job_kind',(SELECT j.kind FROM durable_jobs j WHERE j.id=t.job_id),'private_payload_sha256',encode(sha256(convert_to(t.payload::text,'UTF8')),'hex'))`;
-  if (table === "workflow_events") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('pageId',t.data->'pageId','sourceId',t.data->'sourceId','draftId',t.data->'draftId','version',t.data->'version'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
+  if (table === "workflow_events") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('pageId',t.data->'pageId','sourceId',t.data->'sourceId','draftId',t.data->'draftId','version',t.data->'version','replacementId',CASE WHEN t.kind='source.correct' THEN t.data->'replacementId' END),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "workflow_templates") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('producerDraftIds',t.data->'producerDraftIds','sourceDraftId',t.data->'sourceDraftId','sourceDraftRevision',t.data->'sourceDraftRevision','originPageId',t.data->'originPageId','sourceIds',t.data->'sourceIds','dependencyVersions',t.data->'dependencyVersions'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (["runtime_answers","runtime_lints","batches","requests","publications","storage_imports","storage_import_effects","workflow_comments","workflow_notifications","workflow_preferences","workflow_templates","workflow_document_state","workflow_source_state","refinement_evidence","refinement_claims","refinement_outcomes","refinement_requests","refinement_reviews","version_metadata","version_metadata_events","version_restore_previews","version_restore_plans","versions_decisions","governance_events","governance_handoffs","collaboration_digest_plans","policy_events","policy_private_import_sources","model_source_policies"].includes(table))
     return `(to_jsonb(t)-'data'-'result'-'manifest'-'payload'-'snapshot'-'before_snapshot'-'after_snapshot'-'anchors'-'preferences'-'reasons'-'attribution'-'work') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
@@ -94,6 +96,12 @@ export async function inventory(
   // These independently introduced control tables contain authority or host
   // configuration/index-maintenance metadata, never product content or resource lineage. Freeze
   // the exact SQL-visible schema: a future content column must fail closed.
+  for (const [name, expected] of Object.entries(sourceSyncSchemas)) {
+    const actual = columns.filter(c => c.table_name === name)
+      .map(c => `${c.column_name}:${c.data_type}:${c.is_nullable}`).sort();
+    if (actual.length && JSON.stringify(actual) !== JSON.stringify([...expected].sort()))
+      throw Error("RETENTION_GRAPH_UNSUPPORTED");
+  }
   const compatibleControls: Record<string, string[]> = {
     workflow_personal_library_state:["workspace_id:text:NO","principal_id:text:NO","revision:bigint:NO"],
     workflow_personal_library_mutations:["workspace_id:text:NO","principal_id:text:NO","mutation_id:text:NO","payload_hash:text:NO","visibility_hash:text:NO","revision:bigint:NO","created_at:timestamp with time zone:NO"],
@@ -153,6 +161,7 @@ export async function inventory(
   controls.add("collaboration_inbox_state");
   controls.add("collaboration_inbox_mutations");
   controls.add("search_index_workspace_state");
+  controls.add("source_sync_retirements");
   const unknown = [...new Set<string>(columns.filter(c => c.column_name === "workspace_id").map(c => c.table_name))].filter(t => !tables.includes(t) && !controls.has(t));
   const globalControls = new Set(["access_group_members","access_groups","access_invitations","access_namespaces","access_principals","access_service_accounts","access_team_members","durable_job_fairness","durable_job_stops","identity_directory_bindings","identity_directory_edges","identity_directory_proofs","identity_events","identity_group_denies","identity_manual_group_members","identity_session_activity","legacy_v1_access_audit","legacy_v1_access_function_definitions","legacy_v1_access_org_members","legacy_v1_access_orgs","legacy_v1_access_principals","legacy_v1_access_team_members","legacy_v1_access_teams","legacy_v1_identity_subjects","model_destinations","oidc_logins","operations_alert_outbox","operations_backups","operations_recovery_releases","runtime_directory_status","schema_migrations","workspaces"]);
   globalControls.add("legacy_compat_installation");
