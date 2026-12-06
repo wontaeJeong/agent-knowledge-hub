@@ -10,3 +10,7 @@ REVOKE INSERT, UPDATE, DELETE ON operations_backups, operations_recovery_acl, op
 -- Only the isolated recovery owner records and advances signed source observations.
 REVOKE ALL PRIVILEGES ON operations_recovery_class_observations FROM knowledge_app;
 GRANT SELECT ON operations_recovery_class_observations TO knowledge_app;
+
+-- Only the independent recovery operator can authorize a directory fence.
+REVOKE ALL PRIVILEGES ON identity_recovery_fences FROM knowledge_app;
+GRANT SELECT ON identity_recovery_fences TO knowledge_app;
