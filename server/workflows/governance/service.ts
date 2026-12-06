@@ -2,7 +2,7 @@ import type {
   ManualDraftDisclosureService,
   DisclosureRow,
 } from "../manual-disclosure";
-import { changesetDetailDb } from "../../publication";
+import { changesetDetailDb, assertNoBatchContribution } from "../../publication";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Pool } from "pg";
@@ -834,6 +834,7 @@ export class GovernanceService {
     await authorizeActionDb(db, ctx, "changeset.approve");
     const row = await this.batch(db, ctx, batchId),
       b = row.data;
+    await assertNoBatchContribution(db, ctx, batchId);
     const author = (
       await db.query(
         "SELECT principal_id FROM access_batch_authors WHERE workspace_id=$1 AND batch_id=$2",
