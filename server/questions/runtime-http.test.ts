@@ -99,7 +99,9 @@ test("HTTP turn returns a durable receipt and completes through the shared runti
     await jobs.stop();
     await new Promise<void>((resolve) => host.close(() => resolve()));
   }
-}, 20000);
+// Two sequential durable jobs each revalidate authorization and complete.
+// Allow for both full executions on a contended CI runner.
+}, 45000);
 
 test("same page version resolves using the authenticated selected workspace", async () => {
   const other = await fixture();

@@ -13,6 +13,7 @@ import {
   readRecoveryLedger,
   secureRestoredDatabase,
   assertOperationalStartup,
+  refreshRestoredLedger,
 } from "./recovery";
 import { bindExtractedContent } from "./recovery-files";
 import {
@@ -39,8 +40,10 @@ test("revoked anonymous publication from an old backup stays denied after indepe
     sharing: true,
     anonymous: true,
   });
+  const grantor = "akh_acl_grantor_" + randomUUID().replaceAll("-", ""),
+    grantee = "akh_acl_grantee_" + randomUUID().replaceAll("-", "");
   let restored: Pool | undefined,
-    created = false;
+    created = false, rolesCreated = false;
   try {
     await adoptFixture(f.pool, f.workspaceId);
     const issuer = "https://synthetic-publication.invalid",
@@ -176,6 +179,33 @@ test("revoked anonymous publication from an old backup stays denied after indepe
       true,
     );
     await bindExtractedContent(restored, content, new Map());
+    // A valid 163 trigger in a separate private schema is also fenced on refresh.
+    const privateSchema = "akh_refresh_" + randomUUID().replaceAll("-", "");
+    await restored.query(`CREATE SCHEMA "${privateSchema}"`);
+    const privateCanonical = (await restored.query("SELECT pg_get_functiondef('public.identity_recovery_revoke_override()'::regprocedure) AS sql")).rows[0].sql as string;
+    const privateDefinition = privateCanonical.replace("public.identity_recovery_revoke_override()", `"${privateSchema}".identity_recovery_revoke_override()`);
+    if (privateDefinition === privateCanonical) throw Error("SYNTHETIC_PRIVATE_FUNCTION_SETUP_FAILED");
+    await restored.query(privateDefinition);
+    await restored.query(`REVOKE ALL ON FUNCTION "${privateSchema}".identity_recovery_revoke_override() FROM PUBLIC`);
+    const canonicalRedaction = (await restored.query("SELECT pg_get_functiondef('public.operations_privileged_product_redaction(text,tid,jsonb)'::regprocedure) AS sql")).rows[0].sql as string;
+    const privateRedaction = canonicalRedaction.replace("public.operations_privileged_product_redaction(", `"${privateSchema}".operations_privileged_product_redaction(`);
+    if (privateRedaction === canonicalRedaction) throw Error("SYNTHETIC_PRIVATE_FUNCTION_SETUP_FAILED");
+    await restored.query(privateRedaction);
+    await restored.query(`REVOKE ALL ON FUNCTION "${privateSchema}".operations_privileged_product_redaction(text,tid,jsonb) FROM PUBLIC`);
+    // Explicit post-restore grants model a modified retained DB, not no-acl behavior.
+    await f.pool.query(`CREATE ROLE "${grantor}" NOLOGIN`);
+    await f.pool.query(`CREATE ROLE "${grantee}" NOLOGIN`);
+    rolesCreated = true;
+    await restored.query(`GRANT USAGE ON SCHEMA "${privateSchema}" TO "${grantor}","${grantee}"`);
+    await restored.query(`GRANT EXECUTE ON FUNCTION "${privateSchema}".identity_recovery_revoke_override() TO "${grantor}" WITH GRANT OPTION`);
+    await restored.query(`SET ROLE "${grantor}"`);
+    try {
+      await restored.query(`GRANT EXECUTE ON FUNCTION "${privateSchema}".identity_recovery_revoke_override() TO "${grantee}"`);
+    } finally { await restored.query("RESET ROLE"); }
+    await expect(refreshRestoredLedger(restored, ledger, content)).rejects.toThrow("RECOVERY_FUNCTION_ACL_UNSAFE");
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
+    await restored.query(`REVOKE EXECUTE ON FUNCTION "${privateSchema}".identity_recovery_revoke_override() FROM "${grantor}" CASCADE`);
+    await refreshRestoredLedger(restored, ledger, content);
     await expect(assertOperationalStartup(restored)).rejects.toThrow(
       "QUARANTINED",
     );
@@ -258,7 +288,14 @@ test("revoked anonymous publication from an old backup stays denied after indepe
       signingKey: policySigning,
       operatorId: publisher,
     };
+    await restored.query(`GRANT EXECUTE ON FUNCTION "${privateSchema}".operations_privileged_product_redaction(text,tid,jsonb) TO "${grantee}"`);
+    await expect(previewCurrentPolicyRelease(restored, config)).rejects.toThrow("RECOVERY_FUNCTION_ACL_UNSAFE");
+    await restored.query(`REVOKE EXECUTE ON FUNCTION "${privateSchema}".operations_privileged_product_redaction(text,tid,jsonb) FROM "${grantee}"`);
     const preview = await previewCurrentPolicyRelease(restored, config);
+    await restored.query(`GRANT EXECUTE ON FUNCTION "${privateSchema}".operations_privileged_product_redaction(text,tid,jsonb) TO "${grantee}"`);
+    await expect(releaseCurrentPolicy(restored, { ...config, previewId: preview.id, previewHash: preview.previewHash, confirm: "RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY" })).rejects.toThrow("RECOVERY_FUNCTION_ACL_UNSAFE");
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
+    await restored.query(`REVOKE EXECUTE ON FUNCTION "${privateSchema}".operations_privileged_product_redaction(text,tid,jsonb) FROM "${grantee}"`);
     expect(
       await releaseCurrentPolicy(restored, {
         ...config,
@@ -301,6 +338,10 @@ test("revoked anonymous publication from an old backup stays denied after indepe
     else process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS = originalFeatures;
     await restored?.end();
     if (created) run(["dropdb", "-U", "knowledge", database]);
+    if (rolesCreated) {
+      await f.pool.query(`DROP ROLE "${grantee}"`);
+      await f.pool.query(`DROP ROLE "${grantor}"`);
+    }
     await f.pool.end();
     await rm(extraction, { recursive: true, force: true });
   }
