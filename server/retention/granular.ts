@@ -639,7 +639,9 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
   const rows = (await inventory(db, ctx.workspaceId)).filter(
       (r) => r.table !== "content_retention_plans",
     ),
-    storage = await allContentReferences(db);
+    // Physical purge checks global CAS references under its exclusive gate.
+    // Logical retirement and its approval are bound to the selected space.
+    storage = await allContentReferences(db, ctx.workspaceId);
   const policy = await currentPolicy(db, ctx.workspaceId),
     holds = (
       await db.query(
@@ -693,6 +695,14 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
   }
   const canonical = canonicalGraph(rows);
   const readableCanonical = await readableCanonicalRows(db, ctx, rows, canonical, recovery);
+  const readableStorageParents = new Set<string>();
+  for (const row of readableCanonical) {
+    if (row.table === "pages") readableStorageParents.add(`page:${row.data.id}`);
+    if (row.table === "sources") readableStorageParents.add(`source:${row.data.id}`);
+  }
+  const readableStorage = storage.filter(ref =>
+    ref.owner_kind === "resource" && readableStorageParents.has(`${ref.parent_kind}:${ref.owner_id}`),
+  );
   const git = await verifiedGitRows(db, ctx, rows, readableCanonical, recovery);
   const sourceByReceipt = rows.some(r => r.table === "agent_requests")
     ? await registeredSourceReceipts(db, ctx.workspaceId, readableCanonical)
@@ -714,7 +724,8 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     gitMetadata: git.metadata, gitSources: [...git.sources], unknownGitSources: git.unknown,
     slotCache: new Map<string, boolean>(),
     rows,
-    storage,
+    storage: readableStorage,
+    opaqueStorage: readableStorage.length !== storage.length,
     policy,
     holds,
     classHolds,
@@ -740,6 +751,7 @@ export async function previewPruning(
   const {
     rows,
     storage,
+    opaqueStorage,
     policy,
     holds,
     classHolds,
@@ -814,17 +826,18 @@ export async function previewPruning(
         ).rowCount
       )
         reasons.push("ACTIVE_DOWNLOAD_TICKET");
-      const affected = selectErasureRows(rows, resource);
+      const readableVersions = selectErasureRows(rows, resource).filter(
+        r => r.table === "versions" && readableCanonical.has(r),
+      );
       if (
         resource.kind === "source" &&
-        affected.some((r) => r.table === "versions")
+        readableVersions.length
       )
         reasons.push("RETAINED_SOURCE_EVIDENCE");
       if (
         shares.some((sh) =>
-          affected.some(
+          readableVersions.some(
             (r) =>
-              r.table === "versions" &&
               r.data.page_id === sh.page_id &&
               Number(r.data.number) === sh.version,
           ),
@@ -836,14 +849,13 @@ export async function previewPruning(
           (r) =>
             r.table === "storage_blobs" &&
             r !== blob &&
+            readableCanonical.has(r) &&
             r.data.sha256 === contentHash,
         ) ||
         storage.some(
           (ref) =>
             ref.sha256 === contentHash &&
-            (ref.workspace_id !== ctx.workspaceId ||
-              ref.owner_kind !== "resource" ||
-              ref.parent_kind !== resource!.kind ||
+            (ref.parent_kind !== resource!.kind ||
               ref.owner_id !== resource!.id),
         )
       )
@@ -936,7 +948,7 @@ export async function previewPruning(
     });
     // Classify before any body-sensitive decision. No need to inspect unknown
     // bodies: their presence always yields the same bounded blocker category.
-    if (unknown.length || (s.kind === "attachment-version" && slotCache.get(s.slotId)) ||
+    if (unknown.length || (s.kind === "attachment-version" && (opaqueStorage || slotCache.get(s.slotId))) ||
         await hasPrivateMention(db, rows, tokens, excludedRows, gitSources))
       reasons.push("UNKNOWN_REFERENCE");
     if (

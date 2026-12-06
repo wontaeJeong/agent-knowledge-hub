@@ -28,6 +28,8 @@
 
 정확한 artifact tombstone과 제품 행 삭제, 실행 영수증 및 계획 상태 전이를 같은 트랜잭션에 기록한다. 첨부 파일은 CAS 물리 정리 전까지 `blocked / PHYSICAL_BLOB_PURGE_REQUIRED`다. 기존 `OperationsService.purgeApprovedBlobs`의 명시적 호스트 경로만 커밋된 tombstone에서 파일 해시를 가져오며, 독점 gate 아래 다른 live 참조가 없는 파일만 제거한다. 실제 제거 adapter가 완료한 해시 집합으로만 개별 정리 영수증과 idempotent 계획 영수증을 완료로 바꾼다. 다른 자료의 head나 공유 CAS 파일을 지우지 않는다. 외부 백업/내보내기/브라우저 사본까지 삭제했다고 주장하지 않고 `allCopiesErased=false`를 유지한다.
 
+첨부 미리보기와 승인 지문은 선택한 공간의 저장 참조를 사용한다. 현재 열람 가능한 버전과 자원의 구체적 의존성을 표시하며, 공간 안의 불명확한 비공개 참조는 `UNKNOWN_REFERENCE`로 처리한다. 호스트는 물리 정리를 수행할 때 모든 공간과 비공개 가져오기의 살아 있는 참조 및 법적 보류를 확인한다. 파일을 보존하는 동안 영수증은 물리 정리 대기 상태를 유지한다.
+
 새 artifact 유형은 기존 독립 암호화·서명 복구 원장의 `erasedArtifacts`에 포함된다. 격리 복원은 독점 gate에서 새 유형을 재생하고 현재 법적 보존·공유·참조·head와 충돌하면 격리 해제를 막는다. INSERT/UPDATE DB trigger는 삭제된 답변/실행 ID와 과거 첨부 리비전/파일 ID의 재생성을 막는다. 원장의 알려진 삭제를 unknown reference 우회 근거로 사용하지 않는다. 대량 복구가 100개 granular 후보를 넘으면 현재 경로는 차단하며 분할/운영 복구 인수가 필요하다.
 
 ## 검증과 현재 한계

@@ -9,6 +9,7 @@ export interface ContentReference {
 }
 export function allContentReferences(
   db: PoolClient,
+  workspaceId?: string,
 ): Promise<ContentReference[]>;
 export function backupReferenceRows(
   db: PoolClient,

@@ -14,10 +14,12 @@ const graph = `WITH refs AS (
  EXISTS(SELECT 1 FROM operations_legal_holds h WHERE h.workspace_id=r.workspace_id AND h.active AND (h.resource_kind='workspace' OR r.owner_kind='import' OR h.resource_kind=r.parent_kind AND h.resource_id=r.owner_id))
  OR (r.owner_kind='resource' AND NOT EXISTS(SELECT 1 FROM operations_tombstones t WHERE t.workspace_id=r.workspace_id AND t.resource_kind=r.parent_kind AND t.resource_id=r.owner_id AND t.delete_content AND t.blob_hashes ? r.sha256))
  OR (r.owner_kind='import' AND NOT EXISTS(SELECT 1 FROM operations_erased_artifacts e WHERE e.workspace_id=r.workspace_id AND e.artifact_kind='import' AND e.artifact_id=r.owner_id AND e.hashes ? r.sha256)))`;
-export async function allContentReferences(db) {
+export async function allContentReferences(db, workspaceId) {
   const rows = (
     await db.query(
-      `${graph} SELECT * FROM refs ORDER BY workspace_id,owner_kind,parent_kind,owner_id,sha256 LIMIT 100001`,
+      `${graph} SELECT * FROM refs ${workspaceId === undefined ? "" : "WHERE workspace_id=$1"}
+       ORDER BY workspace_id,owner_kind,parent_kind,owner_id,sha256 LIMIT 100001`,
+      workspaceId === undefined ? [] : [workspaceId],
     )
   ).rows;
   if (rows.length > 100000) throw Error("CONTENT_REFERENCE_GRAPH_BOUND");

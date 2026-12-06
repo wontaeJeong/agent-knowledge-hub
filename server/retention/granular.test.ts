@@ -2245,7 +2245,7 @@ test("only a newer signed class release from the bound source clears an archived
   }
 }, 60000);
 
-test("independent job and attachment reviews ignore unrelated external file changes and detect shared bytes", async () => {
+test("private cross-space CAS matches do not change reviews and the host preserves shared bytes", async () => {
   const file = await attachment();
   const job = { kind: "runtime-job", id: "scope-job" };
   await f.pool.query(
@@ -2293,14 +2293,58 @@ test("independent job and attachment reviews ignore unrelated external file chan
     (await service.previewPruning(actor(), { selection: [job] })).hash,
   ).toBe(reviewed[0].previewHash);
   const shared = await service.previewPruning(actor(), { selection: [file] });
-  expect(shared.hash).not.toBe(reviewed[1].previewHash);
-  expect(shared.records[0].reasons).toContain("SHARED_LIVE_BLOB");
-  await expect(
-    service.executePruning(actor(), {
-      planId: reviewed[1].planId,
-      previewHash: reviewed[1].previewHash,
-    }),
-  ).rejects.toThrow("RETENTION_PREVIEW_STALE");
+  expect(shared.hash).toBe(reviewed[1].previewHash);
+  expect(shared.records[0]).toMatchObject({ eligible: true, reasons: [] });
+  const selection = reviewed[1];
+  const receipt = await service.executePruning(actor(), {
+    planId: selection.planId,
+    previewHash: selection.previewHash,
+  });
+  expect(receipt).toMatchObject({ deleted: 1, physicalPurgePending: 1 });
+  expect((await f.pool.query("SELECT id FROM storage_blobs WHERE workspace_id=$1", [other])).rows).toEqual([{ id: "foreign-file" }]);
+  const ops = new OperationsService(f.pool, authorizeInTransaction, {physicalDeletionGateConfirmed:true});
+  const result = await ops.purgeApprovedBlobs(actor(), async () => {
+    throw Error("SHARED_CAS_BYTES_MUST_BE_PRESERVED");
+  });
+  expect(result).toMatchObject({ removed: 0, finalizedPruning: [] });
+});
+
+test("attachment preview reports specific dependency reasons only for currently readable versions", async () => {
+  const selection = [await attachment("source")];
+  await f.pool.query(
+    "INSERT INTO access_shares(workspace_id,id,page_id,version,principal_id,actions,expires_at) VALUES($1,'private-preview-share','topic',1,'reader',ARRAY['knowledge.read'],now()+interval '1 day')",
+    [f.workspaceId],
+  );
+  const visible = await service.previewPruning(actor(), { selection });
+  expect(visible.records[0].reasons).toContain("RETAINED_SOURCE_EVIDENCE");
+  expect(visible.records[0].reasons).toContain("FIXED_SHARED_ANCESTRY");
+  await f.pool.query(
+    "DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='page' AND resource_id='topic' AND principal_id='fixture-owner'",
+    [f.workspaceId],
+  );
+  const privatePreview = await service.previewPruning(actor(), { selection });
+  expect(privatePreview.records[0]).toMatchObject({ eligible: false, reasons: ["UNKNOWN_REFERENCE"] });
+});
+
+test("a private same-space storage reference yields the same blocker regardless of its hash", async () => {
+  const selection = [await attachment()];
+  await f.pool.query("INSERT INTO resources VALUES($1,'source','local-copy')", [f.workspaceId]);
+  await f.pool.query(
+    "INSERT INTO sources(workspace_id,id,data) SELECT workspace_id,'local-copy',data||jsonb_build_object('id','local-copy') FROM sources WHERE workspace_id=$1 AND id='source-a'",
+    [f.workspaceId],
+  );
+  await f.pool.query("INSERT INTO resource_readers VALUES($1,'source','local-copy','fixture-owner')", [f.workspaceId]);
+  await f.pool.query(
+    "INSERT INTO storage_blobs(workspace_id,id,parent_kind,parent_id,sha256,size,mime,filename,scan_state,created_by) VALUES($1,'local-copy-file','source','local-copy',$2,5,'text/plain','private','clean','editor')",
+    [f.workspaceId, blobHash("a")],
+  );
+  expect((await service.previewPruning(actor(), { selection })).records[0].reasons).toContain("SHARED_LIVE_BLOB");
+  await f.pool.query("DELETE FROM resource_readers WHERE workspace_id=$1 AND kind='source' AND resource_id='local-copy'", [f.workspaceId]);
+  const privateMatch = await service.previewPruning(actor(), { selection });
+  await f.pool.query("UPDATE storage_blobs SET sha256=$2 WHERE workspace_id=$1 AND id='local-copy-file'", [f.workspaceId, blobHash("different")]);
+  const privateDifferent = await service.previewPruning(actor(), { selection });
+  expect(privateMatch.records[0]).toMatchObject({ eligible: false, reasons: ["UNKNOWN_REFERENCE"] });
+  expect(privateMatch.records).toEqual(privateDifferent.records);
 });
 
 test("ordinary hold decisions must extend the archived placement history before replay", async () => {
