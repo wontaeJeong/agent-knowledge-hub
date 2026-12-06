@@ -106,42 +106,49 @@ export async function projectDirectoryMemberships(
   await db.query("SELECT pg_advisory_xact_lock(7203101)");
   await db.query("SELECT set_config('akh.identity_projection','on',true)");
   try {
-    const removed = await db.query(
-      `DELETE FROM access_group_members gm WHERE ($1::text IS NULL OR gm.principal_id=$1)
-   AND NOT EXISTS(SELECT 1 FROM identity_manual_group_members m WHERE m.group_id=gm.group_id AND m.principal_id=gm.principal_id)
-   AND NOT EXISTS(SELECT 1 FROM identity_directory_edges e JOIN identity_directory_bindings b ON b.id=e.binding_id AND b.active AND b.revision=e.binding_revision
-    JOIN access_principals p ON p.id=e.principal_id AND p.active AND p.issuer=b.issuer
-    WHERE b.group_id=gm.group_id AND e.principal_id=gm.principal_id AND e.valid_until>clock_timestamp()
-    AND NOT EXISTS(SELECT 1 FROM identity_group_denies d WHERE d.group_id=gm.group_id AND d.principal_id=gm.principal_id)) RETURNING gm.group_id`,
+    // A managed event edge (including an absent-member tombstone) takes
+    // precedence over UserInfo. Fresh/old proofs cannot reverse an event removal.
+    // Automatic contributions also require the approving Owner's live directory
+    // admission (including held LAST_OWNER fences); manual candidates stay independent.
+    // A single snapshot supplies both mutations. The sets are disjoint:
+    // every inserted key is eligible, and only ineligible keys are removed.
+    await db.query(
+      `WITH candidates AS (
+     SELECT m.group_id,m.principal_id FROM identity_manual_group_members m
+     UNION SELECT b.group_id,e.principal_id FROM identity_directory_edges e
+      JOIN identity_directory_bindings b ON b.id=e.binding_id AND b.active AND b.revision=e.binding_revision
+      JOIN access_principals p ON p.id=e.principal_id AND p.issuer=b.issuer
+      WHERE e.valid_until>clock_timestamp() AND NOT EXISTS(SELECT 1 FROM identity_event_memberships x WHERE x.principal_id=e.principal_id AND x.group_id=b.group_id)
+     UNION SELECT e.group_id,e.principal_id FROM identity_event_memberships e
+      JOIN identity_event_connections c ON c.id=e.connection_id AND c.active AND NOT c.recovery_blocked
+      JOIN access_team_members owner ON owner.team_id=c.namespace_id AND owner.principal_id=c.approved_by AND owner.active AND owner.role='owner'
+      JOIN access_principals op ON op.id=owner.principal_id AND op.active AND op.kind='human'
+      JOIN access_team_members member ON member.team_id=c.namespace_id AND member.principal_id=e.principal_id AND member.active
+      WHERE e.active
+       AND NOT EXISTS(SELECT 1 FROM identity_event_subjects approving_subject
+        JOIN identity_event_connections approving_connection ON approving_connection.id=approving_subject.connection_id
+        WHERE approving_subject.principal_id=op.id AND (NOT approving_subject.active OR approving_subject.manual_disabled OR NOT approving_connection.active OR approving_connection.recovery_blocked))
+       AND NOT EXISTS(SELECT 1 FROM access_grants ag WHERE ag.group_id=e.group_id AND ag.role='admin' AND NOT ag.revoked AND (ag.expires_at IS NULL OR ag.expires_at>clock_timestamp()))
+    ), eligible AS MATERIALIZED (
+     SELECT x.group_id,x.principal_id FROM candidates x JOIN access_principals p ON p.id=x.principal_id AND p.active
+     WHERE ($1::text IS NULL OR x.principal_id=$1)
+      AND NOT EXISTS(SELECT 1 FROM identity_group_denies d WHERE d.group_id=x.group_id AND d.principal_id=x.principal_id)
+    ), removed AS (
+     DELETE FROM access_group_members gm
+     WHERE ($1::text IS NULL OR gm.principal_id=$1) AND NOT EXISTS(
+       SELECT 1 FROM eligible e WHERE e.group_id=gm.group_id AND e.principal_id=gm.principal_id
+     )
+     RETURNING gm.group_id
+    ), inserted AS (
+     INSERT INTO access_group_members(group_id,principal_id)
+     SELECT group_id,principal_id FROM eligible ON CONFLICT DO NOTHING RETURNING group_id
+    ), changed_groups AS (
+     SELECT group_id FROM removed UNION SELECT group_id FROM inserted
+    )
+    UPDATE access_spaces SET policy_version=policy_version+1
+    WHERE namespace_id IN (SELECT g.team_id FROM access_groups g JOIN changed_groups c ON c.group_id=g.id)`,
       [principalId ?? null],
     );
-    const denied = await db.query(
-      `DELETE FROM access_group_members gm USING identity_group_denies d WHERE gm.group_id=d.group_id AND gm.principal_id=d.principal_id AND ($1::text IS NULL OR gm.principal_id=$1) RETURNING gm.group_id`,
-      [principalId ?? null],
-    );
-    const inserted = await db.query(
-      `INSERT INTO access_group_members(group_id,principal_id)
-   SELECT m.group_id,m.principal_id FROM identity_manual_group_members m JOIN access_principals p ON p.id=m.principal_id AND p.active
-   WHERE ($1::text IS NULL OR m.principal_id=$1) AND NOT EXISTS(SELECT 1 FROM identity_group_denies d WHERE d.group_id=m.group_id AND d.principal_id=m.principal_id)
-   UNION SELECT b.group_id,e.principal_id FROM identity_directory_edges e JOIN identity_directory_bindings b ON b.id=e.binding_id AND b.active AND b.revision=e.binding_revision
-   JOIN access_principals p ON p.id=e.principal_id AND p.active AND p.issuer=b.issuer
-   WHERE ($1::text IS NULL OR e.principal_id=$1) AND e.valid_until>clock_timestamp()
-   AND NOT EXISTS(SELECT 1 FROM identity_group_denies d WHERE d.group_id=b.group_id AND d.principal_id=e.principal_id)
-    ON CONFLICT DO NOTHING RETURNING group_id`,
-      [principalId ?? null],
-    );
-    const changed = [
-      ...new Set(
-        [...removed.rows, ...denied.rows, ...inserted.rows].map(
-          (r) => r.group_id as string,
-        ),
-      ),
-    ];
-    if (changed.length)
-      await db.query(
-        "UPDATE access_spaces SET policy_version=policy_version+1 WHERE namespace_id IN (SELECT team_id FROM access_groups WHERE id=ANY($1::text[]))",
-        [changed],
-      );
   } finally {
     await db.query("SELECT set_config('akh.identity_projection','off',true)");
   }
@@ -166,6 +173,14 @@ export async function syncDirectoryMemberships(
   );
   const principalId = result.rows[0]?.id;
   if (!principalId) throw Error("DIRECTORY_IDENTITY_MISMATCH");
+  const eventFence = await db.query(
+    `SELECT 1 FROM identity_event_subjects s
+    JOIN identity_event_connections c ON c.id=s.connection_id
+    LEFT JOIN identity_event_receipts r ON r.connection_id=s.connection_id AND r.sequence=s.last_sequence AND r.status='applied'
+    WHERE s.principal_id=$1 AND (NOT s.active OR s.manual_disabled OR c.recovery_blocked OR r.at IS NULL OR $2::timestamptz<=r.at)`,
+    [principalId, proof.verifiedAt],
+  );
+  if (eventFence.rowCount) throw Error("STALE_DIRECTORY_PROOF");
   const recorded = await db.query(
     `INSERT INTO identity_directory_proofs(principal_id,issuer,verified_at,valid_until) VALUES($1,$2,$3,$4)
   ON CONFLICT(principal_id,issuer) DO UPDATE SET verified_at=EXCLUDED.verified_at,valid_until=EXCLUDED.valid_until

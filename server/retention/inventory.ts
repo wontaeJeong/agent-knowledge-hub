@@ -1,6 +1,8 @@
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
+import { directoryEventControlSchemas, assertDirectoryEventControlSchema } from '../identity/directory-event-controls';
+import {assertAudienceSchema,audienceTable,audienceProjection,audienceSessionTable,audienceSessionProjection} from '../audiences/inventory';
 import { sourceSyncSchemas } from "../source-sync/retention";
 import { assertSharedDraftSchema } from "../workflows/realtime/schema";
 import { assertWebhookReceiptColumns, maxWebhookReceipts, webhookReceiptTable } from "../integrations/webhook-lifecycle";
@@ -11,6 +13,7 @@ import { releasedImportTables, releasedImportProjection } from "../operations/re
 // histories and released private imports. Unknown/new classes are never deleted.
 const productTables = new Set([
   "content_retention_plans",
+  audienceTable,audienceSessionTable,
   "source_sync_connections", "source_sync_files",
   "workflow_shared_rooms","workflow_shared_presence",
   webhookReceiptTable,
@@ -49,6 +52,8 @@ function privateProjection(table:string):string | undefined {
   if(table === "workflow_bulk_requests" || table === "workflow_bulk_items") return `(to_jsonb(t)-'reason'-'patch'-'result'-'session_id'-'token_hash') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "batches") return `(to_jsonb(t)-'data') || jsonb_build_object('sourceIds',(SELECT jsonb_agg(s->'id') FROM jsonb_array_elements(t.data->'snapshots') s),'pageIds',(SELECT jsonb_agg(u->'id') FROM jsonb_array_elements(t.data->'updates') u),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "scheduled_publications") return `(to_jsonb(t)-'session_id'-'request_key'-'result') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
+  if(table===audienceTable)return audienceProjection;
+  if(table===audienceSessionTable)return audienceSessionProjection;
   if (table === "workflow_shared_rooms") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('sourceIds',t.data->'sourceIds','dependencyVersions',t.data->'dependencyVersions'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "workflow_shared_presence") return `(to_jsonb(t)-'session_id')`;
   if (table === "collaboration_subscriptions") return `(to_jsonb(t)-'target') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
@@ -94,6 +99,7 @@ export async function inventory(
   await assertSavedViewsSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
   await assertPublishedLinksSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
   await assertDocumentOrderSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
+  await assertAudienceSchema(db);
   const columns = (
     await db.query(
       "SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,column_name",
@@ -110,7 +116,9 @@ export async function inventory(
     if (actual.length && JSON.stringify(actual) !== JSON.stringify([...expected].sort()))
       throw Error("RETENTION_GRAPH_UNSUPPORTED");
   }
-  const compatibleControls: Record<string, string[]> = {
+  await assertDirectoryEventControlSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
+  const compatibleControls: Record<string, readonly string[]> = {
+    ...directoryEventControlSchemas,
     operations_erased_artifacts: ["workspace_id:text:NO","artifact_kind:text:NO","artifact_id:text:NO","hashes:jsonb:NO","preview_hash:text:NO","approved_by:text:NO","created_at:timestamp with time zone:NO","identity_hash:text:YES","purge_lineage:jsonb:YES","purge_size:integer:YES","purge_completed:boolean:NO"],
     content_retention_plans: ["workspace_id:text:NO","id:text:NO","requested_by:text:NO","selection:jsonb:NO","preview_hash:text:NO","policy_revision:integer:NO","state:text:NO","reviewed_by:text:YES","review_hash:text:YES","receipt:jsonb:YES","created_at:timestamp with time zone:NO","expires_at:timestamp with time zone:NO"],
     workflow_personal_library_state:["workspace_id:text:NO","principal_id:text:NO","revision:bigint:NO"],
@@ -164,6 +172,7 @@ export async function inventory(
   // Every workspace table must be explicitly classified, including plain
   // text tables: unknown schemas may contain untracked references.
   const controls = new Set(["access_audit","access_batch_authors","access_credentials","access_grants","access_review_rules","access_reviewers","access_shares","access_source_policy","access_spaces","access_triage","audit","content_retention_holds","content_retention_policies","content_retention_receipts","durable_budget_days","durable_budget_limits","feature_policies","legacy_v1_access_grants","legacy_v1_access_invitations","legacy_v1_access_reviewers","legacy_v1_access_spaces","legacy_v1_access_triage","memberships","operations_audit_archives","operations_audit_chain","operations_erased_artifacts","operations_erasure_receipts","operations_legal_holds","operations_policy","operations_recovery_acl","operations_recovery_class_observations","operations_tombstones","resource_readers","resources","runtime_sessions","storage_tickets","usage_events"]);
+  controls.add("identity_event_connections");
   controls.add("legacy_compat_memberships");
   controls.add("storage_collector_connections");
   controls.add("workflow_personal_library_state");
@@ -174,6 +183,7 @@ export async function inventory(
   controls.add("source_sync_retirements");
   const unknown = [...new Set<string>(columns.filter(c => c.column_name === "workspace_id").map(c => c.table_name))].filter(t => !tables.includes(t) && !controls.has(t));
   const globalControls = new Set(["access_group_members","access_groups","access_invitations","access_namespaces","access_principals","access_service_accounts","access_team_members","durable_job_fairness","durable_job_stops","identity_directory_bindings","identity_directory_edges","identity_directory_proofs","identity_events","identity_group_denies","identity_manual_group_members","identity_session_activity","legacy_v1_access_audit","legacy_v1_access_function_definitions","legacy_v1_access_org_members","legacy_v1_access_orgs","legacy_v1_access_principals","legacy_v1_access_team_members","legacy_v1_access_teams","legacy_v1_identity_subjects","model_destinations","oidc_logins","operations_alert_outbox","operations_backups","operations_recovery_releases","runtime_directory_status","schema_migrations","workspaces"]);
+  for(const table of Object.keys(directoryEventControlSchemas))globalControls.add(table);
   globalControls.add("legacy_compat_installation");
   globalControls.add("legacy_compat_manifest_imports");
   globalControls.add("search_index_state");

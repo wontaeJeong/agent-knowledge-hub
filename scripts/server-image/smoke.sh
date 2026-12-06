@@ -62,6 +62,15 @@ for migration in server/migrations/*.sql; do
   fi
 done
 bootstrap='{"spaces":[{"workspaceId":"smoke","team":{"slug":"smoke","name":"Smoke"},"owners":[{"issuer":"https://issuer:8443","subject":"smoke-reader"}]}]}'
+seed_legacy_owner() {
+  # Identity registration in the final image can require tables absent from the old schema.
+  psql_db -Atq -d knowledge <<'SQL'
+INSERT INTO access_principals(id,issuer,subject)
+VALUES (encode(sha256(convert_to('https://issuer:8443','UTF8') || decode('00','hex') || convert_to('smoke-reader','UTF8')),'hex'),
+        'https://issuer:8443','smoke-reader')
+RETURNING id;
+SQL
+}
 seed_session() {
   psql_db -d knowledge <<'SQL'
 INSERT INTO runtime_sessions(id,workspace_id,principal_id,csrf,subject,access_token,expires_at)
@@ -74,7 +83,7 @@ admin_url=postgres://knowledge:smoke-only@db:5432/knowledge
 migrator_url=postgres://knowledge_migrator:migrate-synthetic@db:5432/knowledge
 app_url=postgres://knowledge_app:runtime-synthetic@db:5432/knowledge
 for scenario in fresh upgraded released150; do
-  migrate=(docker run --rm --network "$project" -e "ACCESS_BOOTSTRAP_JSON=$bootstrap")
+  migrate=(docker run --rm --network "$project")
   if [[ $scenario != fresh ]]; then
     baseline=previous
     last=147
@@ -84,10 +93,14 @@ for scenario in fresh upgraded released150; do
     "${migrate[@]}" -e "DATABASE_URL=$admin_url" -v "$temp/$baseline:/app/server/migrations:ro" "$image" bun run migrate:server
     [[ $(psql_db -At -d knowledge -c 'SELECT max(version) FROM schema_migrations') == "$last" ]]
     [[ $(psql_db -At -d knowledge -c 'SELECT count(*) FROM schema_migrations WHERE version=149') == 0 ]]
+    legacy_owner=$(seed_legacy_owner)
+    legacy_bootstrap='{"spaces":[{"workspaceId":"smoke","team":{"slug":"smoke","name":"Smoke"},"owners":[{"principalId":"'"$legacy_owner"'"}]}]}'
+    "${migrate[@]}" -e "DATABASE_URL=$admin_url" -e "ACCESS_BOOTSTRAP_JSON=$legacy_bootstrap" \
+      -v "$temp/$baseline:/app/server/migrations:ro" "$image" bun run migrate:server
     seed_session
   fi
   psql_db -d knowledge < deploy/database/provision.sql
-  "${migrate[@]}" -e "DATABASE_URL=$migrator_url" "$image" bun run migrate:server
+  "${migrate[@]}" -e "DATABASE_URL=$migrator_url" -e "ACCESS_BOOTSTRAP_JSON=$bootstrap" "$image" bun run migrate:server
   if [[ $scenario == fresh ]]; then seed_session; fi
   docker run -d --name "$app" --network "$project" --read-only --tmpfs /tmp \
     --tmpfs /blobs:uid=1000,gid=1000 -v "$temp/cert.pem:/issuer.pem:ro" \

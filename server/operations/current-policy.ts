@@ -1,4 +1,5 @@
 import { checkBoundContent, RESTORE_FILES_GATE } from "./recovery-files";
+import { retireDirectoryEventAuthority } from '../identity/directory-event-controls';
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -221,6 +222,7 @@ export function readCurrentPolicy(
   return p;
 }
 export async function revokeHistoricalAuthority(db: PoolClient) {
+  await retireDirectoryEventAuthority(db);
   const existing = new Set(
     (
       await db.query(
@@ -236,8 +238,13 @@ export async function revokeHistoricalAuthority(db: PoolClient) {
     "access_review_rules",
     "access_group_members",
     "runtime_execution_grants",
+    "workflow_audience_sessions",
   ])
     if (existing.has(table)) await db.query(`DELETE FROM "${table}"`);
+  if (existing.has("workflow_audience_publications"))
+    await db.query(
+      "UPDATE workflow_audience_publications SET data=data-'tokenHash' WHERE data ? 'tokenHash'",
+    );
   for (const table of ["access_credentials", "access_grants", "access_shares"])
     if (existing.has(table))
       await db.query(`UPDATE "${table}" SET revoked=true`);

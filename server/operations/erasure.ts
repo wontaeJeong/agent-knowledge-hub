@@ -2,6 +2,8 @@ import { currentLegalHoldAuthority } from "../retention/legal-holds";
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
+import { assertDirectoryEventControlSchema } from '../identity/directory-event-controls';
+import {assertAudienceSchema} from '../audiences/inventory';
 import { assertSourceSyncErasureSupported, eraseSourceSyncLineage, isSourceSyncProductTable, mayEraseMappedSourceRevision } from "../source-sync/retention";
 import { assertSharedDraftSchema } from "../workflows/realtime/schema";
 import { assertWebhookReceiptColumns } from "../integrations/webhook-lifecycle";
@@ -532,6 +534,8 @@ async function inventory(db: PoolClient, ctx: Context): Promise<Inventory> {
   await assertSavedViewsSchema(db,"ERASURE_GRAPH_UNSUPPORTED");
   await assertPublishedLinksSchema(db,"ERASURE_GRAPH_UNSUPPORTED");
   await assertDocumentOrderSchema(db,"ERASURE_GRAPH_UNSUPPORTED");
+  await assertDirectoryEventControlSchema(db,"ERASURE_AUTHORITY_SCHEMA_UNSUPPORTED");
+  await assertAudienceSchema(db);
   await assertSourceSyncErasureSupported(db, ctx.workspaceId);
   const metadata = (
       await db.query(

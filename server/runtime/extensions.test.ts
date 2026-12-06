@@ -664,12 +664,15 @@ test("directory-verified service reporter reaches mounted REST and MCP without a
   let active = true;
   const jobs = createRuntimeJobs(f.pool, runtime, {
     directoryProviderId: "directory-reporter-test",
-    directoryStatus: async (subject) => ({
-      ...subject,
-      active,
-      verifiedAt: new Date().toISOString(),
-      validUntil: new Date(Date.now() + 30000).toISOString(),
-    }),
+    directoryStatus: async (subject) => {
+      const checkedAt = Date.now();
+      return {
+        ...subject,
+        active,
+        verifiedAt: new Date(checkedAt).toISOString(),
+        validUntil: new Date(checkedAt + 30000).toISOString(),
+      };
+    },
   });
   const host = createServer(
     createRuntimeHandler({

@@ -1,3 +1,5 @@
+import { IsolatedGuestIdentity } from "../audiences/identity";
+import { ControlledAudiences } from "../audiences/service";
 import {DocumentStructureService,structureCredentialOperation} from "../convenience/structure";
 import { SavedViewService } from "../convenience/views";
 import {handleSavedViewsRoute,handleStructureRoute,handleLinksRoute} from "../convenience/http";
@@ -126,6 +128,15 @@ export function createRuntimeHandler(options: {
         options.auth.sessionPolicy,
       )
     : undefined;
+  const audiences = new ControlledAudiences(options.pool);
+  const guestIdentity = options.auth
+    ? new IsolatedGuestIdentity(
+        options.pool,
+        options.auth,
+        audiences,
+        options.origin,
+      )
+    : undefined;
   const legacyAccess = new LegacyAccessService(options.pool);
   const versions = new VersionService(options.pool, authorizeInTransaction, options.origin);
   const savedViews = new SavedViewService(options.pool);
@@ -189,6 +200,55 @@ export function createRuntimeHandler(options: {
         return send(403, { code: "FORBIDDEN", requestId });
       releaseShutdown = options.shutdown?.enter();
       ticket = options.admission?.enter();
+      if (
+        path === "/auth/audience/callback" &&
+        req.method === "GET" &&
+        guestIdentity
+      ) {
+        await assertSchemaCurrent(options.pool);
+        return await guestIdentity.callback(req, res);
+      }
+      if (path.startsWith("/api/v1/audience-logout/")) {
+        await assertSchemaCurrent(options.pool);
+        const match = path.match(
+          /^\/api\/v1\/audience-logout\/([a-zA-Z0-9_-]{1,100})\/([a-zA-Z0-9_-]{1,100})$/,
+        );
+        if (
+          !match ||
+          !guestIdentity ||
+          req.method !== "POST" ||
+          req.headers.origin !== options.origin ||
+          url.search
+        )
+          throw Error("NOT_FOUND");
+        return send(
+          200,
+          await guestIdentity.logout(req, res, match[1], match[2]),
+        );
+      }
+      if (path.startsWith("/api/v1/audience-login/")) {
+        await assertSchemaCurrent(options.pool);
+        const match = path.match(
+          /^\/api\/v1\/audience-login\/([a-zA-Z0-9_-]{1,100})\/([a-zA-Z0-9_-]{1,100})$/,
+        );
+        if (
+          !match ||
+          !guestIdentity ||
+          req.method !== "POST" ||
+          url.search ||
+          req.headers.origin !== options.origin ||
+          !req.headers["content-type"]?.startsWith("application/json")
+        )
+          throw Error("NOT_FOUND");
+        const input = z
+          .object({ token: z.string().max(100) })
+          .strict()
+          .parse(await readJsonBody(req, 1024));
+        return send(
+          200,
+          await guestIdentity.login(match[1], match[2], input.token, res),
+        );
+      }
       if (path === "/auth/login" && req.method === "GET" && options.auth)
         return await options.auth.login(res);
       if (path === "/auth/callback" && req.method === "GET" && options.auth)
@@ -243,6 +303,39 @@ export function createRuntimeHandler(options: {
           ? await startDevice(options.pool, payload, options.origin)
           : await pollDevice(options.pool, payload);
         return send(result.status, result.body);
+      }
+      if (path.startsWith("/api/v1/audience-view/")) {
+        res.setHeader("Referrer-Policy", "no-referrer");
+        if (url.search || req.headers.authorization) throw Error("NOT_FOUND");
+        const match = path.match(
+          /^\/api\/v1\/audience-view\/([a-zA-Z0-9_-]{1,100})\/([a-zA-Z0-9_-]{1,100})(\/redeem)?$/,
+        );
+        if (!match) throw Error("NOT_FOUND");
+        if (req.method !== "GET" || match[3]) throw Error("NOT_FOUND");
+        const audienceMode = await audiences.authenticationMode(match[1], match[2]);
+        // Publication mode is server-owned. An unrelated/expired cookie must not
+        // select authentication, and an ordinary session never replaces guest scope.
+        let visitor: Context | undefined;
+        if (audienceMode === "guest") {
+          visitor = await guestIdentity?.authenticate(req, match[1], match[2]);
+        } else if (audienceMode === "company") {
+          const session = await options.auth?.authenticate(req);
+          if (session) visitor = {
+            workspaceId: session.workspaceId,
+            principalId: session.principalId,
+            authorization: options.auth!.requestGuard(req, session),
+          };
+        }
+        return send(200, await audiences.read(match[1], match[2], visitor));
+      }
+      const directoryEvent = path.match(/^\/api\/v1\/directory-events\/([a-zA-Z0-9_-]{1,100})$/);
+      if(directoryEvent){
+        if(!options.identityServices?.directoryEvents) return send(404,{code:'NOT_FOUND'});
+        if(req.method!=='POST')return send(405,{code:'METHOD_NOT_ALLOWED'});
+        if(req.headers.origin||req.headers.cookie||req.headers.authorization)return send(403,{code:'FORBIDDEN'});
+        if(req.headers['content-type']!=='application/json')return send(415,{code:'JSON_REQUIRED'});
+        const result=await options.identityServices.directoryEvents.receive(directoryEvent[1],await readJsonBody(req,32768));
+        return send(result.status==='rejected'?(result.code==='DIRECTORY_EVENT_UNAVAILABLE'?503:409):202,result);
       }
       const inbound = path.match(
         /^\/api\/v1\/inbound-webhooks\/([a-zA-Z0-9_-]{1,100})$/,
@@ -408,6 +501,46 @@ export function createRuntimeHandler(options: {
           req,
           path.startsWith("/api/v1/storage/") ? 5 * 1024 * 1024 : 512000,
         );
+      }
+      if (
+        path === "/api/v1/audiences" ||
+        path.startsWith("/api/v1/audiences/")
+      ) {
+        if (credential || agent || url.search) throw Error("FORBIDDEN");
+        if (path === "/api/v1/audiences") {
+          if (req.method === "GET") return send(200, await audiences.list(ctx));
+          if (req.method === "POST")
+            return send(201, await audiences.create(ctx, body));
+        }
+        const match = path.match(
+          /^\/api\/v1\/audiences\/([a-zA-Z0-9_-]{1,100})(?:\/(disclose|authorize-disclosure|review|publish|revoke|invitation))?$/,
+        );
+        if (match) {
+          if (req.method === "GET" && !match[2])
+            return send(200, await audiences.inspect(ctx, match[1]));
+          if (req.method === "POST") {
+            if (match[2] === "revoke")
+              return send(200, await audiences.revoke(ctx, match[1]));
+            if (match[2] === "invitation")
+              return send(200, await audiences.invitation(ctx, match[1]));
+            const b = z
+              .object({ hash: z.string().regex(/^[a-f0-9]{64}$/) })
+              .strict()
+              .parse(body);
+            if (match[2] === "authorize-disclosure")
+              return send(
+                200,
+                await audiences.authorizeDisclosure(ctx, match[1], b.hash),
+              );
+            if (match[2] === "disclose")
+              return send(200, await audiences.disclose(ctx, match[1], b.hash));
+            if (match[2] === "review")
+              return send(200, await audiences.review(ctx, match[1], b.hash));
+            if (match[2] === "publish")
+              return send(200, await audiences.publish(ctx, match[1], b.hash));
+          }
+        }
+        throw Error("NOT_FOUND");
       }
       const scheduleRoute = path.match(
         /^\/api\/v1\/changesets\/([a-zA-Z0-9_-]{1,100})\/publication-schedules(?:\/(preview))?$/,

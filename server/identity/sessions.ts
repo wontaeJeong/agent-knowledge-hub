@@ -1,3 +1,4 @@
+import { assertDirectoryEventAdmission } from "./directory-event-controls";
 import type { Pool, PoolClient } from "pg";
 import type { Context } from "../service";
 import { acquireSharedMutationGate } from "../operations/gate";
@@ -74,6 +75,7 @@ export async function assertSessionPolicy(
   input: SessionPolicy = defaultSessionPolicy,
 ): Promise<void> {
   const p = policy(input);
+  await assertDirectoryEventAdmission(db, binding.principalId);
   if (!/^[a-f0-9]{64}$/.test(binding.sessionId)) throw Error("UNAUTHENTICATED");
   const result = await db.query(
     `SELECT s.id FROM runtime_sessions s
