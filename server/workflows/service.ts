@@ -2214,6 +2214,8 @@ export class WorkflowService {
           [ctx.workspaceId, sourceId],
         );
         if (!r.rowCount) throw Error("NOT_FOUND");
+        if (r.rows[0].data.gitProvenance)
+          throw Error("SOURCE_SYNC_CORRECTION_REQUIRED");
         return {
           data: r.rows[0].data,
           readers: await readers(db, ctx.workspaceId, "source", sourceId),
@@ -2266,16 +2268,6 @@ export class WorkflowService {
               [ctx.workspaceId, b.id],
             );
           }
-        await db.query(
-          "INSERT INTO workflow_events VALUES($1,$2,$3,'source.correct',$4,$5,now())",
-          [
-            ctx.workspaceId,
-            randomUUID(),
-            ctx.principalId,
-            sourceId,
-            { replacementId: d.id, reason: d.reason },
-          ],
-        );
       },
     );
     return next;

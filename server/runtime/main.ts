@@ -1,4 +1,8 @@
 import { ScheduledPublicationService } from "../jobs/scheduled-publication";
+import {
+  SourceSyncService,
+  sourceSyncConfigurationFromEnvironment,
+} from "../source-sync/service";
 import { QuestionsService } from "../questions/service";
 import { createServer } from "node:http";
 import { Pool } from "pg";
@@ -143,6 +147,11 @@ if (process.argv.includes("--migrate")) {
       ),
     },
   );
+  const sourceSync = new SourceSyncService(
+    pool,
+    sourceSyncConfigurationFromEnvironment(),
+  );
+  await sourceSync.initialize();
   const operationalHost = await createOperationalHost({
     pool,
     authorize: authorizeInTransaction,
@@ -304,6 +313,7 @@ if (process.argv.includes("--migrate")) {
       artifacts,
       collector,
       refinement,
+      sourceSync,
       operations,
       jobs,
       collaboration: collaboration.service,

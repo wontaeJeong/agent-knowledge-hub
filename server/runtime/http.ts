@@ -4,6 +4,8 @@ import {handleSavedViewsRoute,handleStructureRoute,handleLinksRoute} from "../co
 import { HomeService } from "../convenience/home";
 import { handleHomeRoute } from "../convenience/http";
 import { ScheduledPublicationService } from "../jobs/scheduled-publication";
+import { handleSourceSyncRoute } from "../source-sync/http";
+import type { SourceSyncService } from "../source-sync/service";
 import { discoveryReport } from "../discovery";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -101,6 +103,7 @@ export function createRuntimeHandler(options: {
   collector?: UrlCollector;
   artifacts?: import("../storage/trusted-collector").TrustedArtifactCollector;
   refinement?: RefinementService;
+  sourceSync?: SourceSyncService;
   admission?: HttpAdmission;
   operations?: (input: OperationsRouteInput) => Promise<boolean>;
   jobs?: RuntimeJobsBridge;
@@ -688,6 +691,13 @@ export function createRuntimeHandler(options: {
           req,
           res,
         }))
+      )
+        return;
+      if (
+        await handleSourceSyncRoute(
+          { method: req.method ?? "GET", path, body, ctx, send },
+          options.sourceSync,
+        )
       )
         return;
       if (
