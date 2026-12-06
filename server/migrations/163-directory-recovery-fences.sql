@@ -6,11 +6,17 @@ CREATE TABLE identity_recovery_fences (
 );
 -- A later manual disable invalidates an earlier recovery reauthorization.
 CREATE FUNCTION identity_recovery_revoke_override() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+ principal text;
 BEGIN
  IF TG_TABLE_NAME='access_principals' THEN
-  IF OLD.active AND NOT NEW.active THEN UPDATE public.identity_recovery_fences SET reauthorized=false WHERE principal_id=NEW.id; END IF;
- ELSE
-  IF NOT OLD.manual_disabled AND NEW.manual_disabled THEN UPDATE public.identity_recovery_fences SET reauthorized=false WHERE principal_id=NEW.principal_id; END IF;
+  IF OLD.active AND NOT NEW.active THEN principal := NEW.id; END IF;
+ ELSIF TG_TABLE_NAME='identity_event_subjects' THEN
+  IF NOT OLD.manual_disabled AND NEW.manual_disabled THEN principal := NEW.principal_id; END IF;
+ END IF;
+ IF principal IS NOT NULL THEN
+  EXECUTE pg_catalog.format('UPDATE %I.identity_recovery_fences SET reauthorized=false WHERE principal_id=$1', TG_TABLE_SCHEMA)
+  USING principal;
  END IF;
  RETURN NULL;
 END $$;
