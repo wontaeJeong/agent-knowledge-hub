@@ -69,6 +69,7 @@ function privateProjection(table:string):string | undefined {
   return undefined;
 }
 export function unknownPrivateReference(row: {table:string;data:Record<string,unknown>}) {
+  if (row.table === "workflow_shared_rooms") return true;
   if (row.table === "personal_saved_views" || row.table === "refinement_authority_policies")return true;
   if (row.table === "durable_jobs") return row.data.kind !== "retention";
   if (row.table === "durable_job_outbox") return row.data.job_kind !== "retention";
