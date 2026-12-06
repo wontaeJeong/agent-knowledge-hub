@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { localEnvironment, localUrls } from "./local-config.mjs";
 import { resolveJob } from "../../src/operational/jobs-client.ts";
 
 // Only synthetic accounts/data. Never point this test at a real company realm.
-const origin = "http://localhost:28080";
-const issuer = "http://localhost:28081";
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const { app: origin, idp: issuer } = localUrls(localEnvironment(root));
 class Client {
   cookies = new Map();
   csrf = "";
