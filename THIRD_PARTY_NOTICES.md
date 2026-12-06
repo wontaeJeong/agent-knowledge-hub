@@ -5,8 +5,9 @@ Direct package metadata at the packaged lockfile versions. Preserve original not
 | Package | Version | License metadata |
 | --- | --- | --- |
 | @modelcontextprotocol/sdk | 1.32.2 | MIT |
+| @playwright/test | 1.65.2 | Apache-2.0 |
 | zod | 4.6.7 | MIT |
-| dompurify | 3.5.0 | (MPL-2.0 OR Apache-2.0) |
+| dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) |
 | lucide-react | 1.61.0 | ISC |
 | marked | 18.1.2 | MIT |
 | katex | 0.19.1 | MIT |
