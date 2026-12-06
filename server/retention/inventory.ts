@@ -1,6 +1,7 @@
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
+import { directoryEventControlSchemas, assertDirectoryEventControlSchema } from '../identity/directory-event-controls';
 import { sourceSyncSchemas } from "../source-sync/retention";
 import { assertSharedDraftSchema } from "../workflows/realtime/schema";
 import { assertWebhookReceiptColumns, maxWebhookReceipts, webhookReceiptTable } from "../integrations/webhook-lifecycle";
@@ -102,7 +103,9 @@ export async function inventory(
     if (actual.length && JSON.stringify(actual) !== JSON.stringify([...expected].sort()))
       throw Error("RETENTION_GRAPH_UNSUPPORTED");
   }
-  const compatibleControls: Record<string, string[]> = {
+  await assertDirectoryEventControlSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
+  const compatibleControls: Record<string, readonly string[]> = {
+    ...directoryEventControlSchemas,
     workflow_personal_library_state:["workspace_id:text:NO","principal_id:text:NO","revision:bigint:NO"],
     workflow_personal_library_mutations:["workspace_id:text:NO","principal_id:text:NO","mutation_id:text:NO","payload_hash:text:NO","visibility_hash:text:NO","revision:bigint:NO","created_at:timestamp with time zone:NO"],
     collaboration_inbox_state:["workspace_id:text:NO","principal_id:text:NO","next_sequence:bigint:NO","revision:bigint:NO"],
@@ -154,6 +157,7 @@ export async function inventory(
   // Every workspace table must be explicitly classified, including plain
   // text tables: unknown schemas may contain untracked references.
   const controls = new Set(["access_audit","access_batch_authors","access_credentials","access_grants","access_review_rules","access_reviewers","access_shares","access_source_policy","access_spaces","access_triage","audit","content_retention_holds","content_retention_policies","content_retention_receipts","durable_budget_days","durable_budget_limits","feature_policies","legacy_v1_access_grants","legacy_v1_access_invitations","legacy_v1_access_reviewers","legacy_v1_access_spaces","legacy_v1_access_triage","memberships","operations_audit_archives","operations_audit_chain","operations_erased_artifacts","operations_erasure_receipts","operations_legal_holds","operations_policy","operations_recovery_acl","operations_tombstones","resource_readers","resources","runtime_sessions","storage_tickets","usage_events"]);
+  controls.add("identity_event_connections");
   controls.add("legacy_compat_memberships");
   controls.add("storage_collector_connections");
   controls.add("workflow_personal_library_state");
@@ -164,6 +168,7 @@ export async function inventory(
   controls.add("source_sync_retirements");
   const unknown = [...new Set<string>(columns.filter(c => c.column_name === "workspace_id").map(c => c.table_name))].filter(t => !tables.includes(t) && !controls.has(t));
   const globalControls = new Set(["access_group_members","access_groups","access_invitations","access_namespaces","access_principals","access_service_accounts","access_team_members","durable_job_fairness","durable_job_stops","identity_directory_bindings","identity_directory_edges","identity_directory_proofs","identity_events","identity_group_denies","identity_manual_group_members","identity_session_activity","legacy_v1_access_audit","legacy_v1_access_function_definitions","legacy_v1_access_org_members","legacy_v1_access_orgs","legacy_v1_access_principals","legacy_v1_access_team_members","legacy_v1_access_teams","legacy_v1_identity_subjects","model_destinations","oidc_logins","operations_alert_outbox","operations_backups","operations_recovery_releases","runtime_directory_status","schema_migrations","workspaces"]);
+  for(const table of Object.keys(directoryEventControlSchemas))globalControls.add(table);
   globalControls.add("legacy_compat_installation");
   globalControls.add("legacy_compat_manifest_imports");
   globalControls.add("search_index_state");
