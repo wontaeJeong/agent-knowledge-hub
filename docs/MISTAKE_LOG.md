@@ -1,5 +1,9 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - Restore ACL follow-up integration
+
+The initial patch check could not create temporary Git objects under the restricted worktree metadata path. The authorized write was then applied with the appropriate filesystem permission and the documentation conflicts were resolved by preserving both histories. Synthetic integrated legacy and AKH3 restore tests passed for public-schema restrictions but each exposed the same unresolved PUBLIC EXECUTE grant in a private schema. The private-schema fix and exact-head regression are pending.
+
 ### 2026-12-07 — 디렉터리 복구 스키마와 백업 역할 시험
 
 구형 접근 스키마 회귀에서 마이그레이션 163의 철회 트리거가 격리 스키마 대신 `public`의 복구 차단 표를 찾아 실패했다. PostgreSQL이 제공하는 트리거 테이블의 스키마를 식별자로 인용하고, 변경할 주체는 SQL 매개변수로 바인딩한다. 격리 스키마의 승인 플래그가 해당 스키마에서 지워지고, 런타임 역할의 직접 쓰기는 계속 거부됨을 검증했다. 전체 검증 도중 적용 전 SQL을 편집한 뒤 나온 추가 체크섬 오류는 실행 중 소스가 바뀐 결과였으므로 커밋을 고정한 새 실행에서 확인한다.
@@ -16,6 +20,18 @@
 디렉터리 복구를 결합한 합성 PG17 24개 파일 실행에서 261건이 통과하고 Git 원본 복구 시험 1건이 57P01로 실패했다. 종료 중인 시험 연결에서 오류가 났고 같은 파일을 원래 제한으로 단독 재실행하면 16건이 통과했다. 첫 실패와 원인 미확정 상태를 유지하며, 두 결과를 전체 회귀 통과로 바꾸지 않는다.
 
 웹훅 패치를 최신 Git 출처 수정에 적용하기 전 `git apply --check`가 기존 맥락 차이로 실패해 검증된 두 변경을 수동으로 합쳤다. Git 출처 검증 지문을 확인할 때 존재하지 않는 `inputs.sha256` 경로를 읽어 명령이 실패했고, 실제 `SHA256SUMS`에서 두 제품 입력을 확인했다.
+
+### 2026-12-07 - Reapplying role grants left unrelated or delegated function access
+
+The first role-script fix revoked PUBLIC and the two named runtime roles but left a directly granted synthetic third role able to execute both restricted functions. Extending the regression reproduced two failures. A second test granted the app GRANT OPTION and a downstream synthetic grant; the first attempted revoke failed with PostgreSQL dependent-privilege error 2BP01. The script now removes all non-owner direct grants with cascade and restores only the app redaction grant. Both no-acl cases and the app trigger behavior passed afterward.
+
+The initial broad validation also failed server typecheck because two new JavaScript helper imports lacked declarations, and the first K8s test invocation did not match files because its relative paths omitted ./ . A narrow declaration for the new helper, a typed fixture import and corrected paths passed on rerun. These failures did not affect production databases.
+
+### 2026-12-07 - No-ACL restore reopened function execution
+
+Independent review identified that pg_restore --no-owner --no-acl restores default PUBLIC EXECUTE even when migration 163 already records a REVOKE. A synthetic unprivileged role with a separately owned empty schema successfully attached the recovered SECURITY DEFINER trigger; the existing redaction function was also executable. Both recovery and repeated role SQL initially failed the new assertion. Explicit revocation and verification now run in both paths, and the app retains only its intended redaction function grant. A separate synthetic test found createdb initially grants PUBLIC CONNECT/TEMP; official recovery now creates a UUID DB with connections disabled until PUBLIC database grants are revoked. A non-superuser CREATEDB role and an injected revoke failure were tested.
+
+The first isolated CLI test used a macOS symlinked temp path and failed UNSAFE_DIRECTORY; its own fixture was corrected to use realpath and the real CLI then passed on a separate synthetic PostgreSQL cluster. One editing command reported a Python substring error before a subsequent formatter exited successfully; the partial edit was inspected and the fixture rewritten before validation. No production data or other session files were changed.
 
 ### 2026-12-07 - Anonymous restore denial had a confounding blocked publisher
 
@@ -1701,3 +1717,9 @@ PR #114의 첫 K8s 검사에서 272MiB 스트리밍과 독립 재검증을 하�
 - 기존 복구가 더 최근의 서명된 법적 보류를 적용하기 전에 삭제 표식을 별도 트랜잭션으로 재생했다. 격리된 복원본의 원본 또는 문서 버전 본문을 지운 뒤 현재 보류로 거부될 수 있었다.
 - 서명 삭제 표식은 같은 복구 트랜잭션에서 접근 제한만 준비한다. 실제 콘텐츠 삭제는 복원한 원래 계보와 현재 보류를 확인하는 기존 제품 재생 경로에서 처리한다. 이 재생이 실패하면 파기 효과가 모두 롤백된다. 이미 커밋한 격리와 오래된 자격증명 철회는 유지된다.
 - 실제 PostgreSQL 덤프에 나중에 생긴 서명 보류와 삭제 표식을 함께 재생했다. 수정 전에는 복구가 거부된 복원본의 원본 본문이 비어 있었고, 수정 후에는 같은 오류와 함께 원래 본문 전체가 보존됐다. 관련 PostgreSQL 101건과 Bun 표준 검사가 통과했다.
+
+### 2026-12-07 — 보존 복원본의 직접 위임 권한
+
+기존 no-acl 복구 검사는 PUBLIC EXECUTE를 회수했지만 복원 뒤 관리자가 추가한 직접·위임 grant는 refresh와 정책 해제 시 확인하지 않았다. 합성 복원본에서 직접 grant option과 위임 실행 권한을 추가한 뒤 refresh가 성공함을 재현했다. 추가 실행 권한이 있으면 격리를 유지하고 refresh·미리보기·해제를 거부하며, 권한 제거 후 재개하는 회귀를 추가했다. 일반 no-acl 복원 자체가 추가 grant를 만든다는 뜻은 아니다. 권한 검사와 승격 사이에는 특권 접근을 통제해야 한다.
+
+직접 ACL만 검사한 첫 수정은 앱 역할과 함수 소유자의 구성원이 상속 또는 SET ROLE로 실행하는 경로를 놓쳤다. UUID 합성 역할로 실제 함수 진입을 확인하고 구성원 경로를 차단했다. 처음에는 실행권이 없는 앱 역할의 무관한 구성원도 차단했으나, 실패 회귀를 추가한 뒤 해당 역할에 실제 실행권이 있는 경우로 한정했다. 소유권 시험 초안은 기존 함수의 소유권 변경 가능성 때문에 자동 승인 검토에서 거부되어 실행되지 않았다. 별도 UUID 임시 함수를 생성해 검증했다.

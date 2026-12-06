@@ -15,7 +15,7 @@ start_db() {
   return 1
 }
 start_db "$recovery_db"
-docker exec "$recovery_db" psql -U knowledge -c 'CREATE ROLE knowledge_restore LOGIN CREATEDB'
+docker exec "$recovery_db" psql -U knowledge -c "CREATE ROLE knowledge_restore LOGIN CREATEDB PASSWORD 'restore-synthetic'"
 for scenario in fresh legacy; do
   start_db "$source_db"
   port=$(docker port "$source_db" 5432/tcp | cut -d: -f2)
@@ -45,10 +45,16 @@ SQL
   TEST_DATABASE_URL="postgres://knowledge:synthetic-dba-only$clone_target" \
     BACKUP_TEST_URL="postgres://knowledge_backup:backup-synthetic$clone_target" \
     bun scripts/k8s/retained-backup-roles.mjs
-  dbname="restore_$scenario"
-  docker exec "$recovery_db" createdb -U knowledge_restore "$dbname"
+  dbname="akh_ops_restore_$(openssl rand -hex 16)"
+  docker exec "$recovery_db" psql -X -v ON_ERROR_STOP=1 -U knowledge_restore -d postgres -c "CREATE DATABASE \"$dbname\" WITH ALLOW_CONNECTIONS false"
+  docker exec "$recovery_db" psql -X -v ON_ERROR_STOP=1 -U knowledge_restore -d postgres -c "REVOKE ALL ON DATABASE \"$dbname\" FROM PUBLIC"
+  docker exec "$recovery_db" psql -X -v ON_ERROR_STOP=1 -U knowledge_restore -d postgres -c "ALTER DATABASE \"$dbname\" WITH ALLOW_CONNECTIONS true"
   docker exec "$source_db" pg_dump -U knowledge_backup -d knowledge -Fc |
     docker exec -i "$recovery_db" pg_restore -U knowledge_restore --no-owner --no-acl --exit-on-error -d "$dbname"
+  recovery_port=$(docker port "$recovery_db" 5432/tcp | cut -d: -f2)
+  env -u ACCESS_BOOTSTRAP_JSON DATABASE_URL="postgres://knowledge_restore:restore-synthetic@127.0.0.1:$recovery_port/$dbname" bun run migrate:server
+  unsafe=$(docker exec "$recovery_db" psql -X -At -U knowledge_restore -d "$dbname" -c "SELECT count(*) FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.oid IN(to_regprocedure('public.identity_recovery_revoke_override()'),to_regprocedure('public.operations_privileged_product_redaction(text,tid,jsonb)')) AND a.grantee=0 AND a.privilege_type='EXECUTE'")
+  [[ $unsafe == 0 ]]
   count=$(docker exec "$recovery_db" psql -At -U knowledge_restore -d "$dbname" -c 'SELECT count(*) FROM publications')
   [[ $count == 1 ]]
   if [[ $scenario == legacy ]]; then

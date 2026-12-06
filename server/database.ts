@@ -3,6 +3,50 @@ import { readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { acquireSharedMutationGate } from "./operations/gate.ts";
 
+/** Restores with --no-acl recreate SECURITY DEFINER functions with PUBLIC
+ * EXECUTE. Revoke and verify before a recovered database can be promoted. */
+export async function revokePublicRecoveryDefiners(db: Pick<PoolClient, "query">) {
+  for (const signature of [
+    "public.identity_recovery_revoke_override()",
+    "public.operations_privileged_product_redaction(text,tid,jsonb)",
+  ]) {
+    const exists = (await db.query("SELECT to_regprocedure($1) IS NOT NULL AS present", [signature])).rows[0].present;
+    if (!exists) continue;
+    // Both identifiers are fixed above, not caller-controlled SQL.
+    await db.query(`REVOKE ALL ON FUNCTION ${signature} FROM PUBLIC`);
+    const unsafe = await db.query(`SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.oid=to_regprocedure($1) AND a.grantee=0 AND a.privilege_type='EXECUTE'`, [signature]);
+    if (unsafe.rowCount) throw Error("RECOVERY_FUNCTION_ACL_UNSAFE");
+  }
+}
+
+/** Retained restores must not be promoted with additional function executors.
+ * The provisioned app role has only the non-delegable redaction grant. */
+export async function assertRestrictedRecoveryDefinerAcl(db: Pick<PoolClient, "query">) {
+  for (const signature of [
+    "public.identity_recovery_revoke_override()",
+    "public.operations_privileged_product_redaction(text,tid,jsonb)",
+  ]) {
+    const unsafe = await db.query(`SELECT 1 FROM pg_proc p
+      CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+      LEFT JOIN pg_roles r ON r.oid=a.grantee
+      WHERE p.oid=to_regprocedure($1) AND a.privilege_type='EXECUTE'
+        AND a.grantee<>p.proowner
+        AND NOT ($1='public.operations_privileged_product_redaction(text,tid,jsonb)'
+          AND coalesce(r.rolname='knowledge_app',false) AND NOT a.is_grantable)`, [signature]);
+    if (unsafe.rowCount) throw Error("RECOVERY_FUNCTION_ACL_UNSAFE");
+    // Any member can inherit or SET ROLE into a privileged function owner or
+    // the app executor. A single direct edge also catches longer role chains.
+    const members = await db.query(`SELECT 1 FROM pg_proc p
+      JOIN pg_auth_members m ON m.roleid=p.proowner OR (
+        $1='public.operations_privileged_product_redaction(text,tid,jsonb)' AND
+        m.roleid=(SELECT oid FROM pg_roles WHERE rolname='knowledge_app') AND
+        EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+          WHERE a.grantee=m.roleid AND a.privilege_type='EXECUTE'))
+      WHERE p.oid=to_regprocedure($1) LIMIT 1`, [signature]);
+    if (members.rowCount) throw Error("RECOVERY_FUNCTION_ACL_UNSAFE");
+  }
+}
+
 const migrationDirectory = new URL("./migrations/", import.meta.url);
 async function migrationManifest() {
   const names = (await readdir(migrationDirectory)).filter(name => /^\d+-.*\.sql$/.test(name));
@@ -88,6 +132,8 @@ export async function migrate(pool: Pool): Promise<void> {
         ]);
       }
     }
+    // Re-run even when all migration checksums were already present.
+    await revokePublicRecoveryDefiners(db);
     const { rows } = await db.query("SELECT current_user AS role");
     if (rows[0].role === "knowledge_migrator") {
       const grants = await readFile(new URL("./runtime/database-roles.sql", import.meta.url), "utf8");

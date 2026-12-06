@@ -1,6 +1,6 @@
 import { recoverySigningKeyId, recoveryLedgerBinding, parseRecoveryLedgerBinding } from "./recovery-signing";
 import { assertDirectoryEventControlSchema } from "../identity/directory-event-controls";
-import { migrate, assertSchemaCurrent } from "../database";
+import { migrate, assertSchemaCurrent, revokePublicRecoveryDefiners, assertRestrictedRecoveryDefinerAcl } from "../database";
 import {
   attachmentLineageKey, assertRecoveryHoldContinuity, classHoldMirrorIds, hasMismatchedClassHoldTarget, signedLegalHoldAuthority,
   initializeRecoveryClassObservations, retainArchivedClassMirrors, reconcileRecoveryClassHold, type RecoveryHold,
@@ -185,9 +185,22 @@ export async function secureRestoredDatabase(
   await pool.query(
     "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) SELECT id,'restore-quarantine','source','__all__','[]','[]',false,'recovery-verifier' FROM workspaces ON CONFLICT DO NOTHING",
   );
+  // Revoke dump-restored PUBLIC execution immediately after the committed
+  // barrier, including on refresh; migration 163 may already be recorded.
+  const acl = await pool.connect();
+  try {
+    await acl.query("BEGIN");
+    await revokePublicRecoveryDefiners(acl);
+    await acl.query("COMMIT");
+  } catch (e) {
+    await acl.query("ROLLBACK");
+    throw e;
+  } finally { acl.release(); }
+  await assertRestrictedRecoveryDefinerAcl(pool);
   // Restore verification owns this newly named database. Migrate only after
   // the committed startup barrier, before any new-column read or ledger replay.
   if (!refreshExisting) await migrate(pool);
+  await assertRestrictedRecoveryDefinerAcl(pool);
   await assertSchemaCurrent(pool);
   // A backup may contain a previous restore's binding. It is NOT proof for this restore attempt.
   if (refreshExisting)

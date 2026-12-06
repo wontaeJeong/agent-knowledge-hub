@@ -56,6 +56,7 @@ test("a simulated pre-directory backup migrates under quarantine using a current
         "-U",
         "knowledge",
         "--no-owner",
+        "--no-acl",
         "--exit-on-error",
         "-d",
         database,
@@ -82,6 +83,10 @@ test("a simulated pre-directory backup migrates under quarantine using a current
       (await restored.query("SELECT count(*) FROM identity_recovery_fences"))
         .rows[0].count,
     ).toBe("0");
+    const publicFunctions = await restored.query(
+      `SELECT p.proname FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.oid IN(to_regprocedure('public.identity_recovery_revoke_override()'),to_regprocedure('public.operations_privileged_product_redaction(text,tid,jsonb)')) AND a.grantee=0 AND a.privilege_type='EXECUTE'`,
+    );
+    expect(publicFunctions.rowCount).toBe(0);
     await expect(assertOperationalStartup(restored)).rejects.toThrow(
       "QUARANTINED",
     );

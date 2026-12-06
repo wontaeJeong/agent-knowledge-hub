@@ -1,3 +1,4 @@
+import { assertRestrictedRecoveryDefinerAcl } from "../database";
 import { recoverySigningKeyId, parseRecoveryLedgerBinding } from "./recovery-signing";
 import { checkBoundContent, RESTORE_FILES_GATE } from "./recovery-files";
 import { assertDirectoryEventAdmission, retireDirectoryEventAuthority } from "../identity/directory-event-controls";
@@ -285,6 +286,7 @@ export async function revokeHistoricalAuthority(db: PoolClient) {
     );
 }
 async function boundIdentity(db: PoolClient): Promise<RestoreIdentity> {
+  await assertRestrictedRecoveryDefinerAcl(db);
   const target = (
     await db.query(
       'SELECT current_database() AS database,(SELECT system_identifier::text FROM pg_control_system()) AS "systemIdentifier"',

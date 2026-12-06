@@ -9,6 +9,18 @@ LIF-005·LIF-006·VER-012·CORE-009. 정규 등록 영수증과 현재 읽을 �
 
 디렉터리 복구 변경과 합친 사본의 기존 PG17 24파일은 261건 통과·1건 실패였고, 실패 파일은 같은 제한으로 단독 재실행해 16건 통과했다. 원인은 미확정이다. 합성 시험에서는 정상 게스트 초안과 공동 방이 무관한 첨부 정리·서명 복구를 차단함을 확인했다. 게스트 초안 수정, 공동 방 수정 및 Git 폐기 원장 불일치 검증은 완료 전이다. 디렉터리 관리 주체의 안전한 스트림 재수립과 실제 IdP·운영 인수도 별도다. 지식 및 에이전트 성능 효과는 평가 계약의 대조 실험 전까지 목표다.
 
+## 2026-12-07 - Restricted function role memberships
+
+The recovery ACL guard also rejects any membership in a restricted function owner or the app role while the latter has redaction EXECUTE, including SET ROLE and multi-hop paths. It conservatively rejects even memberships without usable inheritance or SET options. UUID-only synthetic roles exercised direct execution, multi-hop, SET-only membership and a disposable synthetic owner function; the standard app role name was substituted in queries and actual deployment roles were not touched. Restrict privileged ownership and role grants throughout promotion; this remains a point-in-time check.
+
+## 2026-12-07 - Retained restore direct ACL and archive formats
+
+ACL-007, ACL-013, SEC-009, LIF-006. Retained restore refresh, current-policy preview and release now fail closed for extra non-owner SECURITY DEFINER EXECUTE grants, including delegated grants; only the provisioned non-delegable app redaction grant is accepted. A synthetic modified retained database exercises rejection, quarantine, explicit grant removal and successful release. The check cannot prevent a privileged owner changing grants after it runs: isolate the database and control privileged access through promotion. Official CLI tests separately restored legacy and AKH3 archives across two synthetic PG17 clusters. Actual IdP, deployment roles and production data remain unverified. The schema-aware 163 follow-up is present from main. Integrated two-cluster tests passed for the public schema but exposed PUBLIC EXECUTE in a private schema in both archive formats; that issue remains under correction.
+
+## 2026-12-07 - No-ACL restore and SECURITY DEFINER permissions
+
+A synthetic no-owner/no-acl PostgreSQL restore reset PUBLIC EXECUTE on both the recovery-fence trigger function and the older privileged redaction function. Recovery now revokes and verifies those function ACLs immediately after the committed quarantine barrier, including refresh and already-applied migrations. Migration and the site role SQL also reapply the revocations; the role SQL removes all other non-owner direct and delegated grants, then explicitly grants only app redaction. App/backup cannot execute the recovery trigger. Official verify-restore creates its UUID database with connections disabled, revokes PUBLIC database privileges, then enables connections. Synthetic PG17 tests cover attacker-owned schema trigger attachment, app/backup privilege reapplication, non-superuser CREATEDB, failure while revoking, an older schema dump, and the actual isolated verify-restore CLI on a separate synthetic cluster. Real deployment roles and data are not verified.
+
 ## 2026-12-07 - Independent anonymous publication restore test
 
 A separate synthetic test publishes an anonymous projection, revokes it in the source, restores an earlier dump and applies the signed current policy. The publisher remains independently admissible and an Owner, the old projection still has its published snapshot, and anonymous read is rejected with STALE_VERSION because its current policy binding changed. This establishes a different denial path from the integrated test's blocked publisher. Guest sessions and invitation values in that integrated test are inserted as synthetic SQL fixtures; actual guest enrollment, real provider state and production data were not tested.

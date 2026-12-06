@@ -21,6 +21,7 @@ import {
 } from "./operations-stream.mjs";
 import { bindExtractedContent, rejectHeldArchiveExclusions } from "../../server/operations/recovery-files.ts";
 import { requireRestoredBlobReferences } from "./operations-storage-graph.mjs";
+import { createPrivateRestoreDatabase } from "./restore-database-isolation.mjs";
 const [file] = process.argv.slice(2);
 const env = process.env;
 if (
@@ -96,8 +97,14 @@ try {
     if (!/^\d+$/.test(manifest.metadata?.systemIdentifier) || manifest.metadata.systemIdentifier === restoredSystem)
       throw Error("SEPARATE_RESTORE_CLUSTER_REQUIRED");
   }
-  run(["createdb", "-U", role, database]);
-  created = true;
+  // A newly created PostgreSQL DB grants PUBLIC CONNECT/TEMP by default.
+  // Disable connections from creation until those grants have been removed.
+  const adminPool = new pg.Pool({connectionString:url.href,connectionTimeoutMillis:5000});
+  try {
+    const actualRole = (await adminPool.query("SELECT current_user AS role")).rows[0].role;
+    if (actualRole !== role) throw Error("RESTORE_ROLE_MISMATCH");
+    await createPrivateRestoreDatabase(adminPool,database,()=>{created=true;});
+  } finally { await adminPool.end(); }
   const restoreArgs = [
     "pg_restore",
     "-U",
