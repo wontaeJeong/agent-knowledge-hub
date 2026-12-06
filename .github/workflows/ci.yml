@@ -34,6 +34,12 @@ jobs:
         if: runner.os == 'Linux'
         run: bun audit --production --audit-level=moderate
       - run: bun run check
+      - name: Install the locked Playwright Chromium
+        if: runner.os == 'Linux'
+        run: bunx --bun --no-install playwright install --with-deps chromium
+      - name: Run the desktop and mobile browser smoke
+        if: runner.os == 'Linux'
+        run: bun run test:browser
       - name: Start a native PostgreSQL instance for host imports
         if: runner.os == 'macOS' || runner.os == 'Windows'
         uses: ikalnytskyi/action-setup-postgres@325155bfd7807b2a21ac9c2c7bb9b9a6eacc44df # v9
@@ -121,7 +127,8 @@ jobs:
         run: bash scripts/k8s/database-roles-smoke.sh
       - name: Rehearse encrypted restore on two isolated PostgreSQL clusters
         run: |
-          export PATH="$(pg_config --bindir):$PATH"
+          pg_bin_dir=$(pg_config --bindir)
+          export PATH="$pg_bin_dir:$PATH"
           bash scripts/k8s/rehearse-release-restore.sh
       - name: Build reviewed synthetic STG/PROD overlays (never apply to cluster)
         run: |

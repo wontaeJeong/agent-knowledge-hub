@@ -23,19 +23,22 @@ colima start --profile knowledge-hub-dev --cpu 2 --memory 4 --disk 20 --activate
 export DOCKER_CONTEXT=colima-knowledge-hub-dev
 ```
 
-전용 cluster 이름은 `knowledge-hub-dev`, kubectl context는 `kind-knowledge-hub-dev`다. 스크립트의 kubectl 작업은 context/namespace를 명시한다. kind 자체는 생성 시 기본 kubecontext를 바꿀 수 있으므로 필요하면 기존 context로 복귀한다.
+기본 체크아웃의 cluster 이름은 `knowledge-hub-dev`, kubectl context는 `kind-knowledge-hub-dev`다. Git 연결 워크트리에서는 절대 경로에서 만든 고유 이름, 앱 이미지 태그, `.local-kind/kubeconfig` 및 Docker가 할당한 loopback 포트 두 개를 쓴다. 이 kubeconfig는 기본 kubectl context를 바꾸지 않는다. 각 kind 인스턴스에 충분한 Docker 메모리를 확보한다.
 
 ```sh
 bun install --frozen-lockfile
 bun scripts/k8s/local.mjs up
 bun scripts/k8s/local.mjs status
 bun scripts/k8s/local.mjs logs
-bun scripts/k8s/e2e.mjs --output /tmp/knowledge-hub-kind-e2e.json
+bun scripts/k8s/local.mjs urls
+bun scripts/k8s/e2e.mjs
 ```
+
+연결 워크트리의 폐기 가능한 환경을 정리할 때는 `urls`에서 이름을 확인한 뒤 같은 Docker context에서 `kind delete cluster --name <cluster> --kubeconfig .local-kind/kubeconfig`를 실행한다. 해당 클러스터의 로컬 DB와 파일도 함께 제거된다.
 
 합성 E2E는 세 역할의 Keycloak 로그인으로 읽기·거절과 지식 순환을 검사한다. 편입·질문·점검 요청마다 멱등 키로 지속 작업을 접수하고, 같은 사용자의 작업이 성공해 반환한 결과를 검증한다. 출력 파일에는 완료한 단계와 실패 위치가 기록된다. 운영 SSO와 실제 모델 검증에는 각각 사이트 계정과 승인된 모델 설정이 필요하다.
 
-앱 `http://localhost:28080`, IdP `http://localhost:28081`을 사용한다. 다른 프로젝트가 쓰던18080은 점유하지 않는다. 로컬 합성 계정은 `reviewer`, `writer`, `reader`이고 비밀번호는 모두 `local-test-only`다. `disabled`는 로그인 거부 사례다. 이 계정·HTTP·Keycloak `start-dev`는 **로컬 overlay에만** 존재한다. 운영에 복사하지 않는다.
+기본 체크아웃은 앱 `http://localhost:28080`, IdP `http://localhost:28081`을 사용한다. 워크트리는 `local.mjs urls`의 주소를 사용한다. 같은 브라우저에서 여러 kind 환경에 동시에 로그인할 때는 localhost 쿠키가 포트 간 공유되므로 별도 브라우저 프로필을 사용한다. 합성 E2E는 실행별 쿠키를 메모리에 보관한다. 로컬 합성 계정은 `reviewer`, `writer`, `reader`이고 비밀번호는 모두 `local-test-only`다. `disabled`는 로그인 거부 사례다. 이 계정·HTTP·Keycloak `start-dev`는 **로컬 overlay에만** 존재한다. 운영에 복사하지 않는다.
 
 기본 모델은 미연결이다. 서버 설정 파일에서 필요한 세 값만 읽어 Kubernetes Secret에 넣을 수 있다. 파일을 shell로 실행하거나 전체 환경을 복사하지 않는다.
 
