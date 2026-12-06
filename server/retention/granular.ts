@@ -69,7 +69,7 @@ function targetRow(r: ProductRow, s: Selection) {
 }
 /** Bodies remain inside PostgreSQL. IDs in private bodies are conservatively treated as references. */
 async function hasPrivateMention(
-  db: PoolClient, rows: ProductRow[], tokens: string[], excluded: Set<ProductRow>,
+  db: PoolClient, rows: ProductRow[], tokens: string[], excluded: Set<ProductRow>, gitSources: string[],
 ) {
   const locatorsByTable = new Map<string, string[]>();
   for (const row of rows) {
@@ -79,11 +79,14 @@ async function hasPrivateMention(
     else locatorsByTable.set(row.table, [row.locator]);
   }
   for (const [table, locators] of locatorsByTable) {
+    const content = table === "sources"
+      ? "CASE WHEN t.id=ANY($3::text[]) THEN jsonb_set(to_jsonb(t),'{data}',t.data - ARRAY['gitProvenance','title']) ELSE to_jsonb(t) END"
+      : "to_jsonb(t)";
     const found = await db.query(
       `SELECT 1 FROM "${table}" t WHERE t.ctid::text=ANY($1::text[])
-       AND EXISTS(SELECT 1 FROM unnest($2::text[]) token WHERE position(token in to_jsonb(t)::text)>0)
+       AND EXISTS(SELECT 1 FROM unnest($2::text[]) token WHERE position(token in (${content})::text)>0)
        LIMIT 1`,
-      [locators, tokens],
+      table === "sources" ? [locators, tokens, gitSources] : [locators, tokens],
     );
     if (found.rowCount) return true;
   }
@@ -315,15 +318,20 @@ const ambiguousDestination = String.raw`[\\]|&(#[xX]?[[:xdigit:]]|[A-Za-z][A-Za-
 /** Inspect current-readable canonical values inside PostgreSQL once per set of
  * slots. Include historical versions. Private content and arbitrary map keys
  * never leave the database; only requested slot IDs may be returned. */
-async function canonicalSlotBlockers(db: PoolClient, workspaceId: string, readable: Set<ProductRow>, slotIds: string[]) {
+async function canonicalSlotBlockers(db: PoolClient, workspaceId: string, readable: Set<ProductRow>, slotIds: string[], gitSources: string[]) {
   const blocked = new Set<string>();
   if (!slotIds.length) return blocked;
   for (const [table, shape] of Object.entries(slotContentShapes)) {
     const locators = [...readable].filter(r => r.table === table).map(r => r.locator);
     if (!locators.length) continue;
+    const content = table === "sources"
+      ? "CASE WHEN t.id=ANY($8::text[]) THEN t.data - ARRAY['gitProvenance','title'] ELSE t.data END"
+      : "t.data";
+    const parameters = [workspaceId,locators,JSON.stringify(shape),slotIds,ambiguousDestination,markdownDestination,automaticUrl];
+    if (table === "sources") parameters.push(gitSources);
     const found = await db.query<{ slot: string }>(`
       WITH RECURSIVE nodes(path, value) AS (
-        SELECT ''::text, t.data FROM "${table}" t WHERE t.workspace_id=$1 AND t.ctid::text=ANY($2::text[])
+        SELECT ''::text, ${content} FROM "${table}" t WHERE t.workspace_id=$1 AND t.ctid::text=ANY($2::text[])
         UNION ALL
         SELECT child.path, child.value FROM nodes n CROSS JOIN LATERAL (
           SELECT concat_ws('.',nullif(n.path,''),e.key), e.value FROM jsonb_each(
@@ -370,7 +378,7 @@ async function canonicalSlotBlockers(db: PoolClient, workspaceId: string, readab
       SELECT slot FROM unnest($4::text[]) slot WHERE EXISTS(SELECT 1 FROM opaque)
         OR EXISTS(SELECT 1 FROM paths WHERE path ~ $5)
         OR EXISTS(SELECT 1 FROM strings WHERE text ~ ('(^|[^A-Za-z0-9_-])_{0,3}' || slot || '_{0,3}([^A-Za-z0-9_-]|$)'))`,
-      [workspaceId,locators,JSON.stringify(shape),slotIds,ambiguousDestination,markdownDestination,automaticUrl],
+      parameters,
     );
     for (const {slot} of found.rows) blocked.add(slot);
   }
@@ -409,6 +417,183 @@ async function registeredSourceReceipts(
   );
   return new Map(result.rows.map(r => [r.locator, r.source_id]));
 }
+// Sync rows contain typed Git identity and ACL evidence. They are not document
+// text. Only classify a file after its mapping and its actual readable source
+// agree in this graph snapshot. Unclassified rows remain anonymous blockers.
+const gitOid = z.string().regex(/^[a-f0-9]{40}$/);
+const gitSourceId = z.string().regex(/^git-[a-f0-9]{64}$/);
+const gitCheckpoint = z
+  .object({
+    connectionId: id,
+    commit: gitOid,
+    syncedAt: z.iso.datetime().optional(),
+    retiredPathsSkipped: z.number().int().nonnegative(),
+    activePaths: z.number().int().nonnegative(),
+    observedPaths: z.number().int().nonnegative(),
+    status: z.enum(["review-required", "unchanged"]),
+    created: z.array(gitSourceId),
+    withdrawn: z.array(gitSourceId),
+    restricted: z.array(gitSourceId),
+    published: z.literal(false),
+    reviewState: z.enum([
+      "human-ingest-and-review-required",
+      "withdrawn-context-requires-human-review",
+      "unchanged",
+    ]),
+  })
+  .strict();
+const gitMapping = z
+  .object({
+    currentSourceId: gitSourceId,
+    sourceIds: z.array(gitSourceId).length(1),
+    sha256: hash,
+    ceiling: z.array(id).min(1).max(100),
+    withdrawn: z.literal(false),
+  })
+  .strict();
+async function verifiedGitRows(
+  db: PoolClient,
+  ctx: Context,
+  rows: ProductRow[],
+  readable: Set<ProductRow>,
+  recovery: boolean,
+) {
+  const claimed = new Set(
+    (
+      await db.query<{ id: string }>(
+        `
+    SELECT id FROM sources WHERE workspace_id=$1 AND (data ? 'gitProvenance'
+      OR (data->>'tool'='git' AND id ~ '^git-[a-f0-9]{64}$'))`,
+        [ctx.workspaceId],
+      )
+    ).rows.map((r) => r.id),
+  );
+  const metadata = new Set<ProductRow>(),
+    sources = new Set<string>();
+  const checkpointSources = new Map<ProductRow, string[]>();
+  const connections = new Map<string, ProductRow>();
+  const readableSources = new Set(
+    [...readable].filter((r) => r.table === "sources").map((r) => r.data.id),
+  );
+  for (const row of rows) {
+    if (row.table !== "source_sync_connections") continue;
+    const c = row.data;
+    if (
+      !id.safeParse(c.id).success ||
+      !hash.safeParse(c.configuration_hash).success ||
+      !hash.safeParse(c.repository_hash).success
+    )
+      continue;
+    if (c.commit_id === null && JSON.stringify(c.data) === "{}") {
+      metadata.add(row);
+      continue;
+    }
+    const checkpoint = gitCheckpoint.safeParse(c.data);
+    if (
+      !checkpoint.success ||
+      checkpoint.data.commit !== c.commit_id ||
+      checkpoint.data.connectionId !== c.id ||
+      (!recovery && !checkpoint.data.syncedAt)
+    )
+      continue;
+    connections.set(String(c.id), row);
+    checkpointSources.set(row, [
+      ...checkpoint.data.created,
+      ...checkpoint.data.withdrawn,
+      ...checkpoint.data.restricted,
+    ]);
+  }
+  const files = new Map<string, ProductRow>();
+  const duplicates = new Set<string>();
+  for (const row of rows) {
+    if (row.table !== "source_sync_files") continue;
+    const file = row.data,
+      connection = connections.get(String(file.connection_id));
+    const parsed = gitMapping.safeParse(file.data);
+    if (
+      !connection ||
+      !parsed.success ||
+      file.repository_hash !== connection.data.repository_hash
+    )
+      continue;
+    const m = parsed.data;
+    if (
+      m.sourceIds[0] !== m.currentSourceId ||
+      !readableSources.has(m.currentSourceId) ||
+      (!recovery && !m.ceiling.includes(ctx.principalId))
+    )
+      continue;
+    if (files.has(m.currentSourceId)) duplicates.add(m.currentSourceId);
+    files.set(m.currentSourceId, row);
+  }
+  for (const duplicate of duplicates) files.delete(duplicate);
+
+  // Verify deterministic identities against the original UTF-8 bytes. All
+  // paths, body text and private provenance stay in PostgreSQL. Current HEAD
+  // can advance while an unchanged file retains its original commit and ID.
+  const matched = files.size
+    ? await db.query<{ id: string }>(
+        `
+    SELECT s.id FROM sources s CROSS JOIN LATERAL (SELECT s.data->'gitProvenance' AS p) g
+    JOIN source_sync_files f ON f.workspace_id=s.workspace_id AND f.connection_id=p->>'connectionId'
+      AND f.data->>'currentSourceId'=s.id
+    JOIN source_sync_connections c ON c.workspace_id=f.workspace_id AND c.id=f.connection_id
+    WHERE s.workspace_id=$1 AND s.id=ANY($2::text[])
+      AND s.data->>'id'=s.id AND s.data->>'tool'='git' AND s.data->'title'=p->'path'
+      AND (s.data - ARRAY['id','title','content','tool','project','scope','verification','createdAt','processed','targetPageId','gitProvenance'])='{}'::jsonb
+      AND jsonb_typeof(s.data->'project')='string' AND s.data->>'scope' IN ('private','team')
+      AND jsonb_typeof(s.data->'verification')='string' AND jsonb_typeof(s.data->'createdAt')='string'
+      AND jsonb_typeof(s.data->'processed')='boolean' AND s.data->>'targetPageId' ~ '^[a-zA-Z0-9_-]{1,100}$'
+      AND jsonb_typeof(s.data->'content')='string'
+      AND p=jsonb_build_object('connectionId',c.id,'repositoryHash',c.repository_hash,
+        'configurationHash',c.configuration_hash,'pathHash',f.external_path_hash,
+        'commit',p->>'commit','ref',p->>'ref','path',p->>'path','blob',p->>'blob',
+        'sha256',f.data->>'sha256','freshnessMaxAgeMs',p->'freshnessMaxAgeMs')
+      AND p->>'commit' ~ '^[a-f0-9]{40}$' AND p->>'blob' ~ '^[a-f0-9]{40}$'
+      AND p->>'ref' ~ '^refs/heads/[a-zA-Z0-9_/-]+$' AND length(p->>'path') BETWEEN 1 AND 300 AND p->>'path' ~ '^[a-zA-Z0-9_./-]+$'
+      AND NOT (regexp_split_to_array(lower(p->>'path'),'/') && ARRAY['','.','..','.git'])
+      AND jsonb_typeof(p->'freshnessMaxAgeMs')='number'
+      AND (p->'freshnessMaxAgeMs') BETWEEN '60000'::jsonb AND '3600000'::jsonb
+      AND (p->>'freshnessMaxAgeMs') ~ '^[0-9]+$'
+      AND f.data->>'sha256'=encode(sha256(convert_to(s.data->>'content','UTF8')),'hex')
+      AND f.external_path_hash=encode(sha256(convert_to(p->>'path','UTF8')),'hex')
+      AND f.path_hash=encode(sha256(convert_to(c.id,'UTF8') || decode('00','hex')
+        || convert_to(p->>'path','UTF8')),'hex')
+      AND s.id='git-'||encode(sha256(convert_to(c.id,'UTF8') || decode('00','hex')
+        || convert_to(p->>'path','UTF8') || decode('00','hex') || convert_to(p->>'commit','UTF8')
+        || decode('00','hex') || convert_to(f.data->>'sha256','UTF8')),'hex')
+      AND NOT EXISTS (SELECT 1 FROM source_sync_retirements r WHERE r.workspace_id=s.workspace_id
+        AND r.repository_hash=f.repository_hash AND (r.kind='connection' OR r.path_hash=f.external_path_hash))
+      AND NOT EXISTS (SELECT 1 FROM workflow_source_state x WHERE x.workspace_id=s.workspace_id
+        AND x.source_id=s.id AND x.state<>'active')`,
+        [ctx.workspaceId, [...files.keys()]],
+      )
+    : { rows: [] };
+  for (const { id } of matched.rows) {
+    metadata.add(files.get(id)!);
+    sources.add(id);
+  }
+  for (const [checkpoint, ids] of checkpointSources) {
+    if (
+      ids.every(
+        (id) =>
+          sources.has(id) &&
+          files.get(id)?.data.connection_id === checkpoint.data.id,
+      )
+    )
+      metadata.add(checkpoint);
+  }
+  const unknown = new Set(
+    rows.filter(
+      (row) =>
+        row.table === "sources" &&
+        claimed.has(String(row.data.id)) &&
+        !sources.has(String(row.data.id)),
+    ),
+  );
+  return { metadata, sources, unknown };
+}
+
 async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
   const rows = (await inventory(db, ctx.workspaceId)).filter(
       (r) => r.table !== "content_retention_plans",
@@ -444,8 +629,30 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
       ctx.workspaceId,
     ])
   ).rows;
+  // Current source authorization casts this field to timestamptz. Validate
+  // both the connector format and the database input domain without casting.
+  // For example, ISO 8601 permits a year zero, but timestamptz does not.
+  let hasGitTimestamp = false;
+  for (const row of rows) {
+    if (row.table !== "source_sync_connections") continue;
+    const checkpoint = row.data.data;
+    if (checkpoint && typeof checkpoint === "object" && "syncedAt" in checkpoint) {
+      hasGitTimestamp = true;
+      if (!z.iso.datetime().safeParse(checkpoint.syncedAt).success)
+        throw Error("RETENTION_GRAPH_UNSUPPORTED");
+    }
+  }
+  if (hasGitTimestamp) {
+    const invalid = await db.query(
+      `SELECT 1 FROM source_sync_connections WHERE workspace_id=$1 AND data ? 'syncedAt'
+       AND NOT pg_catalog.pg_input_is_valid(data->>'syncedAt','timestamp with time zone') LIMIT 1`,
+      [ctx.workspaceId],
+    );
+    if (invalid.rowCount) throw Error("RETENTION_GRAPH_UNSUPPORTED");
+  }
   const canonical = canonicalGraph(rows);
   const readableCanonical = await readableCanonicalRows(db, ctx, rows, canonical, recovery);
+  const git = await verifiedGitRows(db, ctx, rows, readableCanonical, recovery);
   const sourceByReceipt = rows.some(r => r.table === "agent_requests")
     ? await registeredSourceReceipts(db, ctx.workspaceId, readableCanonical)
     : new Map<string, string>();
@@ -462,6 +669,7 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     if (origin) registrations.set(row, origin);
   }
   return {
+    gitMetadata: git.metadata, gitSources: [...git.sources], unknownGitSources: git.unknown,
     slotCache: new Map<string, boolean>(),
     rows,
     storage,
@@ -499,13 +707,13 @@ export async function previewPruning(
     readableAnswers,
     readableCanonical,
     registrations,
-    slotCache,
+    slotCache, gitMetadata, gitSources, unknownGitSources,
     canonical,
   } = graph ?? (await pruningGraph(db, ctx, recovery));
   const slotIds = [...new Set(d.selection.flatMap(s => s.kind === "attachment-version" ? [s.slotId] : []))];
   const missingSlots = slotIds.filter(slotId => !slotCache.has(slotId));
   if (missingSlots.length) {
-    const blockers = await canonicalSlotBlockers(db, ctx.workspaceId, readableCanonical, missingSlots);
+    const blockers = await canonicalSlotBlockers(db, ctx.workspaceId, readableCanonical, missingSlots, gitSources);
     for (const slotId of missingSlots) slotCache.set(slotId, blockers.has(slotId));
   }
   const chosen = rows.filter((r) => d.selection.some((s) => targetRow(r, s)));
@@ -652,7 +860,7 @@ export async function previewPruning(
       reasons.push("UNKNOWN_REFERENCE");
     }
     const selectedLineage = new Set(lineage.map((r) => `${r.kind}:${r.id}`));
-    const excludedRows = new Set(excluded);
+    const excludedRows = new Set([...excluded, ...gitMetadata]);
     if (s.kind === "attachment-version" && complete) {
       // Leave the source and its history in the ordinary reference scan. Only
       // its strictly typed retry receipt can be independent of this attachment.
@@ -663,6 +871,8 @@ export async function previewPruning(
     }
     const unknown = rows.filter((r) => {
       if (excludedRows.has(r)) return false;
+      if (unknownGitSources.has(r)) return true;
+      if (r.table === "source_sync_files" || r.table === "source_sync_connections") return true;
       if (readableCanonical.has(r)) return false;
       if (
         r.table === "runtime_answers" &&
@@ -680,7 +890,7 @@ export async function previewPruning(
     // Classify before any body-sensitive decision. No need to inspect unknown
     // bodies: their presence always yields the same bounded blocker category.
     if (unknown.length || (s.kind === "attachment-version" && slotCache.get(s.slotId)) ||
-        await hasPrivateMention(db, rows, tokens, excludedRows))
+        await hasPrivateMention(db, rows, tokens, excludedRows, gitSources))
       reasons.push("UNKNOWN_REFERENCE");
     if (
       holds.some(

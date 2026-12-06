@@ -2399,3 +2399,292 @@ test("the recovery inventory checks active reserved hold subjects independently 
     db.release();
   }
 });
+
+async function syncGitForRetention(content: string) {
+  const { SourceSyncService } = await import("../source-sync/service");
+  const { execFileSync } = await import("node:child_process");
+  const { mkdir } = await import("node:fs/promises");
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), "akh-granular-git-")),
+  );
+  try {
+    const git = (...args: string[]) =>
+      execFileSync("/usr/bin/git", ["-C", root, ...args], { stdio: "pipe" });
+    git("init", "-b", "main");
+    git("config", "user.name", "Synthetic");
+    git("config", "user.email", "tester@example.invalid");
+    await mkdir(join(root, "docs"));
+    // This metadata contains the selected blob ID. It is a Git path, not a body reference.
+    await writeFile(join(root, "docs/old-file.md"), content);
+    await writeFile(
+      join(root, "acl.json"),
+      JSON.stringify({ "docs/old-file.md": ["staff"] }),
+    );
+    git("add", "-A");
+    git("commit", "-m", "synthetic");
+    await f.pool.query(
+      "UPDATE access_principals SET issuer='https://synthetic.invalid',subject=id WHERE id='reviewer'",
+    );
+    const sync = new SourceSyncService(f.pool, [
+      {
+        id: "approved",
+        workspaceId: f.workspaceId,
+        principalId: "reviewer",
+        issuer: "https://synthetic.invalid",
+        subject: "reviewer",
+        root,
+        ref: "refs/heads/main",
+        paths: ["docs/"],
+        aclPath: "acl.json",
+        groups: { staff: ["fixture-owner", "editor", "reviewer", "reader"] },
+        scope: "team",
+        project: "synthetic",
+        targetPageId: "topic",
+      },
+    ]);
+    await sync.initialize();
+    const receipt = await sync.sync(
+      {
+        ...f.ctx,
+        authorization: {
+          verifiedIssuer: "https://synthetic.invalid",
+          revalidate: async () => {},
+          assertSession: async () => {},
+        },
+      },
+      "approved",
+    );
+    expect(receipt.created).toHaveLength(1);
+    return receipt.created[0];
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("normal Git source and checkpoint keep independent attachment eligible after fresh review", async () => {
+  const { selection } = await independentAttachment();
+  const old = await plan(selection);
+  await syncGitForRetention("Unrelated synthetic body");
+  const current = await service.previewPruning(actor(), { selection });
+  expect(current.records[0].reasons).toEqual([]);
+  expect(current.hash).not.toBe(old.previewHash);
+  await expect(
+    service.executePruning(actor(), {
+      planId: old.id,
+      previewHash: old.previewHash,
+    }),
+  ).rejects.toThrow("RETENTION_PREVIEW_STALE");
+  const approved = await plan(selection);
+  expect(
+    await service.executePruning(actor(), {
+      planId: approved.id,
+      previewHash: approved.previewHash,
+    }),
+  ).toMatchObject({ deleted: 1, physicalPurgePending: 1 });
+});
+
+test.each([
+  "[retained](/api/v1/storage/attachments/file-slot/versions/1)",
+  "![image](/api/v1/storage/blobs/old-file)",
+  "[retained][blob]\n\n[blob]: /api/v1/storage/blobs/old&#45;file",
+])(
+  "Git body references remain anonymous blockers for preview and replay preflight (%s)",
+  async (content) => {
+    const { selection } = await independentAttachment();
+    await syncGitForRetention(content);
+    expect(
+      (await service.previewPruning(actor(), { selection })).records[0].reasons,
+    ).toEqual(["UNKNOWN_REFERENCE"]);
+    const db = await f.pool.connect();
+    try {
+      expect(
+        (await previewPruning(db, actor(), { selection }, true)).records[0]
+          .reasons,
+      ).toEqual(["UNKNOWN_REFERENCE"]);
+    } finally {
+      db.release();
+    }
+  },
+);
+
+test("unclassified Git provenance, missing mapping history, revoked reads and active holds stay blocked", async () => {
+  const { selection, parent } = await independentAttachment();
+  const gitId = await syncGitForRetention("Unrelated synthetic body");
+  const initial = await service.previewPruning(actor(), { selection });
+  expect(initial.records[0].reasons).toEqual([]);
+  const db = await f.pool.connect();
+  try {
+    await db.query("BEGIN");
+    try {
+      await db.query(
+        "UPDATE source_sync_connections SET data=jsonb_set(data,'{syncedAt}',to_jsonb($2::text)) WHERE workspace_id=$1",
+        [f.workspaceId, gitId],
+      );
+      for (const recovery of [false, true])
+        await expect(
+          previewPruning(db, actor(), { selection }, recovery),
+        ).rejects.toThrow(/^RETENTION_GRAPH_UNSUPPORTED$/);
+    } finally {
+      await db.query("ROLLBACK");
+    }
+    for (const change of [
+      "UPDATE sources SET data=jsonb_set(data,'{gitProvenance,unclassified}', 'true') WHERE workspace_id=$1 AND id=$2",
+      "UPDATE source_sync_files SET data=data||jsonb_build_object('sourceIds',jsonb_build_array($2::text,'absent-history')) WHERE workspace_id=$1",
+      "UPDATE source_sync_connections SET data=data||jsonb_build_object('futureBody',$2::text) WHERE workspace_id=$1",
+      "UPDATE sources SET data=jsonb_set(data,'{gitProvenance,repositoryHash}',to_jsonb(repeat('f',64))) WHERE workspace_id=$1 AND id=$2",
+      "UPDATE sources SET data=jsonb_set(data,'{gitProvenance,blob}',to_jsonb('unknown-object-format'::text)) WHERE workspace_id=$1 AND id=$2",
+      "UPDATE sources SET data=jsonb_set(data,'{content}',to_jsonb('changed historical bytes'::text)) WHERE workspace_id=$1 AND id=$2",
+    ]) {
+      await db.query("BEGIN");
+      try {
+        await db.query(change, [f.workspaceId, gitId]);
+        for (const recovery of [false, true]) {
+          const result = await previewPruning(
+            db,
+            actor(),
+            { selection },
+            recovery,
+          );
+          expect(result.records[0].reasons).toEqual(["UNKNOWN_REFERENCE"]);
+        }
+      } finally {
+        await db.query("ROLLBACK");
+      }
+    }
+    await db.query("BEGIN");
+    try {
+      await db.query(
+        "DELETE FROM resource_readers WHERE workspace_id=$1 AND resource_id=$2 AND principal_id='fixture-owner'",
+        [f.workspaceId, gitId],
+      );
+      expect(
+        (await previewPruning(db, actor(), { selection })).records[0].reasons,
+      ).toEqual(["UNKNOWN_REFERENCE"]);
+    } finally {
+      await db.query("ROLLBACK");
+    }
+    await db.query("BEGIN");
+    try {
+      await db.query(
+        "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,placed_by) VALUES($1,$2,'source',$3,'fixture-owner')",
+        [f.workspaceId, randomUUID(), parent],
+      );
+      for (const recovery of [false, true])
+        expect(
+          (await previewPruning(db, actor(), { selection }, recovery))
+            .records[0].reasons,
+        ).toContain("LEGAL_HOLD");
+    } finally {
+      await db.query("ROLLBACK");
+    }
+  } finally {
+    db.release();
+  }
+});
+
+test("signed attachment replay with a synced Git file requires complete provenance and preserves physical bytes", async () => {
+  const { selection } = await independentAttachment();
+  const sourceId = await syncGitForRetention("Unrelated synthetic body");
+  const dbName = new URL(process.env.TEST_DATABASE_URL!).pathname.slice(1);
+  expect(dbName).toMatch(/^akh_server_test_[a-f0-9]{32}$/);
+  const dir = await mkdtemp(join(tmpdir(), "akh-git-retention-cas-"));
+  try {
+    const bytes = Buffer.from(f.workspaceId + "a");
+    const casFile = join(dir, blobHash("a"));
+    await writeFile(casFile, bytes);
+    await f.pool.query(
+      "UPDATE storage_blobs SET size=$2 WHERE workspace_id=$1 AND id='old-file'",
+      [f.workspaceId, bytes.length],
+    );
+    const dump = run(["pg_dump", "--format=custom", "--no-owner", dbName]);
+    const approved = await plan(selection);
+    expect(
+      await service.executePruning(actor(), {
+        planId: approved.id,
+        previewHash: approved.previewHash,
+      }),
+    ).toMatchObject({ deleted: 1, physicalPurgePending: 1 });
+    const key = "synthetic-encryption".repeat(3),
+      sign = "synthetic-signing".repeat(3);
+    const ledger = readRecoveryLedger(
+      await captureRecoveryLedger(f.pool, key, sign),
+      key,
+      sign,
+    );
+    for (const incomplete of [false, true]) {
+      const name = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
+      await f.pool.query("CREATE DATABASE " + name);
+      const url = new URL(process.env.TEST_DATABASE_URL!);
+      url.pathname = "/" + name;
+      const restored = new Pool({ connectionString: url.href });
+      try {
+        run(["pg_restore", "--exit-on-error", "--no-owner", "-d", name], dump);
+        if (incomplete) {
+          await restored.query(
+            "UPDATE sources SET data=data #- '{gitProvenance,pathHash}' WHERE workspace_id=$1 AND id=$2",
+            [f.workspaceId, sourceId],
+          );
+          await expect(
+            secureRestoredDatabase(restored, ledger),
+          ).rejects.toThrow("RETENTION_REPLAY_REFERENCE_CONFLICT");
+        } else {
+          await secureRestoredDatabase(restored, ledger);
+        }
+        const versions = await restored.query(
+          "SELECT blob_id FROM storage_attachment_versions WHERE workspace_id=$1 AND slot_id=$2 ORDER BY revision",
+          [f.workspaceId, selection[0].slotId],
+        );
+        expect(versions.rows.map((r) => r.blob_id)).toEqual(
+          incomplete ? ["old-file", "head-file"] : ["head-file"],
+        );
+        expect(await readFile(casFile)).toEqual(bytes);
+      } finally {
+        await restored.end();
+        await f.pool.query("DROP DATABASE " + name);
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("Git checkpoint dates must satisfy both the writer format and PostgreSQL timestamptz", async () => {
+  const { selection } = await independentAttachment();
+  await syncGitForRetention("Independent file");
+  const db = await f.pool.connect();
+  try {
+    await db.query("BEGIN");
+    const setTime = (value: string) => db.query(
+      "UPDATE source_sync_connections SET data=jsonb_set(data,'{syncedAt}',to_jsonb($2::text)) WHERE workspace_id=$1",
+      [f.workspaceId, value],
+    );
+    const preview = (recovery: boolean) => previewPruning(db, actor(), { selection }, recovery);
+    for (const value of [
+      "0000-01-01T00:00:00.000Z",
+      "0000-02-29T12:34:56Z",
+      "2025-02-29T00:00:00.000Z",
+      "not-a-date",
+      "2024-02-29 00:00:00+00",
+    ]) {
+      await setTime(value);
+      // Recovery does not consult a user's live read grant. Fail here before
+      // attempting an interactive cast on an unsupported historical value.
+      for (const recovery of [true, false]) {
+        await expect(preview(recovery)).rejects.toThrow(/^RETENTION_GRAPH_UNSUPPORTED$/);
+      }
+      expect((await db.query("SELECT 1 AS alive")).rows[0].alive).toBe(1);
+    }
+    await setTime(new Date().toISOString());
+    for (const recovery of [false, true]) expect((await preview(recovery)).records[0].eligible).toBe(true);
+    await setTime("2024-02-29T00:00:00.000Z");
+    expect((await preview(false)).records[0].reasons).toEqual(["UNKNOWN_REFERENCE"]);
+    expect((await preview(true)).records[0].eligible).toBe(true);
+    // Signed restore deliberately removes historical external freshness proof.
+    await db.query("UPDATE source_sync_connections SET data=data-'syncedAt' WHERE workspace_id=$1", [f.workspaceId]);
+    expect((await preview(false)).records[0].reasons).toEqual(["UNKNOWN_REFERENCE"]);
+    expect((await preview(true)).records[0].eligible).toBe(true);
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+});
