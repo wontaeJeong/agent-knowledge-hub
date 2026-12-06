@@ -9,6 +9,7 @@ import { ContentRetentionService } from "./service";
 import { draftRetirementId } from "./drafts";
 import { replayRetentionTombstones } from "./drafts";
 import { OperationsService } from "../operations/service";
+import { MUTATION_GATE } from "../operations/gate";
 import { CONTENT_MATCH_SQL, literalPattern } from "../search/query";
 import { previewErasure, executeErasure } from "../operations/erasure";
 import { randomUUID } from "node:crypto";
@@ -103,6 +104,7 @@ test("ordinary draft cleanup and restore replay preserve a private reference in 
   const db = await f.pool.connect();
   try {
     await db.query("BEGIN");
+    await db.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
     await db.query(
       "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,'draft',$2,'[]',$3,'fixture-owner')",
       [f.workspaceId,draftRetirementId("editor",input.id),"a".repeat(64)],
