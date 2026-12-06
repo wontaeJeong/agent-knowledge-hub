@@ -3,6 +3,7 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import { assertDirectoryEventAdmission } from "../identity/directory-event-controls";
 import { syncIdentity, effectiveAccess } from "../access/index";
+import { ControlledAudiences } from "../audiences/service";
 import {bindExtractedContent} from "./recovery-files";
 import { test, expect } from "bun:test";
 import { createServer, type Server, type IncomingMessage } from "node:http";
@@ -160,17 +161,21 @@ test("explicit signed reauthorization needs a current positive provider snapshot
     await bindExtractedContent(restored,content,new Map());
     const identity=await verifiedRestoreIdentity(restored);
     const workspaces=(await restored.query("SELECT id FROM workspaces ORDER BY id")).rows.map(row=>row.id);
-    const makePolicy=()=>({version:3,collectedAt:new Date().toISOString(),maxAgeMs:900000,...identity,
+    const makePolicy=()=>{ const observedAt = new Date().toISOString(); return {version:3,collectedAt:observedAt,maxAgeMs:900000,...identity,
       organization:{id:"synthetic-org",active:true,members:[owner,reviewer]},operators:[owner],
       principals:[{principalId:owner,issuer,subject:"owner",kind:"human",active:true,teamCreate:false},{principalId:reviewer,issuer,subject:"reviewer",kind:"human",active:true,teamCreate:false}],
       teams:[{id:"synthetic-team",slug:"synthetic-team",name:"Synthetic",members:[{principalId:owner,role:"owner",active:true},{principalId:reviewer,role:"member",active:true}]}],
       spaces:workspaces.map(workspaceId=>({workspaceId,namespaceId:"synthetic-team",kind:"team",slug:workspaceId,visibility:"private",owners:[owner],grants:[{principalId:reviewer,role:"maintain"}],reviewers:[{principalId:reviewer,qualified:true,qualifiedAt:new Date().toISOString()}],minimumApprovals:1,readers:[]})),
-      directoryReauthorizations:[{principalId:owner,providerCheckedAt:new Date().toISOString(),providerStatus:"active"}],
-    });
+      directoryReauthorizations:[{principalId:owner,providerCheckedAt:observedAt,providerStatus:"active"}],
+    }; };
     const request=async(policy:ReturnType<typeof makePolicy>)=>{
-      const config={encrypted:sealExport(policy,key,signing),key,signingKey:signing,operatorId:owner};
-      const preview=await previewCurrentPolicyRelease(restored!,config);
-      return releaseCurrentPolicy(restored!,{...config,previewId:preview.id,previewHash:preview.previewHash,confirm:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"});
+      const nonce = randomUUID(), inputPath=join(extraction,nonce+".json"), signedPath=join(extraction,nonce+".signed");
+      await writeFile(inputPath,JSON.stringify(policy),{mode:0o600,flag:"wx"});
+      const cliEnv={...process.env,DATABASE_URL:url.href,CURRENT_POLICY_ENCRYPTION_KEY:key,CURRENT_POLICY_SIGNING_KEY:signing,RECOVERY_OPERATOR_ID:owner,RECOVERY_RELEASE_CONFIRMATION:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"};
+      const cli=(args:string[])=>execFileSync(process.execPath,["scripts/k8s/operations-current-policy.mts",...args],{env:cliEnv,encoding:"utf8",stdio:["ignore","pipe","pipe"]});
+      cli(["sign",inputPath,signedPath]);
+      const preview=JSON.parse(cli(["preview",signedPath]));
+      return JSON.parse(cli(["release",signedPath,preview.id,preview.previewHash]));
     };
     await expect(request(makePolicy())).rejects.toThrow("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
     await expect(syncIdentity(restored,{issuer,subject:"owner"})).rejects.toThrow("UNAUTHENTICATED");
@@ -217,6 +222,8 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     signing = "independent-current-policy".repeat(3);
   let issuer = "",
     nonce = "";
+  const oldFeatures = process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS;
+  process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS = JSON.stringify({sharing:true,anonymous:true});
   try {
     const { privateKey, publicKey } = generateKeyPairSync("rsa", {
       modulusLength: 2048,
@@ -304,12 +311,30 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       "INSERT INTO access_principals(id,issuer,subject) VALUES($1,$2,'owner')",
       [owner, issuer],
     );
-    await f.pool.query("INSERT INTO memberships VALUES($1,$2,'reader')", [
-      f.workspaceId,
-      owner,
-    ]);
+    await f.pool.query("INSERT INTO access_principals(id,issuer,subject) VALUES($1,$2,'qualified-reviewer')",[reviewer,issuer]);
+    await f.pool.query("INSERT INTO access_team_members(team_id,principal_id,role) SELECT namespace_id,$2,'member' FROM access_spaces WHERE workspace_id=$1",[f.workspaceId,owner]);
+    await f.pool.query("INSERT INTO access_team_members(team_id,principal_id,role) SELECT namespace_id,$2,'owner' FROM access_spaces WHERE workspace_id=$1",[f.workspaceId,reviewer]);
+    for (const [principal,role] of [[owner,'admin'],[reviewer,'maintain']]) {
+      await f.pool.query("INSERT INTO memberships VALUES($1,$2,'reader') ON CONFLICT DO NOTHING",[f.workspaceId,principal]);
+      await f.pool.query("INSERT INTO access_grants(id,workspace_id,principal_id,role) VALUES($1,$2,$3,$4)",[randomUUID(),f.workspaceId,principal,role]);
+      await f.pool.query("INSERT INTO resource_readers SELECT workspace_id,kind,id,$2 FROM resources WHERE workspace_id=$1 ON CONFLICT DO NOTHING",[f.workspaceId,principal]);
+    }
+    await f.pool.query("INSERT INTO access_reviewers(workspace_id,principal_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[f.workspaceId,reviewer]);
+    await f.pool.query("INSERT INTO feature_policies(workspace_id,feature,enabled,revision) VALUES($1,'anonymous',true,1)",[f.workspaceId]);
+    await f.pool.query("INSERT INTO access_source_policy(workspace_id,source_id,export_allowed) VALUES($1,'source-a',true) ON CONFLICT(workspace_id,source_id) DO UPDATE SET export_allowed=true",[f.workspaceId]);
+    await f.pool.query("INSERT INTO audit(workspace_id,principal_id,operation,resource_id) VALUES($1,$2,'source.register','source-a')",[f.workspaceId,owner]);
+    const audience = new ControlledAudiences(f.pool);
+    const audienceContext=(principalId:string)=>({workspaceId:f.workspaceId,principalId,authorization:{verifiedIssuer:issuer,assertSession:async()=>{},revalidate:async()=>{}}});
+    const oldPublic=await audience.create(audienceContext(owner),{pageId:'topic',version:1,mode:'anonymous',expiresAt:new Date(Date.now()+3600000).toISOString(),title:'synthetic',text:'synthetic old publication'});
+    await audience.disclose(audienceContext(owner),oldPublic.id,oldPublic.hash);
+    await audience.authorizeDisclosure(audienceContext(reviewer),oldPublic.id,oldPublic.hash);
+    await audience.review(audienceContext(reviewer),oldPublic.id,oldPublic.hash);
+    await audience.publish(audienceContext(reviewer),oldPublic.id,oldPublic.hash);
+    expect((await audience.read(f.workspaceId,oldPublic.id)).text).toBe('synthetic old publication');
+    await f.pool.query("UPDATE workflow_audience_publications SET data=data || $3::jsonb WHERE workspace_id=$1 AND id=$2",[f.workspaceId,oldPublic.id,JSON.stringify({tokenHash:'synthetic-old-invitation'})]);
+    await f.pool.query("INSERT INTO workflow_audience_sessions(workspace_id,id,page_id,publication_id,principal_id,kind,expires_at,data) VALUES($1,'synthetic-old-guest','topic',$2,'guest','session',now()+interval '1 hour','{}')",[f.workspaceId,oldPublic.id]);
     await f.pool.query(
-      "INSERT INTO resource_readers VALUES($1,'source','source-a',$2)",
+      "INSERT INTO resource_readers VALUES($1,'source','source-a',$2) ON CONFLICT DO NOTHING",
       [f.workspaceId, owner],
     );
     await f.pool.query(
@@ -343,12 +368,16 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     );
     await f.pool.query("INSERT INTO storage_blobs(workspace_id,id,parent_kind,parent_id,sha256,size,mime,filename,scan_state,created_by) VALUES($1,'proof-sibling','source','source-a',$2,$3,'text/plain','fixture','clean','editor')",[f.workspaceId,sha,retained.length]);
     await f.pool.query("INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage,purge_size) VALUES($1,'attachment-version','slot/1/old',$2,'approved','editor',$3,$4)",[f.workspaceId,JSON.stringify([oldHash]),JSON.stringify([{kind:"source",id:"source-a"}]),old.length]);
+    const dump = run(["pg_dump", "-U", "knowledge", "-d", sourceDatabase, "-Fc"]);
+    await audience.revoke(audienceContext(owner),oldPublic.id);
+    // The independent Owner becomes directory-managed only after this backup.
+    await f.pool.query("INSERT INTO identity_event_connections(id,workspace_id,namespace_id,configuration_hash,approved_by,active) SELECT 'post-backup-reviewer',$1,namespace_id,'synthetic',$2,true FROM access_spaces WHERE workspace_id=$1",[f.workspaceId,owner]);
+    await f.pool.query("INSERT INTO identity_event_subjects(connection_id,principal_id,subject,last_sequence,active,owns_membership) VALUES('post-backup-reviewer',$1,'qualified-reviewer',1,true,true)",[reviewer]);
     const ledger = readRecoveryLedger(
         await captureRecoveryLedger(f.pool, key, signing),
         key,
         signing,
       ),
-      dump = run(["pg_dump", "-U", "knowledge", "-d", sourceDatabase, "-Fc"]),
       sourceSystem = (
         await f.pool.query(
           "SELECT system_identifier::text AS id FROM pg_control_system()",
@@ -452,9 +481,10 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
           },
         ],
         minimumApprovals: 1,
+        sourceRules: r.id === f.workspaceId ? [{sourceId:"source-a",localCopyAllowed:false,exportAllowed:true}] : [],
         readers:
           r.id === f.workspaceId
-            ? [{ kind: "source", id: "source-a", principalIds: [owner] }]
+            ? [{ kind: "source", id: "source-a", principalIds: [owner,reviewer] },{kind:"page",id:"topic",principalIds:[owner,reviewer]}]
             : [],
       }));
     const policy = {
@@ -544,14 +574,18 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       "QUARANTINED",
     );
     expect(spaces.some((s) => s.workspaceId === f.workspaceId)).toBe(true);
+    const outsider = digest(issuer + "\0outside-acl");
     const widened = {
       ...policy,
+      organization:{...policy.organization,members:[...policy.organization.members,outsider]},
+      principals:[...policy.principals,{principalId:outsider,issuer,subject:"outside-acl",kind:"human",active:true,teamCreate:false}],
+      teams:policy.teams.map(team=>({...team,members:[...team.members,{principalId:outsider,role:"member",active:true}]})),
       spaces: spaces.map((s) =>
         s.workspaceId === f.workspaceId
           ? {
               ...s,
               readers: [
-                { kind: "source", id: "source-a", principalIds: [reviewer] },
+                { kind: "source", id: "source-a", principalIds: [outsider] },
               ],
             }
           : s,
@@ -594,8 +628,12 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       confirm: "RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY",
     })).rejects.toThrow("CURRENT_ADMISSIBLE_OWNER_REQUIRED");
     await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
+    const reauthorizedAt = new Date().toISOString();
     const independentPolicy = {
       ...policy,
+      version:3,
+      collectedAt:reauthorizedAt,
+      directoryReauthorizations:[{principalId:reviewer,providerCheckedAt:reauthorizedAt,providerStatus:"active"}],
       teams: policy.teams.map(team => ({...team, members: team.members.map(member =>
         member.principalId === reviewer ? {...member, role:"owner"} : member)})),
       spaces: policy.spaces.map(space => ({...space, owners:[owner, reviewer]})),
@@ -615,6 +653,10 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     await restored.query("DELETE FROM identity_event_subjects WHERE connection_id='synthetic-restored-stream'");
     await restored.query("DELETE FROM identity_event_connections WHERE id='synthetic-restored-stream'");
     await assertOperationalStartup(restored);
+    expect((await restored.query("SELECT count(*) FROM workflow_audience_sessions WHERE workspace_id=$1",[f.workspaceId])).rows[0].count).toBe("0");
+    const oldAudienceRow=(await restored.query("SELECT data FROM workflow_audience_publications WHERE workspace_id=$1 AND id=$2",[f.workspaceId,oldPublic.id])).rows[0];
+    expect(Object.hasOwn(oldAudienceRow.data,"tokenHash")).toBe(false);
+    await expect(new ControlledAudiences(restored).read(f.workspaceId,oldPublic.id)).rejects.toThrow("STALE_VERSION");
     const unauthenticatedGuard=await restored.connect();try{
     await expect(
       assertReleasedImportContext(
@@ -723,6 +765,7 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
         .count,
     ).toBe("1");
   } finally {
+    if (oldFeatures === undefined) delete process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS; else process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS = oldFeatures;
     if (app) await new Promise<void>((r) => app!.close(() => r()));
     if (provider) await new Promise<void>((r) => provider!.close(() => r()));
     await restored?.end();

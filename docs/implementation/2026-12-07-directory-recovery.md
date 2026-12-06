@@ -15,3 +15,5 @@ Migration 163은 관리 주체 해시와 복구 제한 상태를 보존한다. �
 `providerCheckedAt`은 독립 서명자가 제공한 확인 진술이지 서버가 실제 IdP를 조회했다는 증거가 아니다. 운영 책임자는 provider의 완전한 최신 상태와 서명자 권한을 별도 확인하고 원장 수집부터 프로모션까지 원본과 provider 변경을 통제해야 한다. 그 근거를 확보하지 못하거나 상태가 변했으면 새 원장과 현재 정책을 생성해 다시 검토하고 그동안 격리를 유지한다. 실제 IdP·운영 데이터나 운영 프로모션은 이번 시험 범위가 아니다. 이후 수동 비활성화는 복구 재인가를 무효화하며 재활성화만으로 되살리지 않는다.
 
 운영 역할 설정은 `identity_recovery_fences`에 대해 앱 역할에 SELECT만 부여한다. 앱이 사람을 비활성화할 때 복구 재인가가 함께 취소되도록 trigger는 별도의 제한된 definer 권한으로 실행한다. 이 역할 계약은 합성 UUID PostgreSQL 역할로 검증했으며 실제 배포 역할은 검증하지 않았다.
+
+Verification uses the official current-policy sign, preview and release CLI with synthetic keys. The older-database test simulates removing migrations 158-161 and 163 before dump/restore; it is not a production backup. In a separate synthetic-role test the application and backup roles could read, but not update, the recovery fence; the backup role could capture a v3 ledger and the application role could still revoke a principal. This does not verify deployed roles or a live identity provider.

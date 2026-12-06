@@ -1,0 +1,131 @@
+.controlled-audiences {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 32px 24px;
+  color: var(--text, #29242e);
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+.controlled-audiences header {
+  border-bottom: 1px solid #d9d4dc;
+  margin-bottom: 24px;
+}
+.controlled-audiences h1 {
+  font-size: 28px;
+}
+.controlled-audiences h2 {
+  font-size: 21px;
+}
+.controlled-audiences section {
+  padding: 20px 0;
+  border-top: 1px solid #d9d4dc;
+}
+.controlled-audiences article {
+  padding: 20px;
+  background: #faf8fb;
+  border: 1px solid #d9d4dc;
+  border-radius: 8px;
+  color: #29242e;
+}
+.controlled-audiences label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 14px;
+}
+.controlled-audiences input,
+.controlled-audiences textarea,
+.controlled-audiences select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #b9b2bf;
+  border-radius: 5px;
+  background: white;
+  color: #29242e;
+  font: inherit;
+}
+.controlled-audiences button {
+  padding: 10px 14px;
+  background: #573c62;
+  color: white;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.controlled-audiences button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.audience-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.audience-actions {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.audience-actions label {
+  flex: 1;
+  margin: 0;
+}
+.audience-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audience-hash {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.audience-error {
+  border: 1px solid #bb7777;
+  padding: 12px;
+}
+.audience-meta {
+  color: #665e6d;
+  font-size: 14px;
+}
+.controlled-audiences .audience-attest {
+  flex-direction: row;
+  align-items: start;
+  margin-top: 16px;
+}
+.audience-attest input {
+  width: auto;
+  margin-top: 5px;
+}
+.controlled-audiences a {
+  color: #654475;
+}
+@media (max-width: 600px) {
+  .controlled-audiences {
+    padding: 20px 16px;
+  }
+  .audience-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .controlled-audiences h1 {
+    font-size: 24px;
+  }
+  .controlled-audiences article {
+    padding: 14px;
+  }
+  .audience-actions button {
+    flex-grow: 1;
+  }
+}
+
+@media (max-width: 600px) {
+  .controlled-audiences .audience-actions label {
+    flex-basis: 100%;
+    min-width: 100%;
+  }
+}

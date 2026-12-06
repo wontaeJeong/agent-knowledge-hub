@@ -1398,6 +1398,9 @@ function OperationalWorkspace({
                   </Suspense>
                 )}
                 {tab === "access" && !preview && (
+                  <p><a href={`/?audiences=1&space=${encodeURIComponent(identity.workspaceId)}`}>공개 범위별 발행</a></p>
+                )}
+                {tab === "access" && !preview && (
                   <Suspense fallback={<p>접근 설정을 불러오는 중…</p>}>
                     <AccessManager
                       key={identity.workspaceId}

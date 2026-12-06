@@ -1,5 +1,13 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - Directory revocation test isolation
+
+The requester and reviewer cases shared a synthetic principal across workspaces in one UUID test database. The first case left its denial record behind, so the second failed before creating its plan. Cleaning only that test's synthetic subject and connection after each case produced two passing independent cases. No user data was used.
+
+### 2026-12-07 - Audience recovery test fixtures
+
+The first synthetic end-to-end test lacked the independent disclosure Owner, the second duplicated a source reader, and the third used that newly allowed reviewer as its purported ACL-widening subject. The fixtures were corrected to use an authorized Owner, idempotent setup, and a separate principal absent from the backup ACL. The final recovery test passed. No user data was used.
+
 ### 2026-12-07 — 실행 중 migration 번호 변경
 
 합성 PG17 보존 시험이 실행되는 동안 새 migration 파일 번호를 159에서 다른 작업과 충돌하지 않는 163으로 바꿨다. 실행 중 DB에는 기존 번호의 테이블이 생성된 상태였고 이후 새 번호가 같은 테이블 생성을 다시 시도해 첫 충돌과 후속 fixture 오류 11건이 발생했다. 사용자 데이터는 사용하지 않았다. 실행 전 번호를 확정하고 작업 중인 시험을 중단·수정하지 않는 절차로 바꿨으며, 새 UUID DB에서 원래 시험을 다시 실행한다. 첫 실행을 성공으로 계산하지 않는다. 번호를 고정한 재실행은 81건 전부 통과했다.
@@ -1623,6 +1631,14 @@ PR #114의 첫 K8s 검사에서 272MiB 스트리밍과 독립 재검증을 하�
 ### 2026-12-07 — 로컬 통합 시험의 시간대와 DB 격리
 
 가져오기 예산 fixture는 PostgreSQL의 `current_date`를, 운영 서비스는 UTC 날짜를 사용한다. 한국 자정 뒤 전수 실행에서 서로 다른 날짜가 되어 해당 시험이 실패했다. PostgreSQL 세션을 UTC로 두고 같은 소스에서 1,567건을 통과했다. 이후 일부 파일을 하나의 Bun 프로세스로 실행해 독립 DB가 필요한 6건이 실패했다. 표준 실행기로 다시 실행해 파일별 DB에서 보존·재생·공동 초안·Git·게스트 203건을 통과했다.
+
+### 2026-12-07 — 공개 투영의 발행 경합과 게스트 자격증명
+
+- 검토자가 별도인 경우 발행자의 최종 인증 실패 이후 같은 익명 투영이 열리는 것을 확인했다. 최종 인증과 현재 계보 확인 성공 후 같은 DB 트랜잭션에서 공개 상태를 기록한다.
+- 일반 독자에게 미발행 게스트 대상이 보이는 경우와 사내 독자 권한을 가진 다른 팀 사용자가 거부되는 경우를 재현하고 권한 경로를 바로잡았다.
+- 게스트 로그아웃 이후 뒤늦은 응답, 로그인 임대 누적, 복구 스냅샷에 남을 수 있는 미소비 초대를 검토했다. 브라우저 요청 순서와 만료 청소를 보강하고 복구가 자격증명 및 초대 해시를 제거하는 것을 확인했다. 포팅 중 Bun 타이머 오버로드 때문에 전체 검사에서 프런트 타입 오류가 났고 좁은 타이머 모킹 계약으로 바꾼 뒤 다시 통과했다.
+
+독립 재검토에서 OIDC 토큰 교환 전에 로그인 상태를 삭제하면 교환 중 디렉터리 철회와 재활성화가 일어나도 기존 교환이 새 격리 세션을 만들 수 있음을 확인했다. 교환을 서버에서 한 번만 예약하고 최종 세션 커밋까지 DB에서 철회할 수 있게 바꿨다. 합성 IdP의 교환을 보류한 사이 실제 서명 디렉터리 이벤트로 비활성화와 재활성화를 처리한 요청이 302에서 401로 바뀌는 것을 확인했다.
 ### 2026-12-07 — Git 관리 원본의 정정, 철회 및 구형 복구
 
 - 최신 서비스에 붙인 뒤 일반 정정이 Git 증명을 다른 본문에 복제했고, 그룹이 비어 있는 철회 경로가 후속 커밋의 살아 있는 경로를 막았다. 일반 정정은 upstream 경로로 안내하고 그룹이 계속 비어 있는 경로는 철회를 유지한다. 변경 전 실패와 수정 후 통과를 별도로 재현했다.

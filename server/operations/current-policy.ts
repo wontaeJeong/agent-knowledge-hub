@@ -244,8 +244,13 @@ export async function revokeHistoricalAuthority(db: PoolClient) {
     "access_review_rules",
     "access_group_members",
     "runtime_execution_grants",
+    "workflow_audience_sessions",
   ])
     if (existing.has(table)) await db.query(`DELETE FROM "${table}"`);
+  if (existing.has("workflow_audience_publications"))
+    await db.query(
+      "UPDATE workflow_audience_publications SET data=data-'tokenHash' WHERE data ? 'tokenHash'",
+    );
   for (const table of ["access_credentials", "access_grants", "access_shares"])
     if (existing.has(table))
       await db.query(`UPDATE "${table}" SET revoked=true`);

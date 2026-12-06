@@ -2,6 +2,7 @@ import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "..
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
 import { directoryEventControlSchemas, assertDirectoryEventControlSchema } from '../identity/directory-event-controls';
+import {assertAudienceSchema,audienceTable,audienceProjection,audienceSessionTable,audienceSessionProjection} from '../audiences/inventory';
 import { sourceSyncSchemas } from "../source-sync/retention";
 import { assertSharedDraftSchema } from "../workflows/realtime/schema";
 import { assertWebhookReceiptColumns, maxWebhookReceipts, webhookReceiptTable } from "../integrations/webhook-lifecycle";
@@ -12,6 +13,7 @@ import { releasedImportTables, releasedImportProjection } from "../operations/re
 // histories and released private imports. Unknown/new classes are never deleted.
 const productTables = new Set([
   "content_retention_plans",
+  audienceTable,audienceSessionTable,
   "source_sync_connections", "source_sync_files",
   "workflow_shared_rooms","workflow_shared_presence",
   webhookReceiptTable,
@@ -50,6 +52,8 @@ function privateProjection(table:string):string | undefined {
   if(table === "workflow_bulk_requests" || table === "workflow_bulk_items") return `(to_jsonb(t)-'reason'-'patch'-'result'-'session_id'-'token_hash') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "batches") return `(to_jsonb(t)-'data') || jsonb_build_object('sourceIds',(SELECT jsonb_agg(s->'id') FROM jsonb_array_elements(t.data->'snapshots') s),'pageIds',(SELECT jsonb_agg(u->'id') FROM jsonb_array_elements(t.data->'updates') u),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "scheduled_publications") return `(to_jsonb(t)-'session_id'-'request_key'-'result') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
+  if(table===audienceTable)return audienceProjection;
+  if(table===audienceSessionTable)return audienceSessionProjection;
   if (table === "workflow_shared_rooms") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('sourceIds',t.data->'sourceIds','dependencyVersions',t.data->'dependencyVersions'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "workflow_shared_presence") return `(to_jsonb(t)-'session_id')`;
   if (table === "collaboration_subscriptions") return `(to_jsonb(t)-'target') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
@@ -95,6 +99,7 @@ export async function inventory(
   await assertSavedViewsSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
   await assertPublishedLinksSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
   await assertDocumentOrderSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
+  await assertAudienceSchema(db);
   const columns = (
     await db.query(
       "SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,column_name",
