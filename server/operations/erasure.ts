@@ -3,6 +3,9 @@ import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
 import { assertDirectoryEventControlSchema } from '../identity/directory-event-controls';
 import {assertAudienceSchema} from '../audiences/inventory';
+import { assertSourceSyncErasureSupported, eraseSourceSyncLineage, isSourceSyncProductTable, mayEraseMappedSourceRevision } from "../source-sync/retention";
+import { assertSharedDraftSchema } from "../workflows/realtime/schema";
+import { assertWebhookReceiptColumns } from "../integrations/webhook-lifecycle";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PoolClient } from "pg";
@@ -29,7 +32,7 @@ export interface ProductRow {
   data: Record<string, unknown>;
 }
 const tablePattern =
-  /^(personal_saved_views|personal_saved_view_mutations|published_page_links|scheduled_publications|sources|pages|versions|batches|requests|publications|approvals|workflow_[a-z_]+|runtime_(answers|lints|jobs)|agent_[a-z_]+|refinement_[a-z_]+|durable_(jobs|job_outbox|model_calls)|storage_(imports|import_sources|import_effects|snapshots|attachment_links)|question_(threads|turns|feedback|feedback_work)|version_(metadata|metadata_events|restore_previews|restore_plans|restore_applications)|versions_decisions|model_usage_events|collaboration_[a-z_]+|governance_[a-z_]+)$/;
+  /^(inbound_webhook_receipts|source_sync_connections|source_sync_files|personal_saved_views|personal_saved_view_mutations|published_page_links|scheduled_publications|sources|pages|versions|batches|requests|publications|approvals|workflow_[a-z_]+|runtime_(answers|lints|jobs)|agent_[a-z_]+|refinement_[a-z_]+|durable_(jobs|job_outbox|model_calls)|storage_(imports|import_sources|import_effects|snapshots|attachment_links)|question_(threads|turns|feedback|feedback_work)|version_(metadata|metadata_events|restore_previews|restore_plans|restore_applications)|versions_decisions|model_usage_events|collaboration_[a-z_]+|governance_[a-z_]+)$/;
 const identityColumns =
   /^(id|workspace_id|principal_id|owner_id|created_by|recorded_by|reviewed_by|approved_by|actor_id|kind|state|status|operation|role|scope|parent_kind|[a-z_]+_id|[a-z_]+_hash|sha256|mime|provider|model|key|token_hash|mode|policy_mode|category|decision|action|requested_scope|cadence|backend|user_code|document_type|due_cycle|updated_by|applied_by|decision_by|resource_type)$/;
 const referenceKeys: Record<string, string> = {
@@ -72,6 +75,7 @@ const referenceKeys: Record<string, string> = {
   import_id: "import",
   importId: "released-import",
   importRunId: "released-run",
+  room_id: "shared-room",
   draftId: "draft",
   draft_id: "draft",
   template_id: "template",
@@ -230,7 +234,10 @@ function own(row: ProductRow) {
   if(t==="workflow_bulk_items") result.add("bulk-request:"+d.request_id);
   if(t==="workflow_bulk_requests") result.add("bulk-request:"+id);
   let kind: string | undefined;
-  if (t === "collaboration_events") kind = "collaboration-event";
+  if(t === "source_sync_connections") result.add(`source-sync-connection:${d.id}`);
+  if(t === "source_sync_files") result.add(`source-sync-path:${d.repository_hash}:${d.external_path_hash}`);
+  if (t === "workflow_shared_rooms") kind = "shared-room";
+  else if (t === "collaboration_events") kind = "collaboration-event";
   else if (t === "question_threads") kind = "question-thread";
   else if (t === "question_turns") kind = "question-turn";
   else if (t === "question_feedback") kind = "question-feedback";
@@ -269,6 +276,19 @@ function lineageRefs(row: ProductRow) {
   if(row.table==="workflow_bulk_requests") return new Set([...refs(row.data),"bulk-request:"+row.data.id]);
   if(row.table==="durable_jobs" && row.data.kind==="bulk") { const input=row.data.input as {payload?:{requestId?:string}};return new Set([...refs(row.data),"bulk-request:"+input?.payload?.requestId]); }
 
+  if(row.table === "sources") {
+    const result=refs(row.data),p=(row.data.data as {gitProvenance?:{repositoryHash?:string;pathHash?:string}})?.gitProvenance;
+    if(p?.repositoryHash&&p.pathHash)result.add(`source-sync-path:${p.repositoryHash}:${p.pathHash}`);
+    return result;
+  }
+  if(row.table === "source_sync_connections") {
+    const receipt=row.data.data as {created?:string[];withdrawn?:string[];restricted?:string[]};
+    return refs({sourceIds:[...(receipt.created??[]),...(receipt.withdrawn??[]),...(receipt.restricted??[])]});
+  }
+  if (row.table === "workflow_events" && row.data.kind === "source.correct") {
+    const data = row.data.data as { replacementId?: unknown };
+    return refs({ sourceId: row.data.resource_id, sourceIds: [data?.replacementId] });
+  }
   if (row.table === "collaboration_events") {
     // Publication capture stores its originating batch ID, while page_id is
     // the independent target edge. Source-only erasure must follow the batch.
@@ -366,6 +386,11 @@ const lineageKeys = new Set([
   "createdAt",
   "effectiveFrom",
   "effectiveTo",
+  // Stable deletion identity survives redaction; repository roots/paths/ref text do not.
+  "repositoryHash",
+  "pathHash",
+  "connectionId",
+  "configurationHash",
 ]);
 function scrubProductColumn(row: ProductRow, column: string, value: unknown): unknown {
   const scrubbed = scrubProductValue(value);
@@ -510,12 +535,15 @@ async function inventory(db: PoolClient, ctx: Context): Promise<Inventory> {
   await assertDocumentOrderSchema(db,"ERASURE_GRAPH_UNSUPPORTED");
   await assertDirectoryEventControlSchema(db,"ERASURE_AUTHORITY_SCHEMA_UNSUPPORTED");
   await assertAudienceSchema(db);
+  await assertSourceSyncErasureSupported(db, ctx.workspaceId);
   const metadata = (
       await db.query(
-        "SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position",
+        "SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position",
       )
     ).rows,
     columns = new Map<string, { name: string; type: string }[]>();
+  assertSharedDraftSchema(metadata,"ERASURE_GRAPH_UNSUPPORTED");
+  assertWebhookReceiptColumns(metadata);
   for (const r of metadata)
     if (
       tablePattern.test(r.table_name) ||
@@ -560,6 +588,11 @@ async function eraseScheduledPublication(db:PoolClient,row:ProductRow) {
  if(row.table!=="scheduled_publications")return false;
  await db.query("UPDATE scheduled_publications SET status='cancelled',finished_at=clock_timestamp(),session_id=NULL,result=NULL,error_code='LEGAL_ERASURE',request_key='erased:'||id WHERE ctid=$1::tid",[row.locator]);
  return true;
+}
+async function eraseInboundReceipt(db: PoolClient,row: ProductRow) {
+  if(row.table!=="inbound_webhook_receipts")return false;
+  await db.query("UPDATE inbound_webhook_receipts SET state='dead',last_error='WEBHOOK_ERASED',lease_until=NULL,fence=fence+1,updated_at=now() WHERE ctid=$1::tid",[row.locator]);
+  return true;
 }
 async function eraseCollaborationSubscription(db: PoolClient, row: ProductRow) {
   if (row.table !== "collaboration_subscriptions") return false;
@@ -616,8 +649,10 @@ export async function replayProductErasure(
       : resources,
     fingerprint(resources),
   );
+  await eraseSourceSyncLineage(db,workspaceId,selected,entireWorkspace,ctx.principalId);
   for (const row of selected) {
-    if (await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) {
+    if(isSourceSyncProductTable(row.table)){counts[row.table]=(counts[row.table]??0)+1;continue;}
+    if (await eraseInboundReceipt(db,row) || await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) {
       if(!isPersonalViewTable(row.table))counts[row.table] = (counts[row.table] ?? 0) + 1;
       continue;
     }
@@ -819,13 +854,16 @@ export async function executeErasure(
             if (
               (row.table === "sources" || row.table === "pages") &&
               typeof row.data.id === "string"
-            )
+            ) {
+              if(row.table === "sources" && d.resource?.kind === "source" &&
+                await mayEraseMappedSourceRevision(db,ctx.workspaceId,d.resource.id,row.data.id)) continue;
               await requireRead(
                 db,
                 ctx,
                 row.table === "sources" ? "source" : "page",
                 row.data.id,
               );
+            }
         const storage = await recordStorageErasure(
           db,
           ctx,
@@ -833,9 +871,11 @@ export async function executeErasure(
           resources,
           d.previewHash,
         );
+        await eraseSourceSyncLineage(db,ctx.workspaceId,p.selected,d.scope === "workspace",ctx.principalId);
         // Privileged append-only refinement redaction happens only inside this explicit, preview-bound operation.
         for (const row of p.selected) {
-          if (await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) continue;
+          if(isSourceSyncProductTable(row.table)) continue;
+          if (await eraseInboundReceipt(db,row) || await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) continue;
           const replacements: Record<string, unknown> = {};
           for (const c of p.all.columns.get(row.table) ?? []) {
             if ((identityColumns.test(c.name) && !(row.table === "model_usage_events" && ["model", "deployment_id"].includes(c.name))) || (row.table === "agent_outcomes" && c.name === "result") || (row.table === "version_restore_previews" && c.name === "hash")) continue;

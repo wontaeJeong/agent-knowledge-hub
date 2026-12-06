@@ -10,7 +10,7 @@ import {authorizeActionDb,type Action} from "../../access/index";
 import {audit,loadState,requireRead} from "../../repository";
 import {captureEnvelope,visiblePageIds,fingerprint,versionProvenance,type InputEnvelope} from "../../provenance";
 import {current,draftOf,type Draft,type Batch} from "../../../src/domain/wiki";
-import {propose} from "../../publication";
+import {assertNoBatchContribution, propose} from "../../publication";
 import {compareText,segmentAnchors,resolveAnchor,type Anchor} from "./diff";
 import {currentMetadata,validatePlannedMetadata,assertVersionPlansCurrent,type MetadataSnapshot,type RestorePlan} from "./metadata";
 export {capturePublishedVersionMetadata,beginVersionMetadataChange,finishVersionMetadataChange,assertVersionPlansCurrent,applyApprovedVersionMetadataPlans,validateVersionMetadataPlans} from "./metadata";
@@ -25,7 +25,7 @@ const restoreInput=z.object({batchId:id,pages:z.array(selectionSchema).min(1).ma
 const decisionSchema=z.object({batchId:id,expectedHash:hash,pageIds:z.array(id).min(1).max(20),decision:z.enum(["approve","reject"])}).strict();
 type Decision=z.infer<typeof decisionSchema>;
 export type Edge={from:string;to:string;kind:"link"|"input"|"provenance"};
-type RuntimeBatch=Batch&{proposedBy?:string;importAuthorId?:string;importRunId?:string;responsibleUserId?:string;producer?:unknown;inputEnvelope?:InputEnvelope;contextDependencyIds?:string[];versionDecisionParent?:string;versionRestorePlanHash?:string;reviewWarnings?:unknown};
+type RuntimeBatch=Batch&{proposedBy?:string;contributorIds?:string[];importAuthorId?:string;importRunId?:string;responsibleUserId?:string;producer?:unknown;inputEnvelope?:InputEnvelope;contextDependencyIds?:string[];versionDecisionParent?:string;versionRestorePlanHash?:string;reviewWarnings?:unknown};
 type Producer=NonNullable<NonNullable<Parameters<typeof propose>[4]>["producer"]>;
 type TrustedProposalOptions=NonNullable<Parameters<typeof propose>[4]>&{onBeforeCreate?:(db:PoolClient)=>Promise<void>;versionMetadataPlans?:RestorePlan[]};
 const fixedHash=({status:_status,approvedFingerprint:_fingerprint,requestAuthorizationPending:_pending,reviewWarnings:_warnings,...body}:RuntimeBatch&{requestAuthorizationPending?:boolean})=>fingerprint(body);
@@ -154,6 +154,7 @@ export class VersionService {
  }
  private async decisionActor(db:PoolClient,ctx:Context,b:RuntimeBatch){
   await this.human(db,ctx);await this.permitted(db,ctx,"changeset.approve");
+  await assertNoBatchContribution(db,ctx,b.id);
   const actual=(await db.query("SELECT principal_id FROM access_batch_authors WHERE workspace_id=$1 AND batch_id=$2",[ctx.workspaceId,b.id])).rows[0]?.principal_id;
   if(!actual)throw Error("AUTHOR_UNKNOWN");
   if([actual,b.proposedBy,b.importAuthorId,b.responsibleUserId].includes(ctx.principalId))throw Error("FORBIDDEN");
@@ -183,7 +184,7 @@ export class VersionService {
    await db.query("INSERT INTO versions_decisions(id,workspace_id,original_batch_id,original_hash,actor_id,decision,selected_page_ids,reasons,attribution,derived_batch_id,derived_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",[decisionId,ctx.workspaceId,d.batchId,d.expectedHash,ctx.principalId,d.decision,d.pageIds,parsed.reasons,ready.attribution,created?.id??null,derivedHash]);
    await db.query("UPDATE batches SET data=jsonb_set(data,'{status}','\"rejected\"') WHERE workspace_id=$1 AND id=$2",[ctx.workspaceId,d.batchId]);await db.query("DELETE FROM approvals WHERE workspace_id=$1 AND batch_id=$2",[ctx.workspaceId,d.batchId]);await audit(db,ctx,"versions.partial-decision",decisionId);result={batchId:created?.id??null,hash:derivedHash,decisionId};
   };
-  if(!ready.updates.length)await transaction(this.pool,ctx.workspaceId,db=>write(db));else {const options:TrustedProposalOptions={referenceOrigin:this.origin,mode:ready.batch.mode,versionMetadataPlans:ready.plans,dependencyIds:ready.batch.contextDependencyIds,inputEnvelope:ready.batch.inputEnvelope,producer:ready.attribution.producer as Producer,onBeforeCreate:retire,onCreated:write};await propose(this.pool,ctx,ready.updates,ready.batch.snapshots.map(s=>s.id),options);}
+  if(!ready.updates.length)await transaction(this.pool,ctx.workspaceId,db=>write(db));else {const options:TrustedProposalOptions={referenceOrigin:this.origin,mode:ready.batch.mode,contributorIds:ready.batch.contributorIds,versionMetadataPlans:ready.plans,dependencyIds:ready.batch.contextDependencyIds,inputEnvelope:ready.batch.inputEnvelope,producer:ready.attribution.producer as Producer,onBeforeCreate:retire,onCreated:write};await propose(this.pool,ctx,ready.updates,ready.batch.snapshots.map(s=>s.id),options);}
   return {...result!,status:result?.batchId?"pending":"rejected",originalStatus:"rejected",requiresIndependentReview:!!result?.batchId};
  }
 
