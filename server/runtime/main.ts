@@ -1,4 +1,5 @@
 import { ScheduledPublicationService } from "../jobs/scheduled-publication";
+import { directoryEventAuthoritiesFromEnvironment } from '../identity/directory-events';
 import {
   SourceSyncService,
   sourceSyncConfigurationFromEnvironment,
@@ -106,8 +107,10 @@ if (process.argv.includes("--migrate")) {
     .parse(JSON.parse(process.env.AKH_IDENTITY_DIRECTORY_BINDINGS ?? "[]"));
   const identity = createIdentityRuntime(pool, {
     platformEmergencyApproverIds: approvers,
+    directoryEventAuthorities: directoryEventAuthoritiesFromEnvironment(),
     ...(bindings.length ? { directoryBindings: bindings } : {}),
   });
+  await identity.reconcileDirectoryEvents();
   const auth = await OidcAuth.create(pool, identity.authOptions);
   // Accepted in-flight jobs are visible after restart as interrupted, never silently successful.
   await pool.query(

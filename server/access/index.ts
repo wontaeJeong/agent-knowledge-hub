@@ -1,3 +1,4 @@
+import { assertDirectoryEventAdmission } from '../identity/directory-event-controls';
 import {previewShareSelection,createShareSelection} from "./share-selection";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -129,6 +130,7 @@ export async function effectiveAccess(
       effectiveAccess(client, ctx, verifiedSessionId),
     );
   await projectDirectoryMemberships(db, ctx.principalId);
+  await assertDirectoryEventAdmission(db, ctx.principalId);
   const r = await db.query(
     `SELECT s.*,n.kind,n.slug AS namespace_slug,n.owner_id,p.kind AS principal_kind,p.company_reader,p.team_create
     FROM access_spaces s JOIN access_namespaces n ON n.id=s.namespace_id
@@ -504,6 +506,7 @@ export async function syncIdentity(
 ) {
   const principalId =
     input.principalId ?? hash(input.issuer + "\0" + input.subject);
+  await assertDirectoryEventAdmission(pool, principalId);
   const r = await pool.query(
     "INSERT INTO access_principals(id,issuer,subject) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET issuer=coalesce(access_principals.issuer,excluded.issuer),subject=coalesce(access_principals.subject,excluded.subject) WHERE access_principals.kind='human' AND access_principals.active AND (access_principals.issuer IS NULL OR (access_principals.issuer=excluded.issuer AND access_principals.subject=excluded.subject)) RETURNING id",
     [principalId, input.issuer, input.subject],

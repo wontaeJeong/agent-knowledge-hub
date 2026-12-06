@@ -426,7 +426,7 @@ export async function secureRestoredDatabase(
     deletedHashes,
   };
 }
-export async function assertOperationalStartup(pool: Pool) {
+export async function assertOperationalStartup(pool: Pick<Pool, "query">) {
   if (
     (
       await pool.query(

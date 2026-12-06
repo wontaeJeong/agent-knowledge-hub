@@ -1,3 +1,4 @@
+import { retireDirectoryEventAuthority } from '../identity/directory-event-controls';
 import type { PoolClient } from "pg";
 import { MUTATION_GATE } from "./gate";
 
@@ -17,6 +18,7 @@ export async function assertCredentialErasureScope(db: PoolClient, workspaceId: 
 
 export async function retireErasedCredentials(db: PoolClient, workspaceId: string) {
   await assertCredentialErasureScope(db, workspaceId);
+  await retireDirectoryEventAuthority(db, workspaceId);
   await db.query("UPDATE agent_api_keys SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE workspace_id=$1", [workspaceId]);
   await db.query("UPDATE agent_device_clients SET active=false WHERE workspace_id=$1", [workspaceId]);
   await db.query("UPDATE agent_device_grants SET status='denied' WHERE workspace_id=$1 AND status IN ('pending','approved')", [workspaceId]);

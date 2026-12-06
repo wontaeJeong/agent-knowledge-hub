@@ -244,6 +244,15 @@ export function createRuntimeHandler(options: {
           : await pollDevice(options.pool, payload);
         return send(result.status, result.body);
       }
+      const directoryEvent = path.match(/^\/api\/v1\/directory-events\/([a-zA-Z0-9_-]{1,100})$/);
+      if(directoryEvent){
+        if(!options.identityServices?.directoryEvents) return send(404,{code:'NOT_FOUND'});
+        if(req.method!=='POST')return send(405,{code:'METHOD_NOT_ALLOWED'});
+        if(req.headers.origin||req.headers.cookie||req.headers.authorization)return send(403,{code:'FORBIDDEN'});
+        if(req.headers['content-type']!=='application/json')return send(415,{code:'JSON_REQUIRED'});
+        const result=await options.identityServices.directoryEvents.receive(directoryEvent[1],await readJsonBody(req,32768));
+        return send(result.status==='rejected'?(result.code==='DIRECTORY_EVENT_UNAVAILABLE'?503:409):202,result);
+      }
       const inbound = path.match(
         /^\/api\/v1\/inbound-webhooks\/([a-zA-Z0-9_-]{1,100})$/,
       );
