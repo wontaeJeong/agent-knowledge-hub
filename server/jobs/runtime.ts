@@ -1,3 +1,4 @@
+import { assertWebhookExecution, webhookReceiptId, type WebhookExecutionBindings } from "../integrations/webhook-lifecycle";
 import { bulkPayload, executeBulk } from "../convenience/bulk";
 import { WorkflowService } from "../workflows/service";
 import { SearchIndexService } from "../search/service";
@@ -72,6 +73,7 @@ export interface RuntimeJobsOptions extends RuntimeIdentityOptions {
   };
   /** Exact server-approved service credential bindings for bounded retention only. */
   retentionServices?: readonly ExecutionIdentity[];
+  inboundWebhookBindings?: WebhookExecutionBindings;
   workerCount?: number;
   queue?: JobOptions;
   timeoutMs?: number;
@@ -415,6 +417,11 @@ export function createRuntimeJobs(
       )
         throw Error("SEMANTIC_SCHEDULE_NOT_SUPPORTED");
       const payload = payloadFor(input.kind, input.payload, true);
+      const webhookReceipt = input.kind === "ingest" ? webhookReceiptId(input.key) : undefined;
+      if (webhookReceipt && purpose !== "read") {
+        if (purpose === "schedule") throw Error("EXECUTION_SCOPE_CONFLICT");
+        await assertWebhookExecution(db, ctx, webhookReceipt, options.inboundWebhookBindings, payload.sourceIds);
+      }
       if(input.kind === "bulk") {
         if(purpose === "schedule") throw Error("BULK_SESSION_REQUIRED");
         const request=(await db.query("SELECT * FROM workflow_bulk_requests WHERE workspace_id=$1 AND id=$2 AND principal_id=$3",[ctx.workspaceId,payload.requestId,ctx.principalId])).rows[0];
@@ -786,10 +793,13 @@ export function createRuntimeJobs(
     raw: unknown,
     key: string,
     requested?: JobInput,
+    admissionGuard?: (db: PoolClient) => Promise<void>,
   ) => {
     Object.freeze(ctx);
     z.string().min(1).max(200).parse(key);
     const payload = payloadFor(kind, raw);
+    if (kind === "ingest" && webhookReceiptId(key) && !admissionGuard)
+      throw Error("EXECUTION_SCOPE_CONFLICT");
     if(kind === "bulk" && (ctx.credentialId || ctx.agent || !ctx.authorization?.sessionId)) throw Error("BULK_SESSION_REQUIRED");
     if (
       kind === "index" &&
@@ -980,7 +990,7 @@ export function createRuntimeJobs(
     });
     await ctx.authorization?.revalidate();
     if ("existing" in admission) return jobs.get(ctx, admission.existing!);
-    const result = await jobs.enqueue(admission.identity, admission.input);
+    const result = await jobs.enqueue(admission.identity, admission.input, admissionGuard);
     await pool.query(
       "UPDATE runtime_execution_grants SET job_id=$2 WHERE credential_id=$1",
       [admission.identity.credentialId, result.id],
@@ -1372,7 +1382,8 @@ export function createRuntimeJobs(
       kind: "ingest" | "query" | "lint" | "index",
       payload: unknown,
       key: string,
-    ) => submitInteractive(ctx, kind, payload, key),
+      admissionGuard?: (db: PoolClient) => Promise<void>,
+    ) => submitInteractive(ctx, kind, payload, key, undefined, admissionGuard),
     submitBulk: (ctx: Context,payload: unknown,key: string) => submitInteractive(ctx,"bulk",payload,key),
     submitDelegated: async (ctx: Context, raw: unknown) => {
       const input = parseJobInput(raw);
