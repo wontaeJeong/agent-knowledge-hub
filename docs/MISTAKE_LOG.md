@@ -1,5 +1,9 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - Question HTTP regression timeout in recovery CI
+
+PR #122 commit bb96e10 completed 196 other server test files but the question HTTP integration test exceeded its 20-second limit. It executes two durable jobs sequentially, each with repeated authorization checks. With the same Bun 1.4.5 image and a dedicated synthetic PostgreSQL DB, the complete test passed in 16.1 seconds: the first worker tick took 8.7 seconds, the second 4.3 seconds, and cleanup was immediate. That is too close to the test budget under variable CI load; the test limit is now 45 seconds without changing product execution limits or removing assertions. The actual cause of the individual CI delay is unconfirmed; exact-head CI remains required. One diagnostic reused a test DB and failed on a fixture session primary key; another tried an unsupported temp bind mount. Both temporary resources were isolated and subsequent instrumentation used a fresh DB and copied fixture. No production data was used.
+
 ### 2026-12-07 - CI role and historical baseline fixtures
 
 PR #122 commit e7b3d6b failed the K8s role and server-image jobs. The retained-backup fixture connected to a cloned database as the bootstrap DBA even though its functions were owned by the migrator; the new owner check correctly refused it. The image fixture used the current migration entry point to manufacture pre-163 schemas, but that entry point now correctly requires the current recovery functions. The disposable clone is now owned and accessed by the function-owning migrator; an explicitly fixture-only historical migration runner constructs the old baseline, while the final image still performs and verifies the actual upgrade. Local synthetic role smoke passed fresh and legacy scenarios; the final image passed fresh, upgrade-from-147 and release-150 scenarios. Exact-head CI remains required. No production databases were changed.
