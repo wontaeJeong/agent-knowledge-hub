@@ -1,5 +1,9 @@
 # 에이전트 인계
 
+## 2026-12-07 - Independent anonymous publication restore test
+
+A separate synthetic test publishes an anonymous projection, revokes it in the source, restores an earlier dump and applies the signed current policy. The publisher remains independently admissible and an Owner, the old projection still has its published snapshot, and anonymous read is rejected with STALE_VERSION because its current policy binding changed. This establishes a different denial path from the integrated test's blocked publisher. Guest sessions and invitation values in that integrated test are inserted as synthetic SQL fixtures; actual guest enrollment, real provider state and production data were not tested.
+
 ## 2026-12-07 - Independent Owner recovery login test correction
 
 The synthetic recovery login test now keeps the blocked Owner's event subject and recovery-blocked connection intact, signs in the independent reviewer Owner using a local synthetic OIDC provider, and checks that reviewer's fresh group proof and both Owner admission decisions in one database transaction. The previous test logged in as the blocked Owner only after deleting those event rows, so it did not prove the stated behavior. No real IdP or production identity was used.
