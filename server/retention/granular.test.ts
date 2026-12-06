@@ -1888,12 +1888,33 @@ test("only a newer signed class release from the bound source clears an archived
     const initial = await rows();
     expect(initial).toHaveLength(3);
     const held = await capture();
+    // This inventory has a current-only reserved ID. An empty reader list
+    // makes a premature ACL intersection observable without replaying deletions.
+    const currentOnly = readRecoveryLedger(sealExport({
+      ...held, readers: [], tombstones: [],
+      legalHolds: [...held.legalHolds!, {
+        workspace_id: w, id: "retention-class-runtimeResults", active: true,
+        resource_kind: "source", resource_id: "source-a", placed_by: "fixture-owner",
+      }],
+    }, key, signing), key, signing);
+    const readerRows = async () => (await db.query(
+      "SELECT COUNT(*)::int AS n FROM resource_readers WHERE workspace_id=$1", [w],
+    )).rows[0].n;
+    const priorReaders = await readerRows();
+    expect(priorReaders).toBeGreaterThan(0);
+    expect((await db.query("SELECT 1 FROM operations_legal_holds WHERE workspace_id=$1 AND id='retention-class-runtimeResults'", [w])).rowCount).toBe(0);
+    await expect(secureRestoredDatabase(db, currentOnly, identity)).rejects.toThrow("RECOVERY_CLASS_HOLD_SCOPE_CONFLICT");
+    await expect(assertOperationalStartup(db)).rejects.toThrow("QUARANTINED");
+    expect(await readerRows()).toBe(priorReaders);
+    expect(await rows()).toEqual(initial);
     await expect(secureRestoredDatabase(db, beforeOrdinaryPlacements, identity)).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
     await expect(assertOperationalStartup(db)).rejects.toThrow("QUARANTINED");
     expect((await db.query("SELECT resource_kind FROM operations_legal_holds WHERE workspace_id=$1 AND active AND id NOT LIKE 'retention-class-%' ORDER BY resource_kind", [w])).rows.map(r=>r.resource_kind)).toEqual(["page","source","workspace"]);
     await secureRestoredDatabase(db, earlier, identity);
     expect(await rows()).toEqual(initial);
     await secureRestoredDatabase(db, held, identity, true);
+    expect(await rows()).toEqual(initial);
+    await expect(secureRestoredDatabase(db, currentOnly, identity, true)).rejects.toThrow("RECOVERY_CLASS_HOLD_SCOPE_CONFLICT");
     expect(await rows()).toEqual(initial);
     // Operators can append independent audit events on the quarantined copy.
     // Its local sequence is no longer the source archive's ordering boundary.
@@ -2024,21 +2045,21 @@ test("ordinary hold decisions must extend the archived placement history before 
   const prior = await capture();
   for (const resource of resources) await ordinaryWorkspaceHold(true, resource);
   const held = await capture();
-  const { assertOrdinaryHoldContinuity } = await import("./legal-holds");
+  const { assertRecoveryHoldContinuity } = await import("./legal-holds");
   const db = await f.pool.connect();
   try {
     await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     await expect(
-      assertOrdinaryHoldContinuity(db, prior.legalHolds!, true),
+      assertRecoveryHoldContinuity(db, prior.legalHolds!, true),
     ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
-    await assertOrdinaryHoldContinuity(db, held.legalHolds!, true);
+    await assertRecoveryHoldContinuity(db, held.legalHolds!, true);
     for (const resource of resources)
       await ordinaryWorkspaceHold(false, resource);
     const released = await capture();
     await expect(
-      assertOrdinaryHoldContinuity(db, released.legalHolds!, false),
+      assertRecoveryHoldContinuity(db, released.legalHolds!, false),
     ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
-    await assertOrdinaryHoldContinuity(db, released.legalHolds!, true);
+    await assertRecoveryHoldContinuity(db, released.legalHolds!, true);
     for (const change of [
       { resource_id: "different" },
       { workspace_id: randomUUID() },
@@ -2048,7 +2069,7 @@ test("ordinary hold decisions must extend the archived placement history before 
         h.workspace_id === f.workspaceId ? { ...h, ...change } : h,
       );
       await expect(
-        assertOrdinaryHoldContinuity(db, changed, true),
+        assertRecoveryHoldContinuity(db, changed, true),
       ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
     }
     const archived = held.legalHolds!.filter(
@@ -2063,8 +2084,41 @@ test("ordinary hold decisions must extend the archived placement history before 
     await db.query("COMMIT");
     await db.query("BEGIN READ ONLY");
     await expect(
-      assertOrdinaryHoldContinuity(db, held.legalHolds!, true),
+      assertRecoveryHoldContinuity(db, held.legalHolds!, true),
     ).rejects.toThrow("RECOVERY_ORDINARY_HOLD_CONFLICT");
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+});
+
+test("the recovery inventory checks active reserved hold subjects independently of the archive", async () => {
+  const { assertRecoveryHoldContinuity, signedLegalHoldAuthority, classHoldMirrorIds } = await import("./legal-holds");
+  const db = await f.pool.connect();
+  try {
+    await db.query("BEGIN READ ONLY");
+    const archived = await db.query(
+      "SELECT id FROM operations_legal_holds WHERE workspace_id=$1", [f.workspaceId],
+    );
+    expect(archived.rows).toEqual([]);
+    const own = f.workspaceId, other = randomUUID();
+    const validClass = {
+      workspace_id: own, id: "retention-class-drafts", resource_kind: "workspace",
+      resource_id: own, placed_by: "fixture-owner", active: true,
+    };
+    const independent = { ...validClass, workspace_id: other, resource_id: other };
+    const ordinary = { ...validClass, id: randomUUID(), resource_kind: "page", resource_id: "topic" };
+    // The ledger describes the entire database, including earlier test spaces.
+    const existing = await db.query(signedLegalHoldAuthority, [classHoldMirrorIds]);
+    const valid = [...existing.rows, validClass, independent, ordinary];
+    await assertRecoveryHoldContinuity(db, valid, true);
+
+    for (const [kind, id] of [["page", "topic"], ["source", "source-a"], ["workspace", other]]) {
+      const ambiguous = { ...validClass, id: "retention-class-runtimeResults", resource_kind: kind, resource_id: id };
+      await expect(assertRecoveryHoldContinuity(db, [...valid, ambiguous], true))
+        .rejects.toThrow("RECOVERY_CLASS_HOLD_SCOPE_CONFLICT");
+      await assertRecoveryHoldContinuity(db, [...valid, { ...ambiguous, active: false }], true);
+    }
   } finally {
     await db.query("ROLLBACK");
     db.release();

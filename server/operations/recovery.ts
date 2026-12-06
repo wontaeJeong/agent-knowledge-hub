@@ -1,6 +1,6 @@
 import { migrate, assertSchemaCurrent } from "../database";
 import {
-  attachmentLineageKey, assertOrdinaryHoldContinuity, classHoldMirrorIds, signedLegalHoldAuthority,
+  attachmentLineageKey, assertRecoveryHoldContinuity, classHoldMirrorIds, hasMismatchedClassHoldTarget, signedLegalHoldAuthority,
   initializeRecoveryClassObservations, retainArchivedClassMirrors, reconcileRecoveryClassHold, type RecoveryHold,
 } from "../retention/legal-holds";
 import { replayRetentionTombstones } from "../retention/drafts";
@@ -206,7 +206,7 @@ export async function secureRestoredDatabase(
     // Validate before any destructive tombstone replay. Quarantine and
     // revocation are already durable if the signed history is incomplete.
     await db.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
-    await assertOrdinaryHoldContinuity(db, ledger.legalHolds ?? [], !!backupIdentity && ledger.version === 2);
+    await assertRecoveryHoldContinuity(db, ledger.legalHolds ?? [], !!backupIdentity && ledger.version === 2);
     await db.query(
       "CREATE TEMP TABLE current_recovery_readers(workspace_id text,kind text,resource_id text,principal_id text) ON COMMIT DROP",
     );
@@ -307,11 +307,12 @@ export async function secureRestoredDatabase(
       if (!Array.isArray(ledger.legalHolds))
         throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
       // Recheck against the same locked transaction that replaces the rows.
-      await assertOrdinaryHoldContinuity(quarantine, ledger.legalHolds, !!backupIdentity);
+      await assertRecoveryHoldContinuity(quarantine, ledger.legalHolds, !!backupIdentity);
       await retainArchivedClassMirrors(quarantine);
       await quarantine.query("DELETE FROM operations_legal_holds");
       for (const h of ledger.legalHolds) {
-        if (typeof h.active !== "boolean") throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
+        // Older inactive records with ambiguous subjects cannot release a class.
+        if (!h.active && hasMismatchedClassHoldTarget(h)) continue;
         if (
           (
             await quarantine.query("SELECT 1 FROM workspaces WHERE id=$1", [
@@ -319,8 +320,6 @@ export async function secureRestoredDatabase(
             ])
           ).rowCount
         ) {
-          if (classHoldMirrorIds.some(id => id === h.id) &&
-              (h.resource_kind !== "workspace" || h.resource_id !== h.workspace_id)) continue;
           await reconcileRecoveryClassHold(quarantine, h, !!backupIdentity);
           await quarantine.query(
             "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,active,placed_by) VALUES($1,$2,$3,$4,$5,$6)",

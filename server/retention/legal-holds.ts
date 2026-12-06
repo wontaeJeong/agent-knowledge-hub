@@ -54,15 +54,27 @@ export interface RecoveryHold {
   class_observed_sequence?: string | null;
 }
 
+export function hasMismatchedClassHoldTarget(hold: RecoveryHold) {
+  return classHoldMirrorIds.some(id => id === hold.id) &&
+    (hold.resource_kind !== "workspace" || hold.resource_id !== hold.workspace_id);
+}
+
 /** Ordinary placements have immutable IDs. The Owner API replaces a hold with
  * a new ID and retains the prior row as inactive. A signed snapshot that
  * extends that history must contain every archived ID, with the same subject
  * and placer. Its explicit inactive decision is later than placement even
  * when both captures have the same timestamp. Class IDs are reusable and
  * follow the separate audit-sequence protocol below. */
-export async function assertOrdinaryHoldContinuity(
+export async function assertRecoveryHoldContinuity(
   db: PoolClient, signed: RecoveryHold[], sourceBound: boolean,
 ) {
+  // Current signed holds can postdate the dump. Check the complete inventory
+  // before comparing archived placements or interpreting class releases.
+  for (const hold of signed) {
+    if (typeof hold.active !== "boolean") throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
+    if (hold.active && hasMismatchedClassHoldTarget(hold))
+      throw Error("RECOVERY_CLASS_HOLD_SCOPE_CONFLICT");
+  }
   const conflicts = await db.query(`
     SELECT 1 FROM operations_legal_holds archived
     LEFT JOIN jsonb_to_recordset($1::jsonb) AS current_hold(
