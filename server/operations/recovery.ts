@@ -1,3 +1,4 @@
+import { assertDirectoryEventControlSchema } from "../identity/directory-event-controls";
 import { migrate, assertSchemaCurrent } from "../database";
 import {
   attachmentLineageKey, assertRecoveryHoldContinuity, classHoldMirrorIds, hasMismatchedClassHoldTarget, signedLegalHoldAuthority,
@@ -64,9 +65,20 @@ export async function captureRecoveryLedger(
       )
     ).rows;
     const sourceSyncRetirements = await captureSourceSyncRetirements(db);
+    await assertDirectoryEventControlSchema(db, "RECOVERY_DIRECTORY_SCHEMA_UNSUPPORTED");
+    const directoryFences = (await db.query(`
+      SELECT principal_id,bool_and(source_active) AS source_active FROM (
+        SELECT s.principal_id, CASE WHEN c.recovery_blocked THEN coalesce(f.reauthorized,false)
+          ELSE s.active AND NOT s.manual_disabled AND c.active AND p.active END AS source_active
+        FROM identity_event_subjects s JOIN identity_event_connections c ON c.id=s.connection_id
+          JOIN access_principals p ON p.id=s.principal_id LEFT JOIN identity_recovery_fences f ON f.principal_id=s.principal_id
+        UNION ALL SELECT principal_id,source_active AND reauthorized FROM identity_recovery_fences
+      ) snapshots GROUP BY principal_id ORDER BY principal_id`,
+    )).rows;
     const sealed = sealExport(
       {
-        version: 2,
+        version: 3,
+        directoryFences,
         at: new Date().toISOString(),
         tombstones,
         readers,
@@ -90,7 +102,8 @@ export async function captureRecoveryLedger(
   }
 }
 interface RecoveryLedger {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
+  directoryFences?: {principal_id: string; source_active: boolean}[];
   sourceSyncRetirements?: SourceSyncRetirement[];
   source?: { database: string; systemIdentifier: string };
   nativeInputRemovals?: {
@@ -135,7 +148,7 @@ export function readRecoveryLedger(
   const ledger = openExport(encrypted, key, signingKey) as RecoveryLedger;
   const age = Date.now() - new Date(ledger.at).getTime();
   if (
-    ![1, 2].includes(ledger.version) ||
+    ![1, 2, 3].includes(ledger.version) ||
     !Array.isArray(ledger.tombstones) ||
     !Array.isArray(ledger.readers) ||
     !Number.isFinite(age) ||
@@ -196,7 +209,7 @@ export async function secureRestoredDatabase(
   }
   if (
     backupIdentity &&
-    ledger.version === 2 &&
+    ledger.version >= 2 &&
     (!ledger.source ||
       ledger.source.database !== backupIdentity.database ||
       ledger.source.systemIdentifier !== backupIdentity.systemIdentifier)
@@ -205,12 +218,21 @@ export async function secureRestoredDatabase(
   const db = await pool.connect();
   try {
     await db.query("BEGIN");
-    if (ledger.version === 2 && !Array.isArray(ledger.legalHolds))
+    if (ledger.version >= 2 && !Array.isArray(ledger.legalHolds))
       throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
+    if (backupIdentity && (ledger.version < 3 || !Array.isArray(ledger.directoryFences) ||
+      ledger.directoryFences.some((entry) => !entry || typeof entry !== "object" || !/^[a-f0-9]{64}$/.test(entry.principal_id) || typeof entry.source_active !== "boolean")))
+      throw Error("CURRENT_DIRECTORY_AUTHORITY_REQUIRED");
     // Validate before any destructive tombstone replay. Quarantine and
     // revocation are already durable if the signed history is incomplete.
     await db.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
-    await assertRecoveryHoldContinuity(db, ledger.legalHolds ?? [], !!backupIdentity && ledger.version === 2);
+    await assertRecoveryHoldContinuity(db, ledger.legalHolds ?? [], !!backupIdentity && ledger.version >= 2);
+    if (ledger.version >= 3) {
+      if (!Array.isArray(ledger.directoryFences) || ledger.directoryFences.some((entry) => !entry || typeof entry !== "object" || !/^[a-f0-9]{64}$/.test(entry.principal_id) || typeof entry.source_active !== "boolean"))
+        throw Error("CURRENT_DIRECTORY_AUTHORITY_REQUIRED");
+      for (const entry of ledger.directoryFences)
+        await db.query("INSERT INTO identity_recovery_fences(principal_id,source_active) VALUES($1,$2) ON CONFLICT(principal_id) DO UPDATE SET source_active=excluded.source_active,reauthorized=false", [entry.principal_id,entry.source_active]);
+    }
     await db.query(
       "CREATE TEMP TABLE current_recovery_readers(workspace_id text,kind text,resource_id text,principal_id text) ON COMMIT DROP",
     );
@@ -254,7 +276,7 @@ export async function secureRestoredDatabase(
     if (ledger.version === 1 && (await quarantine.query(
       "SELECT 1 FROM operations_erased_artifacts WHERE artifact_kind='attachment-version' LIMIT 1",
     )).rowCount) throw Error("CURRENT_ARTIFACT_DELETION_LEDGER_REQUIRED");
-    if (ledger.version === 2) {
+    if (ledger.version >= 2) {
       if (!Array.isArray(ledger.erasedArtifacts))
         throw Error("CURRENT_ARTIFACT_DELETION_LEDGER_REQUIRED");
       // The current signed inventory is complete. An extra restored tombstone
@@ -307,7 +329,7 @@ export async function secureRestoredDatabase(
           )
             throw Error("RECOVERY_ARTIFACT_LEDGER_CONFLICT");
     }
-    if (ledger.version === 2) {
+    if (ledger.version >= 2) {
       if (!Array.isArray(ledger.legalHolds))
         throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
       // Recheck against the same locked transaction that replaces the rows.
@@ -340,12 +362,12 @@ export async function secureRestoredDatabase(
       }
     }
     const sourceSyncTargets = await replaySourceSyncRetirements(quarantine,ledger.sourceSyncRetirements);
-    if (ledger.version === 2) {
+    if (ledger.version >= 2) {
       for (const workspaceId of new Set((ledger.erasedArtifacts ?? []).filter(a => ["draft","published-version","source-snapshot","attachment-version","runtime-answer","runtime-job"].includes(a.artifact_kind)).map(a => a.workspace_id)))
         if ((await quarantine.query("SELECT 1 FROM workspaces WHERE id=$1",[workspaceId])).rowCount)
           await replayRetentionTombstones(quarantine, workspaceId);
     }
-    if (ledger.version === 2 && !Array.isArray(ledger.erasureScopes))
+    if (ledger.version >= 2 && !Array.isArray(ledger.erasureScopes))
       throw Error("CURRENT_ERASURE_SCOPE_LEDGER_REQUIRED");
     for (const workspaceId of new Set([
       ...ledger.tombstones
@@ -377,7 +399,7 @@ export async function secureRestoredDatabase(
     await quarantine.query(
       "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) SELECT id,'restore-quarantine','source','__all__','[]','[]',false,'recovery-verifier' FROM workspaces ON CONFLICT DO NOTHING",
     );
-    if (ledger.version === 2) {
+    if (ledger.version >= 2) {
       if (!Array.isArray(ledger.nativeInputRemovals))
         throw Error("CURRENT_IMPORT_REMOVAL_LEDGER_REQUIRED");
       for (const removal of ledger.nativeInputRemovals)
@@ -426,7 +448,7 @@ export async function secureRestoredDatabase(
     deletedHashes,
   };
 }
-export async function assertOperationalStartup(pool: Pool) {
+export async function assertOperationalStartup(pool: Pick<Pool, "query">) {
   if (
     (
       await pool.query(

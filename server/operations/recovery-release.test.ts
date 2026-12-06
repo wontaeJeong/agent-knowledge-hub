@@ -1,6 +1,8 @@
 import {mkdtemp, mkdir,rm,writeFile,realpath,readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
+import { assertDirectoryEventAdmission } from "../identity/directory-event-controls";
+import { syncIdentity, effectiveAccess } from "../access/index";
 import {bindExtractedContent} from "./recovery-files";
 import { test, expect } from "bun:test";
 import { createServer, type Server, type IncomingMessage } from "node:http";
@@ -95,6 +97,99 @@ test("a current legal hold rejects signed deletion without redacting the restore
     await cleanup();
   }
 }, 30_000);
+
+test("a current directory denial created after the backup survives signed recovery", async () => {
+  const { f, cleanup } = await isolatedRecoveryFixture();
+  const name = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
+  let restored: Pool | undefined, created = false;
+  try {
+    await adoptFixture(f.pool, f.workspaceId);
+    const issuer = "https://synthetic-idp.invalid", subject = "disabled-after-backup";
+    const principal = digest(issuer + "\0" + subject);
+    await f.pool.query("INSERT INTO access_principals(id,issuer,subject) VALUES($1,$2,$3)", [principal,issuer,subject]);
+    const sourceDb = (await f.pool.query("SELECT current_database() AS name")).rows[0].name;
+    const sourceSystem = (await f.pool.query("SELECT system_identifier::text AS id FROM pg_control_system()")).rows[0].id;
+    const dump = run(["pg_dump","-U","knowledge","-d",sourceDb,"-Fc"]);
+    const space = (await f.pool.query("SELECT namespace_id FROM access_spaces WHERE workspace_id=$1",[f.workspaceId])).rows[0];
+    await f.pool.query("INSERT INTO identity_event_connections(id,workspace_id,namespace_id,configuration_hash,approved_by,active) VALUES('newer-stream',$1,$2,'fixture','fixture-owner',true)", [f.workspaceId,space.namespace_id]);
+    await f.pool.query("INSERT INTO identity_event_subjects(connection_id,principal_id,subject,last_sequence,active,owns_membership) VALUES('newer-stream',$1,$2,1,false,true)", [principal,subject]);
+    const key = "synthetic-denial-key".repeat(4), signing = "synthetic-independent-signature".repeat(4);
+    const ledger = readRecoveryLedger(await captureRecoveryLedger(f.pool,key,signing),key,signing);
+    run(["createdb","-U","knowledge",name]); created = true;
+    run(["pg_restore","-U","knowledge","--no-owner","--exit-on-error","-d",name],dump);
+    const url = new URL(process.env.TEST_DATABASE_URL!); url.pathname = "/" + name;
+    restored = new Pool({connectionString:url.href});
+    const backupIdentity = {backupId:"synthetic-backup",database:sourceDb,systemIdentifier:sourceSystem,databaseSha256:digest(dump)};
+    await expect(secureRestoredDatabase(restored,{...ledger,version:2},backupIdentity)).rejects.toThrow("CURRENT_DIRECTORY_AUTHORITY_REQUIRED");
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
+    await secureRestoredDatabase(restored,ledger,backupIdentity);
+    const db = await restored.connect();
+    try { await expect(assertDirectoryEventAdmission(db,principal)).rejects.toThrow("UNAUTHENTICATED"); }
+    finally { db.release(); }
+  } finally {
+    await restored?.end();
+    if (created) run(["dropdb","-U","knowledge",name]);
+    await f.pool.end(); await cleanup();
+  }
+}, 30000);
+
+test("explicit signed reauthorization needs a current positive provider snapshot", async () => {
+  const { f, cleanup } = await isolatedRecoveryFixture();
+  const name = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
+  const extraction = await mkdtemp(join(await realpath(tmpdir()),"akh-verified-restore-"));
+  const content = join(extraction,"content");
+  await mkdir(content,{mode:0o700});
+  let restored: Pool | undefined, created = false;
+  try {
+    await adoptFixture(f.pool,f.workspaceId);
+    const issuer="https://synthetic-reauthorization.invalid", owner=digest(issuer+"\0owner"), reviewer=digest(issuer+"\0reviewer");
+    for (const [id,subject] of [[owner,"owner"],[reviewer,"reviewer"]])
+      await f.pool.query("INSERT INTO access_principals(id,issuer,subject) VALUES($1,$2,$3)",[id,issuer,subject]);
+    const sourceDb=(await f.pool.query("SELECT current_database() AS name")).rows[0].name;
+    const sourceSystem=(await f.pool.query("SELECT system_identifier::text AS id FROM pg_control_system()")).rows[0].id;
+    const dump=run(["pg_dump","-U","knowledge","-d",sourceDb,"-Fc"]);
+    const namespace=(await f.pool.query("SELECT namespace_id FROM access_spaces WHERE workspace_id=$1",[f.workspaceId])).rows[0].namespace_id;
+    await f.pool.query("INSERT INTO identity_event_connections(id,workspace_id,namespace_id,configuration_hash,approved_by,active) VALUES('source-stream',$1,$2,'fixture','fixture-owner',true)",[f.workspaceId,namespace]);
+    await f.pool.query("INSERT INTO identity_event_subjects(connection_id,principal_id,subject,last_sequence,active,owns_membership) VALUES('source-stream',$1,'owner',1,false,true)",[owner]);
+    const key="reauthorization-fixture-key".repeat(4), signing="reauthorization-independent-signing".repeat(4);
+    const signedNow=async()=>readRecoveryLedger(await captureRecoveryLedger(f.pool,key,signing),key,signing);
+    run(["createdb","-U","knowledge",name]); created=true;
+    run(["pg_restore","-U","knowledge","--no-owner","--exit-on-error","-d",name],dump);
+    const url=new URL(process.env.TEST_DATABASE_URL!);url.pathname="/"+name;restored=new Pool({connectionString:url.href});
+    await secureRestoredDatabase(restored,await signedNow(),{backupId:"synthetic-backup",database:sourceDb,systemIdentifier:sourceSystem,databaseSha256:digest(dump)},false,true);
+    await bindExtractedContent(restored,content,new Map());
+    const identity=await verifiedRestoreIdentity(restored);
+    const workspaces=(await restored.query("SELECT id FROM workspaces ORDER BY id")).rows.map(row=>row.id);
+    const makePolicy=()=>({version:3,collectedAt:new Date().toISOString(),maxAgeMs:900000,...identity,
+      organization:{id:"synthetic-org",active:true,members:[owner,reviewer]},operators:[owner],
+      principals:[{principalId:owner,issuer,subject:"owner",kind:"human",active:true,teamCreate:false},{principalId:reviewer,issuer,subject:"reviewer",kind:"human",active:true,teamCreate:false}],
+      teams:[{id:"synthetic-team",slug:"synthetic-team",name:"Synthetic",members:[{principalId:owner,role:"owner",active:true},{principalId:reviewer,role:"member",active:true}]}],
+      spaces:workspaces.map(workspaceId=>({workspaceId,namespaceId:"synthetic-team",kind:"team",slug:workspaceId,visibility:"private",owners:[owner],grants:[{principalId:reviewer,role:"maintain"}],reviewers:[{principalId:reviewer,qualified:true,qualifiedAt:new Date().toISOString()}],minimumApprovals:1,readers:[]})),
+      directoryReauthorizations:[{principalId:owner,providerCheckedAt:new Date().toISOString(),providerStatus:"active"}],
+    });
+    const request=async(policy:ReturnType<typeof makePolicy>)=>{
+      const config={encrypted:sealExport(policy,key,signing),key,signingKey:signing,operatorId:owner};
+      const preview=await previewCurrentPolicyRelease(restored!,config);
+      return releaseCurrentPolicy(restored!,{...config,previewId:preview.id,previewHash:preview.previewHash,confirm:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"});
+    };
+    await expect(request(makePolicy())).rejects.toThrow("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
+    await expect(syncIdentity(restored,{issuer,subject:"owner"})).rejects.toThrow("UNAUTHENTICATED");
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
+    await f.pool.query("UPDATE identity_event_subjects SET active=true,last_sequence=2 WHERE principal_id=$1",[owner]);
+    await refreshRestoredLedger(restored,await signedNow(),content);
+    const stale=makePolicy();stale.directoryReauthorizations[0].providerCheckedAt="2020-01-01T00:00:00.000Z";
+    await expect(request(stale)).rejects.toThrow("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
+    expect(await request(makePolicy())).toMatchObject({released:true,requiresNewSsoLogin:true});
+    const db=await restored.connect();try{await expect(assertDirectoryEventAdmission(db,owner)).resolves.toBeUndefined();}finally{db.release();}
+    expect(await syncIdentity(restored,{issuer,subject:"owner"})).toBe(owner);
+    expect((await effectiveAccess(restored,{workspaceId:f.workspaceId,principalId:owner})).role).toBe("admin");
+    await restored.query("UPDATE access_principals SET active=false WHERE id=$1",[owner]);
+    await restored.query("UPDATE access_principals SET active=true WHERE id=$1",[owner]);
+    await expect(syncIdentity(restored,{issuer,subject:"owner"})).rejects.toThrow("UNAUTHENTICATED");
+  } finally {
+    await restored?.end();if(created)run(["dropdb","-U","knowledge",name]);await f.pool.end();await cleanup();await rm(extraction,{recursive:true,force:true});
+  }
+},30000);
 
 test("actual dump restore→signed current owner/qualified reviewer import→explicit release→actual NEW OIDC login only", async () => {
   if (
@@ -484,14 +579,41 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       (await restored.query("SELECT count(*) FROM resource_readers")).rows[0]
         .count,
     ).toBe("0");
-    expect(
-      await releaseCurrentPolicy(restored, {
-        ...config,
-        previewId: preview.id,
-        previewHash: preview.previewHash,
-        confirm: "RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY",
-      }),
-    ).toMatchObject({ released: true, requiresNewSsoLogin: true });
+    // A canonical active Owner who is fenced by retired directory authority
+    // cannot perform any management action after quarantine is lifted.
+    await restored.query(
+      "INSERT INTO identity_event_connections(id,workspace_id,namespace_id,configuration_hash,approved_by,active,recovery_blocked) VALUES('synthetic-restored-stream',$1,'recovery-current-team','fixture',$2,false,true)",
+      [f.workspaceId, owner],
+    );
+    await restored.query(
+      "INSERT INTO identity_event_subjects(connection_id,principal_id,subject,last_sequence,active,owns_membership) VALUES('synthetic-restored-stream',$1,'owner',1,true,true)",
+      [owner],
+    );
+    await expect(releaseCurrentPolicy(restored, {
+      ...config, previewId: preview.id, previewHash: preview.previewHash,
+      confirm: "RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY",
+    })).rejects.toThrow("CURRENT_ADMISSIBLE_OWNER_REQUIRED");
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
+    const independentPolicy = {
+      ...policy,
+      teams: policy.teams.map(team => ({...team, members: team.members.map(member =>
+        member.principalId === reviewer ? {...member, role:"owner"} : member)})),
+      spaces: policy.spaces.map(space => ({...space, owners:[owner, reviewer]})),
+    };
+    const independentConfig = {...config, encrypted:sealExport(independentPolicy,key,signing)};
+    const independentPreview = await previewCurrentPolicyRelease(restored,independentConfig);
+    expect(await releaseCurrentPolicy(restored, {
+      ...independentConfig, previewId:independentPreview.id, previewHash:independentPreview.previewHash,
+      confirm:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY",
+    })).toMatchObject({released:true,requiresNewSsoLogin:true});
+    const admitted = await restored.connect();
+    try {
+      await expect(assertDirectoryEventAdmission(admitted,owner)).rejects.toThrow("UNAUTHENTICATED");
+      await expect(assertDirectoryEventAdmission(admitted,reviewer)).resolves.toBeUndefined();
+    } finally { admitted.release(); }
+    // Restore the original synthetic login fixture for the remaining OAuth checks.
+    await restored.query("DELETE FROM identity_event_subjects WHERE connection_id='synthetic-restored-stream'");
+    await restored.query("DELETE FROM identity_event_connections WHERE id='synthetic-restored-stream'");
     await assertOperationalStartup(restored);
     const unauthenticatedGuard=await restored.connect();try{
     await expect(
