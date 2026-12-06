@@ -1,5 +1,9 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - Incorrect Owner in recovery OIDC test
+
+The initial recovery test released quarantine with an independent reviewer as Owner but then deleted the blocked Owner's synthetic event rows and logged in as that blocked Owner. Independent review found the test did not prove the claimed login. A new assertion first reproduced the principal mismatch. The corrected synthetic provider logs in as the independent reviewer without deleting the blocked Owner's rows, and one database transaction checks the live reviewer group proof, retained blocked stream and both admission decisions. Actual IdP access was not tested.
+
 ### 2026-12-07 - Group proof did not check recovered-only subject fences
 
 A verified group proof could be recorded for a synthetic subject whose recovery fence existed but whose directory event row was absent from the old backup. The regression reproduced the successful sync despite an expected denial. The group synchronization path now checks the same admission fence before recording proof or projecting membership. The existing access check also blocked the subject; no production identity was used.

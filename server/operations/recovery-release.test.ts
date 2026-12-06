@@ -258,7 +258,7 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
         );
       if (req.url === "/realm/userinfo")
         return res.end(
-          JSON.stringify({ sub: "owner", groups: ["current-org"] }),
+          JSON.stringify({ sub: "qualified-reviewer", groups: ["current-org"] }),
         );
       if (req.url === "/realm/token") {
         let body = "";
@@ -277,7 +277,7 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
             Buffer.from(
               JSON.stringify({
                 iss: issuer,
-                sub: "owner",
+                sub: "qualified-reviewer",
                 aud: "knowledge-hub",
                 iat: now,
                 exp: now + 300,
@@ -654,14 +654,11 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       await expect(assertDirectoryEventAdmission(admitted,owner)).rejects.toThrow("UNAUTHENTICATED");
       await expect(assertDirectoryEventAdmission(admitted,reviewer)).resolves.toBeUndefined();
     } finally { admitted.release(); }
-    // Restore the original synthetic login fixture for the remaining OAuth checks.
-    await restored.query("DELETE FROM identity_event_subjects WHERE connection_id='synthetic-restored-stream'");
-    await restored.query("DELETE FROM identity_event_connections WHERE id='synthetic-restored-stream'");
     await assertOperationalStartup(restored);
     expect((await restored.query("SELECT count(*) FROM workflow_audience_sessions WHERE workspace_id=$1",[f.workspaceId])).rows[0].count).toBe("0");
     const oldAudienceRow=(await restored.query("SELECT data FROM workflow_audience_publications WHERE workspace_id=$1 AND id=$2",[f.workspaceId,oldPublic.id])).rows[0];
     expect(Object.hasOwn(oldAudienceRow.data,"tokenHash")).toBe(false);
-    await expect(new ControlledAudiences(restored).read(f.workspaceId,oldPublic.id)).rejects.toThrow("STALE_VERSION");
+    await expect(new ControlledAudiences(restored).read(f.workspaceId,oldPublic.id)).rejects.toThrow("UNAUTHENTICATED");
     const unauthenticatedGuard=await restored.connect();try{
     await expect(
       assertReleasedImportContext(
@@ -734,6 +731,22 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     const authenticatedRequest = { headers: { cookie } } as IncomingMessage,
       authenticated = await auth.authenticate(authenticatedRequest);
     expect(authenticated).not.toBeNull();
+    expect(authenticated!.principalId).toBe(reviewer);
+    expect((await effectiveAccess(restored,{workspaceId:f.workspaceId,principalId:reviewer})).space.owner).toBe(true);
+    // In one transaction verify the independently admitted Owner's live proof
+    // and the original blocked Owner's unchanged recovered stream and fence.
+    const identityCheck=await restored.connect();
+    try {
+      await identityCheck.query("BEGIN");
+      const retainedStream=await identityCheck.query("SELECT c.active,c.recovery_blocked,s.principal_id FROM identity_event_connections c JOIN identity_event_subjects s ON s.connection_id=c.id WHERE c.id='synthetic-restored-stream' FOR SHARE OF c,s");
+      expect(retainedStream.rows).toEqual([{active:false,recovery_blocked:true,principal_id:owner}]);
+      const proof=await identityCheck.query("SELECT 1 FROM identity_directory_proofs WHERE principal_id=$1 AND issuer=$2 AND valid_until>clock_timestamp()",[reviewer,issuer]);
+      expect(proof.rowCount).toBe(1);
+      await expect(assertDirectoryEventAdmission(identityCheck,owner)).rejects.toThrow("UNAUTHENTICATED");
+      await expect(assertDirectoryEventAdmission(identityCheck,reviewer)).resolves.toBeUndefined();
+      await identityCheck.query("COMMIT");
+    } catch(e) { await identityCheck.query("ROLLBACK"); throw e; }
+    finally { identityCheck.release(); }
     const authenticatedGuard=await restored.connect();try{
     await assertReleasedImportContext(
       authenticatedGuard,

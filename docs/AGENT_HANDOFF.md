@@ -1,5 +1,9 @@
 # 에이전트 인계
 
+## 2026-12-07 - Independent Owner recovery login test correction
+
+The synthetic recovery login test now keeps the blocked Owner's event subject and recovery-blocked connection intact, signs in the independent reviewer Owner using a local synthetic OIDC provider, and checks that reviewer's fresh group proof and both Owner admission decisions in one database transaction. The previous test logged in as the blocked Owner only after deleting those event rows, so it did not prove the stated behavior. No real IdP or production identity was used.
+
 ## 2026-12-07 - Directory event recovery review corrections
 
 ACL-007, ACL-013, SEC-009, LIF-006. Independent review found that the earlier positive reauthorization was unsafe: restored directory streams cannot receive later disables, and the normal OIDC group sync rejects their recovery-blocked connections. Reauthorization is now rejected and old `reauthorized=true` flags do not admit the principal. Recovery can release only with a separate admissible Owner; one synthetic fresh OIDC/group-sync path was exercised. This does not prove actual provider availability or that any particular production Owner can log in.
