@@ -10,7 +10,7 @@ import {
   MUTATION_GATE,
   sealExport,
   openExport,
-  replayTombstones,
+  stageRecoveredTombstones,
   type Tombstone,
 } from "./service";
 import { revokeHistoricalAuthority } from "./current-policy";
@@ -225,12 +225,12 @@ export async function secureRestoredDatabase(
   } finally {
     db.release();
   }
-  await replayTombstones(pool, ledger.tombstones);
   // Access state is intentionally NOT a restored snapshot's authority to reopen the service.
   const quarantine = await pool.connect();
   try {
     await quarantine.query("BEGIN");
     await quarantine.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
+    await stageRecoveredTombstones(quarantine, ledger.tombstones);
     if (!refreshExisting) {
       await initializeRecoveryClassObservations(quarantine);
       await quarantine.query("DELETE FROM operations_recovery_acl");

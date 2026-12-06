@@ -211,7 +211,7 @@ export interface Tombstone {
   delete_content: boolean;
   approved_by: string;
 }
-async function applyTombstone(db: PoolClient, t: Tombstone) {
+async function restrictTombstoneAccess(db: PoolClient, t: Tombstone) {
   // Intersection only: restored grants are never used as authority to add readers.
   await db.query(
     "DELETE FROM resource_readers WHERE workspace_id=$1 AND kind=$2 AND resource_id=$3 AND NOT(principal_id=ANY($4::text[]))",
@@ -224,6 +224,15 @@ async function applyTombstone(db: PoolClient, t: Tombstone) {
       t.workspace_id,
     ]);
     await db.query(
+      "UPDATE storage_tickets SET revoked=true WHERE workspace_id=$1",
+      [t.workspace_id],
+    );
+  }
+}
+async function applyTombstone(db: PoolClient, t: Tombstone) {
+  await restrictTombstoneAccess(db,t);
+  if (t.delete_content) {
+    await db.query(
       "UPDATE sources SET data=jsonb_set(data,'{content}','\"\"'::jsonb) WHERE workspace_id=$1 AND id=$2 AND $3='source'",
       [t.workspace_id, t.resource_id, t.resource_kind],
     );
@@ -231,10 +240,26 @@ async function applyTombstone(db: PoolClient, t: Tombstone) {
       "UPDATE versions SET data=jsonb_set(data,'{content}','\"\"'::jsonb) WHERE workspace_id=$1 AND page_id=$2 AND $3='page'",
       [t.workspace_id, t.resource_id, t.resource_kind],
     );
-    await db.query(
-      "UPDATE storage_tickets SET revoked=true WHERE workspace_id=$1",
-      [t.workspace_id],
-    );
+  }
+}
+async function insertTombstone(db: PoolClient, t: Tombstone) {
+  await db.query(
+    "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING",
+    [
+      t.workspace_id,t.id,t.resource_kind,t.resource_id,JSON.stringify(t.blob_hashes),
+      JSON.stringify(t.allowed_readers),t.delete_content,t.approved_by,
+    ],
+  );
+}
+
+/** The isolated restore holds the exclusive gate. Destructive replay follows
+ * the canonical lineage and current signed holds in the same transaction. */
+export async function stageRecoveredTombstones(db: PoolClient, records: Tombstone[]) {
+  for (const t of records) {
+    const workspace = await db.query("SELECT 1 FROM workspaces WHERE id=$1", [t.workspace_id]);
+    if (!workspace.rowCount) continue;
+    await restrictTombstoneAccess(db,t);
+    await insertTombstone(db,t);
   }
 }
 /** Restore-only trusted orchestration input from a verified current signed ledger, never an HTTP DTO. */
@@ -251,19 +276,7 @@ export async function replayTombstones(pool: Pool, records: Tombstone[]) {
       continue;
     await transaction(pool, t.workspace_id, async (db) => {
       await applyTombstone(db, t);
-      await db.query(
-        "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING",
-        [
-          t.workspace_id,
-          t.id,
-          t.resource_kind,
-          t.resource_id,
-          JSON.stringify(t.blob_hashes),
-          JSON.stringify(t.allowed_readers),
-          t.delete_content,
-          t.approved_by,
-        ],
-      );
+      await insertTombstone(db,t);
     });
   }
 }

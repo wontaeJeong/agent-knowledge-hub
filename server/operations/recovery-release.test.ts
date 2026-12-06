@@ -53,6 +53,49 @@ async function isolatedRecoveryFixture() {
     process.env.TEST_DATABASE_URL = original;
   }
 }
+
+test("a current legal hold rejects signed deletion without redacting the restored source", async () => {
+  const { f, cleanup } = await isolatedRecoveryFixture();
+  const database = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
+  let restored: Pool | undefined;
+  let created = false;
+  try {
+    const original = (await f.pool.query(
+      "SELECT data FROM sources WHERE workspace_id=$1 AND id=$2", [f.workspaceId,source.id],
+    )).rows[0].data;
+    const sourceDatabase = (await f.pool.query("SELECT current_database() AS name")).rows[0].name;
+    const dump = run(["pg_dump","-U","knowledge","-d",sourceDatabase,"-Fc"]);
+    await f.pool.query(
+      "INSERT INTO operations_tombstones(workspace_id,id,resource_kind,resource_id,blob_hashes,allowed_readers,delete_content,approved_by) VALUES($1,'approved-erasure','source',$2,'[]','[]',true,'owner')",
+      [f.workspaceId,source.id],
+    );
+    await f.pool.query(
+      "INSERT INTO operations_legal_holds(workspace_id,id,resource_kind,resource_id,active,placed_by) VALUES($1,'later-hold','source',$2,true,'owner')",
+      [f.workspaceId,source.id],
+    );
+    const key = "synthetic-held-restore-key".repeat(4);
+    const signing = "independent-held-restore-signing".repeat(4);
+    const ledger = readRecoveryLedger(await captureRecoveryLedger(f.pool,key,signing),key,signing);
+    run(["createdb","-U","knowledge",database]);
+    created = true;
+    run(["pg_restore","-U","knowledge","--no-owner","--exit-on-error","-d",database], dump);
+    const url = new URL(process.env.TEST_DATABASE_URL!);
+    url.pathname = "/" + database;
+    restored = new Pool({connectionString:url.href});
+    await expect(secureRestoredDatabase(restored,ledger)).rejects.toThrow("LEGAL_HOLD_BLOCKS_RECOVERY_ERASURE");
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("RESTORED_DATABASE_QUARANTINED_CURRENT_IDENTITY_IMPORT_REQUIRED");
+    const retained = await restored.query(
+      "SELECT data FROM sources WHERE workspace_id=$1 AND id=$2", [f.workspaceId,source.id],
+    );
+    expect(retained.rows[0].data).toEqual(original);
+  } finally {
+    await restored?.end();
+    if (created) run(["dropdb","-U","knowledge",database]);
+    await f.pool.end();
+    await cleanup();
+  }
+}, 30_000);
+
 test("actual dump restore→signed current owner/qualified reviewer import→explicit release→actual NEW OIDC login only", async () => {
   if (
     !/^akh_[a-zA-Z0-9_]+$/.test(
