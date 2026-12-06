@@ -1,3 +1,4 @@
+import { webhookReceiptId } from "../integrations/webhook-lifecycle";
 import { randomUUID } from "node:crypto";
 import { acquireSharedMutationGate } from "../operations/gate";
 import type { Pool, PoolClient } from "pg";
@@ -246,13 +247,17 @@ export class JobService {
       if (protectedPages.rowCount) throw Error("DOCUMENT_PROTECTED");
     }
   }
-  async enqueue(ctx: Context, input: unknown) {
+  /** Trusted DB-only admission hook; never supplied by HTTP input. */
+  async enqueue(ctx: Context, input: unknown, admissionGuard?: (db: PoolClient) => Promise<void>) {
     Object.freeze(ctx);
     const parsed = parseJobInput(input);
+    if (parsed.kind === "ingest" && webhookReceiptId(parsed.key) && !admissionGuard)
+      throw Error("EXECUTION_SCOPE_CONFLICT");
     await this.hooks.revalidateIdentity?.(this.identity(ctx));
-    return this.request(ctx, "jobs.run", (db) =>
-      this.enqueueIn(db, ctx, parsed),
-    );
+    return this.request(ctx, "jobs.run", async (db) => {
+      await admissionGuard?.(db);
+      return this.enqueueIn(db, ctx, parsed);
+    });
   }
   private async enqueueIn(db: PoolClient, ctx: Context, input: JobInput) {
     const hash = fingerprint(input),
@@ -487,9 +492,11 @@ export class JobService {
       return { id, status };
     });
   }
-  async retry(ctx: Context, id: string) {
+  async retry(ctx: Context, id: string, admissionGuard?: (db: PoolClient) => Promise<void>) {
     return this.request(ctx, "jobs.manage", async (db) => {
       const row = await this.owned(db, ctx, id);
+      if (row.kind === "ingest" && webhookReceiptId(row.idempotency_key) && !admissionGuard)
+        throw Error("WEBHOOK_RETRY_REQUIRED");
       if (row.status !== "dead" || row.attempts >= 10)
         throw Error("JOB_NOT_RETRYABLE");
       const execution = await this.resolve(db, this.rowIdentity(row));
@@ -502,6 +509,7 @@ export class JobService {
         tokens: Number(row.reserved_tokens),
         costMicros: Number(row.reserved_cost_micros),
       });
+      await admissionGuard?.(db);
       // Keep completed effect stages, but subsequent budget accounting starts at
       // the next monotonically increasing attempt (max10 over the job lifetime).
       await db.query(

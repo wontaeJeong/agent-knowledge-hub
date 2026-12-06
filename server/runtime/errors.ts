@@ -1,3 +1,4 @@
+import {webhookErrorStatuses} from "../integrations/webhooks";
 import {executionErrorStatuses} from '../refinement/execution';
 import {governanceErrorStatuses} from '../workflows/governance/http';
 /** Explicit public codes only: native/provider messages and paths must never become responses. */
@@ -5,6 +6,7 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
   Object.freeze(
     Object.assign(Object.create(null), {
       ...executionErrorStatuses,
+      ...webhookErrorStatuses,
       ...governanceErrorStatuses,
       PERSONAL_LIBRARY_CAPACITY:409,
       FAVORITE_BOUNDARY:409,
@@ -59,6 +61,9 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
       INDEPENDENT_EXECUTION_REQUIRED: 409,
       UNKNOWN_TOOL: 400,
       UNKNOWN_OPERATION: 400,
+      UNSUPPORTED_OPERATION: 400,
+      SCOPED_CREDENTIAL_REQUIRED: 403,
+      EXECUTION_NOT_CONFIGURED: 503,
       MODEL_INVALID: 502,
       MODEL_UNAVAILABLE: 502,
       STORAGE_NOT_CONFIGURED: 503,
