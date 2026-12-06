@@ -127,7 +127,8 @@ jobs:
         run: bash scripts/k8s/database-roles-smoke.sh
       - name: Rehearse encrypted restore on two isolated PostgreSQL clusters
         run: |
-          export PATH="$(pg_config --bindir):$PATH"
+          pg_bin_dir=$(pg_config --bindir)
+          export PATH="$pg_bin_dir:$PATH"
           bash scripts/k8s/rehearse-release-restore.sh
       - name: Build reviewed synthetic STG/PROD overlays (never apply to cluster)
         run: |
