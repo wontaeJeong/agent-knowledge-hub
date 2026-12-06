@@ -9,6 +9,7 @@ import { ContentRetentionService } from "./service";
 import { draftRetirementId } from "./drafts";
 import { replayRetentionTombstones } from "./drafts";
 import { OperationsService } from "../operations/service";
+import { MUTATION_GATE } from "../operations/gate";
 import { CONTENT_MATCH_SQL, literalPattern } from "../search/query";
 import { previewErasure, executeErasure } from "../operations/erasure";
 import { randomUUID } from "node:crypto";
@@ -89,6 +90,34 @@ test("default is no automatic deletion; explicit policy CAS, exact preview and d
       )
     ).rows[0].artifact_id,
   ).toBe(draftRetirementId("editor", input.id));
+});
+
+test("ordinary draft cleanup and restore replay preserve a private reference in a shared room", async () => {
+  await oldDraft();
+  await f.pool.query(
+    "INSERT INTO workflow_shared_rooms(workspace_id,id,page_id,creator_id,data) VALUES($1,'shared','topic','editor',$2)",
+    [f.workspaceId,{content:input.id,sourceIds:["source-a"],dependencyVersions:{topic:1}}],
+  );
+  await service.setPolicy(admin(), {expectedRevision:0,policy});
+  const preview = await service.previewRetention(admin());
+  expect(preview.records.find(r=>r.kind==="drafts")?.reasons).toContain("RETAINED_REFERENCE");
+  const db = await f.pool.connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
+    await db.query(
+      "INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by) VALUES($1,'draft',$2,'[]',$3,'fixture-owner')",
+      [f.workspaceId,draftRetirementId("editor",input.id),"a".repeat(64)],
+    );
+    await expect(replayRetentionTombstones(db,f.workspaceId)).rejects.toThrow("RETENTION_REPLAY_REFERENCE_CONFLICT");
+    const retained = await db.query(
+      "SELECT id FROM workflow_drafts WHERE workspace_id=$1 AND owner_id='editor' AND id=$2", [f.workspaceId,input.id],
+    );
+    expect(retained.rowCount).toBe(1);
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
 });
 test("retained publication source and ALL historical dependencies stay protected; legal holds block drafts", async () => {
   await oldDraft();

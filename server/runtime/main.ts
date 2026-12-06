@@ -1,5 +1,14 @@
 import { ScheduledPublicationService } from "../jobs/scheduled-publication";
 import { directoryEventAuthoritiesFromEnvironment } from '../identity/directory-events';
+import {
+  SourceSyncService,
+  sourceSyncConfigurationFromEnvironment,
+} from "../source-sync/service";
+import {
+  InboundWebhooks,
+  webhookConfigurationFromEnvironment,
+  webhookExecutionBindings,
+} from "../integrations/webhooks";
 import { QuestionsService } from "../questions/service";
 import { createServer } from "node:http";
 import { Pool } from "pg";
@@ -146,6 +155,11 @@ if (process.argv.includes("--migrate")) {
       ),
     },
   );
+  const sourceSync = new SourceSyncService(
+    pool,
+    sourceSyncConfigurationFromEnvironment(),
+  );
+  await sourceSync.initialize();
   const operationalHost = await createOperationalHost({
     pool,
     authorize: authorizeInTransaction,
@@ -195,7 +209,9 @@ if (process.argv.includes("--migrate")) {
     runQuery: (ctx, question, mode, execution, context) =>
       service.query(ctx, question, mode, execution, context),
   });
+  const webhookConfiguration = webhookConfigurationFromEnvironment();
   const jobs = createRuntimeJobs(pool, service, {
+    inboundWebhookBindings: webhookExecutionBindings(webhookConfiguration),
     referenceOrigin: auth.origin,
     questions: questions.questionJobAdapter(),
     ...directory,
@@ -295,6 +311,15 @@ if (process.argv.includes("--migrate")) {
       },
     },
   );
+  const webhooks = new InboundWebhooks(pool, jobs, webhookConfiguration);
+  const inboundLoop = webhookConfiguration.length
+    ? new OperationsLoop(() => webhooks.tick(), {
+        intervalMs: 1000,
+        onError: () => {
+          /* Receipt remains pending; no false success or raw provider logging. */
+        },
+      })
+    : undefined;
   const server = createServer(
     createRuntimeHandler({
       pool,
@@ -307,8 +332,10 @@ if (process.argv.includes("--migrate")) {
       artifacts,
       collector,
       refinement,
+      sourceSync,
       operations,
       jobs,
+      webhooks,
       collaboration: collaboration.service,
       questions,
       platformOperatorIds,
@@ -321,6 +348,7 @@ if (process.argv.includes("--migrate")) {
   server.headersTimeout = 10000;
   server.listen(Number(process.env.PORT || 8080), "0.0.0.0");
   jobs.start();
+  inboundLoop?.start();
   if (process.env.AKH_COLLABORATION_DISPATCHER_ID) collaboration.worker.start();
   monitor.start();
   handoffs.start();
@@ -333,6 +361,7 @@ if (process.argv.includes("--migrate")) {
     shutdown.draining = true;
     stopImports();
     server.close(async () => {
+      await inboundLoop?.stop();
       await jobs.stop();
       await collaboration.worker.stop();
       await monitor.stop();

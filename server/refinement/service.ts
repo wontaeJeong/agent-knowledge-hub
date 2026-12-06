@@ -941,6 +941,10 @@ export class RefinementService {
           authority: "review-candidate",
         },
       );
+    await db.query(
+      "INSERT INTO workflow_events VALUES($1,$2,$3,'source.correct',$4,$5,now())",
+      [ctx.workspaceId, randomUUID(), ctx.principalId, sourceId, { replacementId, reason }],
+    );
   }
   async addClaim(ctx: Context, input: unknown) {
     const d = claimInput.parse(input);

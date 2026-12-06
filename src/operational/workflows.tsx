@@ -6,6 +6,7 @@ import {LinkAutocomplete} from "./convenience/LinkAutocomplete";
 import { Breadcrumbs } from "./convenience/Breadcrumbs";
 import { DocumentTreeNavigation, DocumentStructureControls } from "./convenience/PageTree";
 import { DocumentPersonalControls } from "./convenience/PersonalLibrary";
+import { SharedDraftPanel } from "./realtime";
 import { BulkEditor } from "./BulkEditor";
 import { NavigationProtection } from "./convenience/Navigation";
 import { useEffect, useLayoutEffect, useState, useCallback, useRef } from "react";
@@ -341,6 +342,7 @@ export function WorkflowPanel({
   spaceId,
   initialPageId,
   initialDraftId,
+  sharedDraftsEnabled = false,
 }: {
   api: OperationalApi;
   pages: { id: string; title: string }[];
@@ -351,6 +353,7 @@ export function WorkflowPanel({
   spaceId?: string;
   initialPageId?: string;
   initialDraftId?: string;
+  sharedDraftsEnabled?: boolean;
 }) {
   const readAttachment = useCallback((blobId: string) => api.get<ImagePreview>(`/storage/blobs/${blobId}/preview`), [api]);
   const initialResume=useRef(initialDraftId);
@@ -1106,6 +1109,9 @@ export function WorkflowPanel({
               </Button>
             )}
           </div>
+          {sharedDraftsEnabled && write && principalId && spaceId && (
+            <SharedDraftPanel key={`${identityScope}:${selected}`} api={api} pageId={selected} baseVersion={latest.number} onError={fail} onProposed={onChanged}/>
+          )}
           {draft && spaceId && (
             <LinkCompletion
               key={`${identityScope}:${selected}:${draft.id}`}

@@ -1,3 +1,4 @@
+import { webhookConfigurationFromEnvironment } from "../../server/integrations/webhook-config.ts";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
@@ -35,6 +36,7 @@ export function liveSecretFailures(secrets, expectedTLS) {
     "AGENT_KNOWLEDGE_HUB_LLM_THINKING",
     "AUDIT_EXPORT_KEY", "AUDIT_SIGNING_KEY", "AKH_METRICS_TOKEN",
     "AKH_ALERT_RELAY_TOKEN",
+    "AKH_INBOUND_WEBHOOKS_JSON",
     "AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_HMAC_KEY_BASE64",
   ]);
   if (Object.keys(app?.data ?? {}).some((key) => !allowedAppKeys.has(key)))
@@ -61,6 +63,15 @@ export function liveSecretFailures(secrets, expectedTLS) {
         !Object.hasOwn(ring, backupId) || ring[backupId] !== backup)
         throw Error();
     } catch { errors.push("backup keyring configuration invalid"); }
+  }
+  if (Object.hasOwn(app?.data ?? {}, "AKH_INBOUND_WEBHOOKS_JSON")) {
+    try {
+      const value = decode(app, "AKH_INBOUND_WEBHOOKS_JSON");
+      if (value === null) throw Error();
+      webhookConfigurationFromEnvironment({ AKH_INBOUND_WEBHOOKS_JSON: value });
+    } catch {
+      errors.push("inbound webhook configuration invalid");
+    }
   }
   const verifier = decode(app, "AGENT_KNOWLEDGE_HUB_EXECUTION_VERIFIER_HMAC_KEY_BASE64");
   if (verifier !== null && (!/^[A-Za-z0-9+/]+={0,2}$/.test(verifier) ||
