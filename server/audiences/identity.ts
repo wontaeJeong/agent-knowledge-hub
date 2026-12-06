@@ -110,74 +110,92 @@ export class IsolatedGuestIdentity {
       async (db) =>
         (
           await db.query(
-            "DELETE FROM workflow_audience_sessions WHERE workspace_id=$1 AND id=$2 AND kind='login' AND expires_at>clock_timestamp() RETURNING *",
+            "UPDATE workflow_audience_sessions SET data=jsonb_set(data,'{claimed}','true') WHERE workspace_id=$1 AND id=$2 AND kind='login' AND expires_at>clock_timestamp() AND NOT (data ? 'claimed') RETURNING *",
             [match[1], sessionHash(match[2])],
           )
         ).rows[0],
     );
     if (!row) throw Error("UNAUTHENTICATED");
-    const { binding, verifier, state, nonce } = row.data;
-    const tokens = await oidc.authorizationCodeGrant(
-      this.auth.config,
-      new URL(req.url!, this.origin),
-      {
-        pkceCodeVerifier: verifier,
-        expectedState: state,
-        expectedNonce: nonce,
-        idTokenExpected: true,
-      },
-    );
-    const claims = tokens.claims();
-    if (
-      !claims?.sub ||
-      claims.sub !== binding.subject ||
-      this.auth.config.serverMetadata().issuer !== binding.issuer
-    )
-      throw Error("UNAUTHENTICATED");
-    await oidc.fetchUserInfo(
-      this.auth.config,
-      tokens.access_token,
-      binding.subject,
-    );
     const rawSession = token();
-    await transaction(this.pool, row.workspace_id, async (db) => {
-      const principalId = await syncIdentity(db, {
-        issuer: binding.issuer,
-        subject: binding.subject,
-      });
-      if (principalId !== row.principal_id) throw Error("UNAUTHENTICATED");
-      await this.audiences.acceptGuestDb(
-        db,
-        row.workspace_id,
-        row.publication_id,
-        principalId,
-        binding.invitationHash,
-        binding.publicationHash,
+    try {
+      const { binding, verifier, state, nonce } = row.data;
+      const tokens = await oidc.authorizationCodeGrant(
+        this.auth.config,
+        new URL(req.url!, this.origin),
+        {
+          pkceCodeVerifier: verifier,
+          expectedState: state,
+          expectedNonce: nonce,
+          idTokenExpected: true,
+        },
       );
-      await db.query(
-        "DELETE FROM workflow_audience_sessions WHERE workspace_id=$1 AND publication_id=$2 AND kind='login'",
-        [row.workspace_id, row.publication_id],
+      const claims = tokens.claims();
+      if (
+        !claims?.sub ||
+        claims.sub !== binding.subject ||
+        this.auth.config.serverMetadata().issuer !== binding.issuer
+      )
+        throw Error("UNAUTHENTICATED");
+      await oidc.fetchUserInfo(
+        this.auth.config,
+        tokens.access_token,
+        binding.subject,
       );
-      await db.query(
-        "INSERT INTO workflow_audience_sessions(workspace_id,id,page_id,publication_id,principal_id,kind,expires_at,data) VALUES($1,$2,$3,$4,$5,'session',LEAST($6::timestamptz,clock_timestamp()+make_interval(secs=>$7)),$8)",
-        [
+      await transaction(this.pool, row.workspace_id, async (db) => {
+        // Keep the claimed login visible to directory revocation, invite rotation,
+        // and expiry until the same transaction creates the isolated session.
+        const claim = await db.query(
+          "DELETE FROM workflow_audience_sessions WHERE workspace_id=$1 AND id=$2 AND kind='login' AND expires_at>clock_timestamp() AND data->>'claimed'='true' AND data->>'state'=$3 RETURNING id",
+          [row.workspace_id, row.id, state],
+        );
+        if (!claim.rowCount) throw Error("UNAUTHENTICATED");
+        const principalId = await syncIdentity(db, {
+          issuer: binding.issuer,
+          subject: binding.subject,
+        });
+        if (principalId !== row.principal_id) throw Error("UNAUTHENTICATED");
+        await this.audiences.acceptGuestDb(
+          db,
           row.workspace_id,
-          sessionHash(rawSession),
-          row.page_id,
           row.publication_id,
           principalId,
-          binding.expiresAt,
-          Math.min(900, tokens.expires_in ?? 900),
-          {
-            issuer: binding.issuer,
-            subject: binding.subject,
-            accessToken: tokens.access_token,
-            publicationHash: binding.publicationHash,
-            envelope: binding.envelope,
-          },
-        ],
-      );
-    });
+          binding.invitationHash,
+          binding.publicationHash,
+        );
+        await db.query(
+          "DELETE FROM workflow_audience_sessions WHERE workspace_id=$1 AND publication_id=$2 AND kind='login'",
+          [row.workspace_id, row.publication_id],
+        );
+        await db.query(
+          "INSERT INTO workflow_audience_sessions(workspace_id,id,page_id,publication_id,principal_id,kind,expires_at,data) VALUES($1,$2,$3,$4,$5,'session',LEAST($6::timestamptz,clock_timestamp()+make_interval(secs=>$7)),$8)",
+          [
+            row.workspace_id,
+            sessionHash(rawSession),
+            row.page_id,
+            row.publication_id,
+            principalId,
+            binding.expiresAt,
+            Math.min(900, tokens.expires_in ?? 900),
+            {
+              issuer: binding.issuer,
+              subject: binding.subject,
+              accessToken: tokens.access_token,
+              publicationHash: binding.publicationHash,
+              envelope: binding.envelope,
+            },
+          ],
+        );
+      });
+    } catch (error) {
+      // Expiry maintenance remains the fallback if the database is unavailable.
+      await transaction(this.pool, row.workspace_id, async (db) => {
+        await db.query(
+          "DELETE FROM workflow_audience_sessions WHERE workspace_id=$1 AND id=$2 AND kind='login'",
+          [row.workspace_id, row.id],
+        );
+      }).catch(() => {});
+      throw error;
+    }
     this.cookie(res, "akh_audience_session", rawSession, 900);
     res.writeHead(302, {
       Location: `${this.origin}/?audience=1&space=${encodeURIComponent(row.workspace_id)}&publication=${encodeURIComponent(row.publication_id)}`,

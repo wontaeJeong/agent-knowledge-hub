@@ -16,7 +16,7 @@ North Star의 검토 가능한 발전·현재 권한·근거 계보를 유지하
 
 | 유형 | 실제 접근 조건 |
 | --- | --- |
-| company | 현재 OIDC 세션에서 게시자와 같은 검증된 issuer를 쓰고, 기존 사내 독자 권한(company_reader)이 부여되었으며 퇴사·비활성 상태가 아닌 사람. 발행 팀 멤버십과 별도 원본 ACL이 없어도 허용된 투영을 읽는다. 사내 독자 권한은 승인된 현재 정책으로 관리한다. |
+| company | 현재 OIDC 세션에서 게시자와 같은 검증된 issuer를 쓰고, 기존 사내 독자 권한(company_reader)이 부여되었으며 퇴사·비활성 상태가 아닌 사람. 발행 팀 멤버십과 별도 원본 ACL이 없어도 허용된 투영을 읽는다. 사내 독자 권한은 승인된 현재 정책으로 관리한다. 운영자는 이 기능에 한정해 `AKH_COMPANY_AUDIENCE_PRINCIPALS_JSON`에 허용할 기존 정규 principal ID 목록을 설정할 수 있다. 빈 배열이 기본값이며 회사 기능 스위치 및 활성 인간 OIDC 검증은 동일하게 적용한다. |
 | guest | 발행 승인 때 고정한 설정된 issuer와 정확한 OIDC subject. 기존 제품 계정·공간·조직 멤버십이 필요하지 않다. 별도 OIDC 코드 교환/JWKS 서명/state/nonce/PKCE와 live UserInfo 후 초대를 한 번 소비하고 해당 발행 ID에만 유효한 별도 세션을 만든다. |
 | anonymous | 별도 검토·발행된 평문 투영만 인증 없이 조회한다. 정본·미발행안·원본·검색·하위 페이지·첨부를 제공하지 않는다. |
 
@@ -40,7 +40,7 @@ North Star의 검토 가능한 발전·현재 권한·근거 계보를 유지하
 - `POST /api/v1/audiences/:id/{disclose|authorize-disclosure|review|publish}`: `{hash}`.
 - `POST /api/v1/audiences/:id/revoke`: `{}`. `POST .../invitation`: `{}`; 비밀 토큰은 발급 응답에서만 제공한다.
 - `GET /api/v1/audience-view/:workspace/:id`: `{title,text,mode,expiresAt}`. query/raw/attachment/export/redirect/descendants 우회 경로는 없다. `private, no-store`, `no-referrer` 응답이다.
-- `POST /api/v1/audience-login/:workspace/:id`: `{token}`, 정확한 APP_ORIGIN Origin 및 JSON이 필요하다. 승인된 IdP authorization URL과 별도 HttpOnly login cookie를 반환한다. 초대는 아직 소비하지 않는다.
+- `POST /api/v1/audience-login/:workspace/:id`: `{token}`, 정확한 APP_ORIGIN Origin 및 JSON이 필요하다. 승인된 IdP authorization URL과 별도 HttpOnly login cookie를 반환한다. 초대는 아직 소비하지 않는다. OIDC 교환 중에도 서버가 교환 기록을 철회할 수 있으며, 최종 트랜잭션에서 이 기록이 남아 있어야 세션을 만든다.
 - `GET /auth/audience/callback`: IdP 등록이 필요한 고정 APP_ORIGIN callback. 정확한 subject·서명·nonce/state/PKCE·UserInfo·현재 소스/Owner/검토/정책을 재검사한 뒤 초대 소비와 게스트 세션 생성을 한 트랜잭션으로 수행한다.
 - `POST /api/v1/audience-logout/:workspace/:id`: 정확한 Origin에서 해당 게스트 세션만 종료한다. 일반 앱 세션은 변경하지 않는다.
 

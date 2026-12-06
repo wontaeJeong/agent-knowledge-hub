@@ -21,6 +21,17 @@ import { assertDirectoryEventAdmission } from "../identity/directory-event-contr
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const mode = z.enum(["company", "guest", "anonymous"]);
+function siteCompanyReaders(): ReadonlySet<string> {
+  try {
+    const values = z.array(id).max(10_000).parse(JSON.parse(
+      process.env.AKH_COMPANY_AUDIENCE_PRINCIPALS_JSON ?? "[]",
+    ));
+    if (values.length !== new Set(values).size) throw Error();
+    return new Set(values);
+  } catch {
+    throw Error("AUDIENCE_COMPANY_CONFIGURATION");
+  }
+}
 const input = z
   .object({
     pageId: id,
@@ -82,6 +93,7 @@ const digest = (s: string) => createHash("sha256").update(s).digest();
 
 /** Separate audiences do not participate in effectiveAccess, shares, search or export. */
 export class ControlledAudiences {
+  private readonly companyReaders = siteCompanyReaders();
   constructor(readonly pool: Pool) {}
   private async human(db: PoolClient, ctx: Context) {
     if (ctx.credentialId || ctx.agent) throw Error("FORBIDDEN");
@@ -855,7 +867,10 @@ export class ControlledAudiences {
               r.created_by,
             ])
           ).rows[0]?.issuer;
-          if (!principal.company_reader || ctx.authorization.verifiedIssuer !== ownerIssuer)
+          if (
+            (!principal.company_reader && !this.companyReaders.has(ctx.principalId)) ||
+            ctx.authorization.verifiedIssuer !== ownerIssuer
+          )
             throw Error("NOT_FOUND");
         }
       }

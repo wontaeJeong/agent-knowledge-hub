@@ -28,6 +28,7 @@ async function guestScenario(scenario: string) {
     challenge = "",
     live = true,
     ordinaryGuestEnabled = false;
+  let holdExchange: (() => Promise<void>) | undefined;
   const jwt = (claims: unknown) => {
     const data =
       Buffer.from(JSON.stringify({ alg: "RS256", kid: "guest-key" })).toString(
@@ -73,6 +74,7 @@ async function guestScenario(scenario: string) {
         return res.end('{"error":"invalid_grant"}');
       }
       const now = Math.floor(Date.now() / 1000);
+      await holdExchange?.();
       return res.end(
         JSON.stringify({
           access_token: subject,
@@ -261,8 +263,8 @@ async function guestScenario(scenario: string) {
         ])
       ).rowCount,
     ).toBe(0);
-    const begin = async (invitationToken = invitation) => {
-      const r = await request(loginPath, undefined, {
+    const begin = async (invitationToken = invitation, entry = loginPath) => {
+      const r = await request(entry, undefined, {
         token: invitationToken,
       });
       expect(r.status).toBe(200);
@@ -544,9 +546,9 @@ async function guestScenario(scenario: string) {
       await audiences.review(ctx("reviewer"), separate.id, separate.hash);
       await audiences.publish(ctx("reviewer"), separate.id, separate.hash);
       const pending = await audiences.invitation(ctx("editor"), separate.id);
-      expect((await request(
-        `/api/v1/audience-login/${f.workspaceId}/${separate.id}`, undefined, {token:pending.invitationFragment},
-      )).status).toBe(200);
+      const exchanging = await begin(
+        pending.invitationFragment, `/api/v1/audience-login/${f.workspaceId}/${separate.id}`,
+      );
       expect(
         (
           await f.pool.query(
@@ -556,44 +558,58 @@ async function guestScenario(scenario: string) {
         ).rowCount,
       ).toBe(1);
       expect((await request(view, sessionCookie)).status).toBe(200);
-      const disabled = await deliver(2, false);
-      expect(disabled).toMatchObject({
-        status: 409,
-        body: { code: "LAST_OWNER" },
-      });
-      expect(
-        (
-          await f.pool.query(
-            "SELECT active FROM access_principals WHERE id=$1",
-            [guestId],
-          )
-        ).rows[0].active,
-      ).toBe(true);
-      expect(
-        (
-          await f.pool.query(
-            "SELECT role,active FROM access_team_members WHERE principal_id=$1 AND team_id=(SELECT namespace_id FROM access_spaces WHERE workspace_id=$2)",
-            [guestId, owned.workspaceId],
-          )
-        ).rows[0],
-      ).toEqual({ role: "owner", active: true });
-      expect(
-        (await request(view, sessionCookie)).status,
-        "held-disable must deny an already redeemed guest while UserInfo is still live",
-      ).toBe(401);
-      expect(
-        (
-          await f.pool.query(
-            "SELECT 1 FROM workflow_audience_sessions WHERE principal_id=$1",
-            [guestId],
-          )
-        ).rowCount,
-      ).toBe(0);
-      expect((await deliver(3, true)).body.status).toBe("applied");
-      expect(
-        (await request(view, sessionCookie)).status,
-        "later legitimate re-enable must not revive the old cookie",
-      ).toBe(401);
+      let enterProvider!: () => void, releaseProvider!: () => void;
+      const exchangeEntered = new Promise<void>((resolve) => {enterProvider=resolve;});
+      const exchangeRelease = new Promise<void>((resolve) => {releaseProvider=resolve;});
+      holdExchange = async () => { enterProvider(); await exchangeRelease; };
+      const callbackDuringRevocation = request(
+        "/auth/audience/callback?code=valid&state=" + exchanging.state, exchanging.cookie,
+      );
+      try {
+        await exchangeEntered;
+        const disabled = await deliver(2, false);
+        expect(disabled).toMatchObject({
+          status: 409,
+          body: { code: "LAST_OWNER" },
+        });
+        expect(
+          (
+            await f.pool.query(
+              "SELECT active FROM access_principals WHERE id=$1",
+              [guestId],
+            )
+          ).rows[0].active,
+        ).toBe(true);
+        expect(
+          (
+            await f.pool.query(
+              "SELECT role,active FROM access_team_members WHERE principal_id=$1 AND team_id=(SELECT namespace_id FROM access_spaces WHERE workspace_id=$2)",
+              [guestId, owned.workspaceId],
+            )
+          ).rows[0],
+        ).toEqual({ role: "owner", active: true });
+        expect(
+          (await request(view, sessionCookie)).status,
+          "held-disable must deny an already redeemed guest while UserInfo is still live",
+        ).toBe(401);
+        expect(
+          (
+            await f.pool.query(
+              "SELECT 1 FROM workflow_audience_sessions WHERE principal_id=$1",
+              [guestId],
+            )
+          ).rowCount,
+        ).toBe(0);
+        expect((await deliver(3, true)).body.status).toBe("applied");
+        expect(
+          (await request(view, sessionCookie)).status,
+          "later legitimate re-enable must not revive the old cookie",
+        ).toBe(401);
+      } finally {
+        holdExchange = undefined;
+        releaseProvider();
+      }
+      expect((await callbackDuringRevocation).status).toBe(401);
       const reissued = await audiences.invitation(ctx("editor"), p.id),
         restart = await begin(reissued.invitationFragment),
         callback = await request(

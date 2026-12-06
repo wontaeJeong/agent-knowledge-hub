@@ -31,7 +31,6 @@ test(
       "DELETE FROM access_team_members WHERE team_id=(SELECT namespace_id FROM access_spaces WHERE workspace_id=$1) AND principal_id='reader'",
       [f.workspaceId],
     );
-    await f.pool.query("UPDATE access_principals SET company_reader=true WHERE id='reader'");
     const provider = createServer((req, res) => {
       const sub = req.headers.authorization?.replace("Bearer ", "") ?? "";
       res.setHeader("content-type", "application/json");
@@ -92,6 +91,8 @@ test(
     const server = createServer().listen(0, "127.0.0.1");
     await once(server, "listening");
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const originalCompanyReaders = process.env.AKH_COMPANY_AUDIENCE_PRINCIPALS_JSON;
+    process.env.AKH_COMPANY_AUDIENCE_PRINCIPALS_JSON = '["reader"]';
     server.on(
       "request",
       createRuntimeHandler({
@@ -247,6 +248,9 @@ test(
       if (old === undefined)
         delete process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS;
       else process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS = old;
+      if (originalCompanyReaders === undefined)
+        delete process.env.AKH_COMPANY_AUDIENCE_PRINCIPALS_JSON;
+      else process.env.AKH_COMPANY_AUDIENCE_PRINCIPALS_JSON = originalCompanyReaders;
       await new Promise<void>((r) => server.close(() => r()));
       await new Promise<void>((r) => provider.close(() => r()));
       await f.pool.end();
