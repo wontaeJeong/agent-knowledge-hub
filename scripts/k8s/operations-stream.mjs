@@ -206,7 +206,9 @@ export async function createArchive({
       pipeline(
         Readable.from(plaintext()),
         cipher,
-        createWriteStream(file, { flags: "a", mode: 0o600 }),
+        // The prefix was created exclusively above. A delayed stream open
+        // must not recreate the path after timeout cleanup.
+        createWriteStream(file, { flags: "r+", start: prefix.length }),
         { signal: controller.signal },
       ),
       untilAbort,
