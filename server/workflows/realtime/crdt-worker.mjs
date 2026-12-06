@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { createHash } from "node:crypto";
 import { createBoundedGuestContext } from "../../imports/portable/runtime.mjs";
 
 try {
@@ -15,10 +16,21 @@ try {
   using text = context.getProp(result, "text");
   using bytes = context.getProp(result, "bytes");
   using array = context.getArrayBuffer(bytes);
-  parentPort.postMessage({
-    ...JSON.parse(context.getString(text)),
-    state: Buffer.from(array.value).toString("base64"),
-  });
+  const decoded = JSON.parse(context.getString(text));
+  const canonical = Buffer.from(array.value);
+  if (workerData.mode === "inspect") {
+    parentPort.postMessage({
+      contentHash: createHash("sha256").update(decoded.content, "utf8").digest("hex"),
+      canonical: canonical.equals(Buffer.from(workerData.state, "base64")),
+      noHiddenText: decoded.noHiddenText === true,
+    });
+  } else {
+    parentPort.postMessage({
+      content: decoded.content, inserted: decoded.inserted,
+      noHiddenText: decoded.noHiddenText === true,
+      state: canonical.toString("base64"),
+    });
+  }
 } catch {
   parentPort.postMessage({ error: true });
 }

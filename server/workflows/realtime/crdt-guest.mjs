@@ -35,10 +35,16 @@ export function merge(previous, update) {
       [...doc.share.keys()].some(key=>key!=="body")) throw Error();
   const body=doc.getText("body");
   if (body.toDelta().some(delta=>typeof delta.insert!=="string" || delta.attributes) || body.length>100000 || doc.getSubdocs().size) throw Error();
+  // A canonical stored state must not retain hidden deleted plaintext. Inspect
+  // the complete Yjs store rather than only the visible text or latest update.
+  let noHiddenText = true;
+  for (const structs of doc.store.clients.values())
+    for (const struct of structs)
+      if (struct instanceof Y.Item && struct.deleted && struct.content instanceof Y.ContentString) noHiddenText = false;
   const encoded=Y.encodeStateAsUpdate(doc);
   if(encoded.byteLength>262144) throw Error();
   inspect(encoded, false);
-  const result = { bytes: encoded.buffer, text: JSON.stringify({ content: body.toString(), inserted }) };
+  const result = { bytes: encoded.buffer, text: JSON.stringify({ content: body.toString(), inserted, noHiddenText }) };
   doc.destroy();
   return result;
 }

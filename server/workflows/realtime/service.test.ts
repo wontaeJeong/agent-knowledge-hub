@@ -221,7 +221,7 @@ test("legal holds block source erasure and approved erasure scrubs shared text, 
   await executeErasure(ops,admin,{...request,previewHash:preview.previewHash,confirm:"ERASE_PREVIEWED_RESOURCE_LINEAGE"});
   const after=(await f.pool.query("SELECT data FROM workflow_shared_rooms WHERE workspace_id=$1 AND id=$2",[f.workspaceId,r.id])).rows[0].data;
   expect(after.content).not.toContain("shared private text");expect(after.crdtState).not.toBe(before.crdtState);
-  await f.pool.query("UPDATE workflow_shared_rooms SET data=$3 WHERE workspace_id=$1 AND id=$2",[f.workspaceId,r.id,before]);
+  await f.pool.query("WITH fence AS (SELECT set_config('akh.shared_room_fence','1',true)) UPDATE workflow_shared_rooms SET data=$3 FROM fence WHERE workspace_id=$1 AND id=$2",[f.workspaceId,r.id,before]);
   await expect(call(a,`/shared-rooms/${r.id}/sync`,{clientId:c.clientId})).rejects.toThrow();
   await transaction(f.pool,f.workspaceId,db=>replayProductErasure(db,f.workspaceId,[{kind:"source",id:"source-a"}]));
   expect(JSON.stringify((await f.pool.query("SELECT data FROM workflow_shared_rooms WHERE workspace_id=$1 AND id=$2",[f.workspaceId,r.id])).rows)).not.toContain(before.crdtState);

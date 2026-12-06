@@ -10,6 +10,7 @@ import { canonicalGraph, resourceId as id, type Resource } from "./canonical-lin
 import { attachmentLineageKey } from "./legal-holds";
 import { inventory, unknownPrivateReference } from "./inventory";
 import { webhookReceiptTable } from "../integrations/webhook-lifecycle";
+import { sharedRoomMentions, verifiedSharedRooms, type SharedRoomProofs, type SharedRoomInspection } from "./shared-room-proof";
 import { allContentReferences } from "../../scripts/k8s/operations-storage-graph.mjs";
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const selectionItem = z.discriminatedUnion("kind", [
@@ -33,6 +34,9 @@ export const selectionSchema = z
     )
       ctx.addIssue({ code: "custom", message: "DUPLICATE_SELECTION" });
   });
+export const planPruningInput=z.object({selection:z.array(selectionItem).min(1).max(100),previewHash:hash,policyRevision:z.number().int().nonnegative()}).strict();
+export const reviewPruningInput=z.object({planId:id,previewHash:hash,decision:z.enum(["approve","reject"])}).strict();
+export const executePruningInput=z.object({planId:id,previewHash:hash}).strict();
 type Selection = z.infer<typeof selectionItem>;
 type Candidate = {
   selection: Selection;
@@ -299,6 +303,9 @@ const slotContentShapes = {
     },
     arrays: ["tags","links","facts"], maps: [], numbers: ["reused"], booleans: ["favorite"],
   },
+  workflow_shared_rooms: {
+    objects: { "": ["content"] }, arrays: [], maps: [], numbers: [], booleans: [],
+  },
   versions: {
     objects: {
       "": ["id","number","content","author","reason","at","sourceIds","pageIds","linkReferences","batchId","proposedBy","publishedBy","responsibleUserId","producer","provenance","dependencyVersions"],
@@ -329,7 +336,9 @@ async function canonicalSlotBlockers(db: PoolClient, workspaceId: string, readab
     if (!locators.length) continue;
     const content = table === "sources"
       ? "CASE WHEN t.id=ANY($8::text[]) THEN t.data - ARRAY['gitProvenance','title'] ELSE t.data END"
-      : "t.data";
+      : table === "workflow_shared_rooms"
+        ? "jsonb_build_object('content',t.data->'content')"
+        : "t.data";
     const parameters = [workspaceId,locators,JSON.stringify(shape),slotIds,ambiguousDestination,markdownDestination,automaticUrl];
     if (table === "sources") parameters.push(gitSources);
     const found = await db.query<{ slot: string }>(`
@@ -635,7 +644,44 @@ export function verifiedWebhookBindings(
   }
   return bindings;
 }
-async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
+/** Only currently readable attachment parents may justify room inspection for
+ * a list. Stop conservatively after 100 candidates; later visible attachments
+ * stay opaque until a narrower request proves them. */
+export async function hasReadableAttachmentForList(db:PoolClient,ctx:Context) {
+  const table=(await db.query("SELECT to_regclass('public.storage_attachment_versions') AS name")).rows[0]?.name;
+  if(!table)return true; // The normal inventory handles schema drift fail-closed.
+  const rows=(await db.query(`SELECT DISTINCT s.parent_kind,s.parent_id FROM storage_attachment_versions v
+    JOIN storage_attachment_slots s ON s.workspace_id=v.workspace_id AND s.id=v.slot_id
+    JOIN resource_readers r ON r.workspace_id=s.workspace_id AND r.kind=s.parent_kind AND r.resource_id=s.parent_id AND r.principal_id=$2
+    WHERE v.workspace_id=$1 ORDER BY s.parent_kind,s.parent_id LIMIT 100`,[ctx.workspaceId,ctx.principalId])).rows;
+  if(!rows.length)return false;
+  // Match the final projection: direct parent access is insufficient if any
+  // historical link, exact-version dependency or ancestor is no longer
+  // readable. The inventory contains only its established safe projections.
+  const graph=canonicalGraph((await inventory(db,ctx.workspaceId)).filter(r=>r.table!=="content_retention_plans"));
+  for(const row of rows) {
+    const kind=z.enum(["source","page"]).safeParse(row.parent_kind),parent=id.safeParse(row.parent_id);
+    if(!kind.success||!parent.success)continue;
+    const lineage=graph.closure([{kind:kind.data,id:parent.data}]);
+    if(!lineage)continue;
+    try {await assertAccess(db,ctx,{lineage});return true;}
+    catch(error){if(!(error instanceof Error)||!["NOT_FOUND","FORBIDDEN"].includes(error.message))throw error;}
+  }
+  return false;
+}
+
+/** Capture only states visible to this actor while the existing exclusive
+ * transaction is held. Worker evaluation happens after this transaction. */
+export async function captureSharedRoomInspections(db:PoolClient,ctx:Context) {
+  const rows=(await inventory(db,ctx.workspaceId)).filter(r=>r.table!=="content_retention_plans");
+  if(!rows.some(r=>r.table==="workflow_shared_rooms")||!rows.some(r=>r.table==="storage_attachment_versions"))return [];
+  const canonical=canonicalGraph(rows);
+  const readable=await readableCanonicalRows(db,ctx,rows,canonical,false);
+  const items:SharedRoomInspection[]=[];
+  await verifiedSharedRooms(db,ctx,rows,readable,canonical,false,undefined,items);
+  return items;
+}
+async function pruningGraph(db: PoolClient, ctx: Context, recovery = false, needRooms = true, proofs?:SharedRoomProofs) {
   const rows = (await inventory(db, ctx.workspaceId)).filter(
       (r) => r.table !== "content_retention_plans",
     ),
@@ -704,6 +750,9 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     ref.owner_kind === "resource" && readableStorageParents.has(`${ref.parent_kind}:${ref.owner_id}`),
   );
   const git = await verifiedGitRows(db, ctx, rows, readableCanonical, recovery);
+  const sharedRooms = needRooms && rows.some(r=>r.table==="storage_attachment_versions")
+    ? await verifiedSharedRooms(db,ctx,rows,readableCanonical,canonical,recovery,proofs)
+    : new Map<ProductRow,Set<string>>();
   const sourceByReceipt = rows.some(r => r.table === "agent_requests")
     ? await registeredSourceReceipts(db, ctx.workspaceId, readableCanonical)
     : new Map<string, string>();
@@ -735,6 +784,7 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     readableAnswers: await readableAnswerIds(db, ctx, rows, canonical),
     canonical,
     readableCanonical,
+    sharedRooms,
     registrations,
   };
 }
@@ -745,6 +795,7 @@ export async function previewPruning(
   input: unknown,
   recovery = false,
   graph?: Awaited<ReturnType<typeof pruningGraph>>,
+  proofs?: SharedRoomProofs,
 ) {
   if (!recovery) await authorizeActionDb(db, ctx, "space.admin");
   const d = selectionSchema.parse(input);
@@ -760,14 +811,15 @@ export async function previewPruning(
     accessPolicy,
     readableAnswers,
     readableCanonical,
+    sharedRooms,
     registrations,
     slotCache, gitMetadata, gitSources, unknownGitSources, webhookBindings,
     canonical,
-  } = graph ?? (await pruningGraph(db, ctx, recovery));
+  } = graph ?? (await pruningGraph(db, ctx, recovery, d.selection.some(s=>s.kind==="attachment-version"), proofs));
   const slotIds = [...new Set(d.selection.flatMap(s => s.kind === "attachment-version" ? [s.slotId] : []))];
   const missingSlots = slotIds.filter(slotId => !slotCache.has(slotId));
   if (missingSlots.length) {
-    const blockers = await canonicalSlotBlockers(db, ctx.workspaceId, readableCanonical, missingSlots, gitSources);
+    const blockers = await canonicalSlotBlockers(db, ctx.workspaceId, new Set([...readableCanonical,...sharedRooms.keys()]), missingSlots, gitSources);
     for (const slotId of missingSlots) slotCache.set(slotId, blockers.has(slotId));
   }
   const chosen = rows.filter((r) => d.selection.some((s) => targetRow(r, s)));
@@ -916,6 +968,14 @@ export async function previewPruning(
     const selectedLineage = new Set(lineage.map((r) => `${r.kind}:${r.id}`));
     const excludedRows = new Set([...excluded, ...gitMetadata]);
     if (s.kind === "attachment-version" && complete) {
+      // Only independently proven rooms and their non-content presence rows
+      // may avoid the generic opaque blocker. Never scan private session IDs.
+      for (const [room,origin] of sharedRooms) {
+        if (![...selectedLineage].some(key=>origin.has(key))) {
+          excludedRows.add(room);
+          for (const row of rows) if(row.table==="workflow_shared_presence" && row.data.room_id===room.data.id) excludedRows.add(row);
+        }
+      }
       // Leave the source and its history in the ordinary reference scan. Only
       // its strictly typed retry receipt can be independent of this attachment.
       const selectedKeys = [...selectedLineage];
@@ -949,6 +1009,7 @@ export async function previewPruning(
     // Classify before any body-sensitive decision. No need to inspect unknown
     // bodies: their presence always yields the same bounded blocker category.
     if (unknown.length || (s.kind === "attachment-version" && (opaqueStorage || slotCache.get(s.slotId))) ||
+        await sharedRoomMentions(db,ctx.workspaceId,[...sharedRooms.keys()].filter(r=>excludedRows.has(r)),tokens) ||
         await hasPrivateMention(db, rows, tokens, excludedRows, gitSources))
       reasons.push("UNKNOWN_REFERENCE");
     if (
@@ -1009,22 +1070,20 @@ export async function previewPruning(
     allCopiesErased: false as const,
   };
 }
+export async function guardPlanPruning(db:PoolClient,ctx:Context,input:unknown) {
+  if (!(await effectiveAccess(db, ctx)).space.owner) throw Error("OWNER_REQUIRED");
+  const d=planPruningInput.parse(input);
+  selectionSchema.parse({selection:d.selection});
+  return d;
+}
 export async function planPruning(
   db: PoolClient,
   ctx: Context,
   input: unknown,
+  proofs?: SharedRoomProofs,
 ) {
-  if (!(await effectiveAccess(db, ctx)).space.owner)
-    throw Error("OWNER_REQUIRED");
-  const d = z
-    .object({
-      selection: z.array(selectionItem).min(1).max(100),
-      previewHash: hash,
-      policyRevision: z.number().int().nonnegative(),
-    })
-    .strict()
-    .parse(input);
-  const p = await previewPruning(db, ctx, { selection: d.selection });
+  const d=await guardPlanPruning(db,ctx,input);
+  const p = await previewPruning(db, ctx, { selection: d.selection }, false, undefined, proofs);
   if (p.hash !== d.previewHash || p.policyRevision !== d.policyRevision)
     throw Error("RETENTION_PREVIEW_STALE");
   if (p.records.some((r) => !r.eligible))
@@ -1061,27 +1120,22 @@ async function loadPlan(db: PoolClient, ctx: Context, planId: string) {
   if (!p) throw Error("NOT_FOUND");
   return p;
 }
+export async function guardReviewPruning(db:PoolClient,ctx:Context,input:unknown) {
+  await authorizeActionDb(db,ctx,"space.admin");
+  const d=reviewPruningInput.parse(input),p=await loadPlan(db,ctx,d.planId);
+  if(p.state!=="pending")throw Error("RETENTION_REVIEW_REQUIRED");
+  if(p.requested_by===ctx.principalId)throw Error("INDEPENDENT_REVIEW_REQUIRED");
+  if(new Date(p.expires_at).getTime()<=Date.now())throw Error("RETENTION_PLAN_EXPIRED");
+  return {d,p};
+}
 export async function reviewPruning(
   db: PoolClient,
   ctx: Context,
   input: unknown,
+  proofs?: SharedRoomProofs,
 ) {
-  await authorizeActionDb(db, ctx, "space.admin");
-  const d = z
-      .object({
-        planId: id,
-        previewHash: hash,
-        decision: z.enum(["approve", "reject"]),
-      })
-      .strict()
-      .parse(input),
-    p = await loadPlan(db, ctx, d.planId);
-  if (p.state !== "pending") throw Error("RETENTION_REVIEW_REQUIRED");
-  if (p.requested_by === ctx.principalId)
-    throw Error("INDEPENDENT_REVIEW_REQUIRED");
-  if (new Date(p.expires_at).getTime() <= Date.now())
-    throw Error("RETENTION_PLAN_EXPIRED");
-  const preview = await previewPruning(db, ctx, { selection: p.selection });
+  const {d,p}=await guardReviewPruning(db,ctx,input);
+  const preview = await previewPruning(db, ctx, { selection: p.selection }, false, undefined, proofs);
   if (preview.records.some((r) => r.ownerId === ctx.principalId))
     throw Error("INDEPENDENT_REVIEW_REQUIRED");
   if (preview.hash !== p.preview_hash || d.previewHash !== p.preview_hash)
@@ -1152,16 +1206,10 @@ async function removeCandidates(
     }
   }
 }
-export async function executePruning(
-  db: PoolClient,
-  ctx: Context,
-  input: unknown,
-) {
-  await authorizeActionDb(db, ctx, "space.admin");
-  if (!(await effectiveAccess(db, ctx)).space.owner)
-    throw Error("OWNER_REQUIRED");
-  const d = z.object({ planId: id, previewHash: hash }).strict().parse(input),
-    p = await loadPlan(db, ctx, d.planId);
+export async function guardExecutePruning(db:PoolClient,ctx:Context,input:unknown) {
+  await authorizeActionDb(db,ctx,"space.admin");
+  if(!(await effectiveAccess(db,ctx)).space.owner)throw Error("OWNER_REQUIRED");
+  const d=executePruningInput.parse(input),p=await loadPlan(db,ctx,d.planId);
   if (p.requested_by !== ctx.principalId) throw Error("FORBIDDEN");
   if (
     !p.reviewed_by ||
@@ -1175,10 +1223,13 @@ export async function executePruning(
     { workspaceId: ctx.workspaceId, principalId: p.reviewed_by },
     "space.admin",
   );
-  if (p.state === "executed") return p.receipt;
-  if (new Date(p.expires_at).getTime() <= Date.now())
-    throw Error("RETENTION_PLAN_EXPIRED");
-  const preview = await previewPruning(db, ctx, { selection: p.selection });
+  if(p.state!=="executed"&&new Date(p.expires_at).getTime()<=Date.now())throw Error("RETENTION_PLAN_EXPIRED");
+  return {d,p};
+}
+export async function executePruning(db:PoolClient,ctx:Context,input:unknown,proofs?:SharedRoomProofs) {
+  const {d,p}=await guardExecutePruning(db,ctx,input);
+  if(p.state==="executed")return p.receipt;
+  const preview = await previewPruning(db, ctx, { selection: p.selection }, false, undefined, proofs);
   if (
     preview.hash !== p.preview_hash ||
     preview.policyRevision !== p.policy_revision
@@ -1258,7 +1309,8 @@ export function currentSelectionVisibility(
   return async (raw: unknown) => {
     const parsed = selectionSchema.safeParse({ selection: raw });
     if (!parsed.success) return false;
-    graph ??= await pruningGraph(db, ctx);
+    // Visibility needs current authority, not content-dependent eligibility.
+    graph ??= await pruningGraph(db, ctx, false, false);
     for (const selection of parsed.data.selection) {
       const key = JSON.stringify(selection);
       if (!cache.has(key)) {
@@ -1285,9 +1337,9 @@ export function currentSelectionVisibility(
     return true;
   };
 }
-export async function listPruning(db: PoolClient, ctx: Context) {
+export async function listPruning(db: PoolClient, ctx: Context, proofs?:SharedRoomProofs) {
   await authorizeActionDb(db, ctx, "space.admin");
-  const graph = await pruningGraph(db, ctx),
+  const graph = await pruningGraph(db, ctx, false, true, proofs),
     rows = graph.rows,
     selection: Selection[] = [];
   for (const r of rows) {

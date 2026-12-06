@@ -777,7 +777,9 @@ test.each([
         );
       }
       expect(refreshes).toBe(2);
-      expect(transactions.size).toBe(mode === "mutation" ? 1 : 2);
+      // Pruning reads authenticate before distributed capture admission, then
+      // recheck within capture and again in the final projection transaction.
+      expect(transactions.size).toBe(mode === "mutation" ? 1 : mode === "selected" || mode === "list" ? 3 : 2);
       expect(browser.lockedNetworkCalls()).toBe(0);
     } finally {
       for (const server of servers) {

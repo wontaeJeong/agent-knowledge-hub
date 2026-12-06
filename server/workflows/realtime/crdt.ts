@@ -7,6 +7,7 @@ export interface ValidatedState {
   state: string;
   content: string;
   inserted: string[];
+  noHiddenText: boolean;
 }
 
 function loadGuest() {
@@ -60,4 +61,28 @@ export async function mergeSharedState(state: string, update?: string): Promise<
     await worker?.terminate();
     running--;
   }
+}
+
+/** Inspect complete canonical CRDT state without returning text to the caller. */
+export async function inspectSharedState(state: string): Promise<{contentHash:string;canonical:boolean;noHiddenText:boolean}> {
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(state) ||
+      Buffer.from(state,"base64").length > 262144 ||
+      Buffer.from(state,"base64").toString("base64") !== state) throw Error("INVALID_SHARED_UPDATE");
+  if (running >= 2) throw Error("RATE_LIMITED");
+  running++;
+  let worker:Worker|undefined;
+  try {
+    worker = new Worker(new URL("./crdt-worker.mjs",import.meta.url), {workerData:{state,mode:"inspect",guest:await loadGuest()}});
+    const job=worker;
+    return await new Promise((resolve,reject)=>{
+      function finish(value?: {contentHash:string;canonical:boolean;noHiddenText:boolean}) {
+        clearTimeout(timer);
+        if (value) resolve(value); else reject(Error("INVALID_SHARED_UPDATE"));
+      }
+      const timer=setTimeout(()=>finish(),750);
+      job.once("message",value=>finish(value.error?undefined:value));
+      job.once("error",()=>finish());
+      job.once("exit",()=>finish());
+    });
+  } finally {await worker?.terminate();running--; }
 }

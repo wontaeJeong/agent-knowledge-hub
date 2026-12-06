@@ -37,6 +37,7 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
       SOURCE_SYNC_LIMIT:413,
       INVALID_SHARED_UPDATE:400,
       SHARED_ROOM_LIMIT:429,
+      SHARED_ATTACHMENT_LIMIT:413,
       ERASURE_PRODUCT_WRITES_FENCED:409,
       SEMANTIC_JOB_REQUIRED:409,
       INVALID_SCHEDULE:400,
