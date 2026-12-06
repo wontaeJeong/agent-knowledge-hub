@@ -2,6 +2,8 @@ import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "..
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
 import { sourceSyncSchemas } from "../source-sync/retention";
+import { assertSharedDraftSchema } from "../workflows/realtime/schema";
+import { assertWebhookReceiptColumns, maxWebhookReceipts, webhookReceiptTable } from "../integrations/webhook-lifecycle";
 import type { PoolClient } from "pg";
 import type { ProductRow } from "../operations/erasure";
 import { releasedImportTables, releasedImportProjection } from "../operations/released-imports";
@@ -9,6 +11,8 @@ import { releasedImportTables, releasedImportProjection } from "../operations/re
 // histories and released private imports. Unknown/new classes are never deleted.
 const productTables = new Set([
   "source_sync_connections", "source_sync_files",
+  "workflow_shared_rooms","workflow_shared_presence",
+  webhookReceiptTable,
   "personal_saved_views","personal_saved_view_mutations",
   "workflow_bulk_requests","workflow_bulk_items",
   "published_page_links","workflow_document_order","scheduled_publications","sources","pages","versions","batches","requests","publications","approvals",
@@ -44,6 +48,8 @@ function privateProjection(table:string):string | undefined {
   if(table === "workflow_bulk_requests" || table === "workflow_bulk_items") return `(to_jsonb(t)-'reason'-'patch'-'result'-'session_id'-'token_hash') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "batches") return `(to_jsonb(t)-'data') || jsonb_build_object('sourceIds',(SELECT jsonb_agg(s->'id') FROM jsonb_array_elements(t.data->'snapshots') s),'pageIds',(SELECT jsonb_agg(u->'id') FROM jsonb_array_elements(t.data->'updates') u),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "scheduled_publications") return `(to_jsonb(t)-'session_id'-'request_key'-'result') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
+  if (table === "workflow_shared_rooms") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('sourceIds',t.data->'sourceIds','dependencyVersions',t.data->'dependencyVersions'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
+  if (table === "workflow_shared_presence") return `(to_jsonb(t)-'session_id')`;
   if (table === "collaboration_subscriptions") return `(to_jsonb(t)-'target') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "versions") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('at',t.data->'at','sourceIds',t.data->'sourceIds','pageIds',t.data->'pageIds','provenance',jsonb_build_object('pageIds',t.data->'provenance'->'pageIds','sourceIds',t.data->'provenance'->'sourceIds'),'dependencyVersions',t.data->'dependencyVersions','linkReferences',(SELECT jsonb_agg(jsonb_build_object('targetPageId',ref->'targetPageId')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.data->'linkReferences')='array' THEN t.data->'linkReferences' ELSE '[]'::jsonb END) ref WHERE jsonb_typeof(ref->'targetPageId')='string')),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "sources") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('id',t.data->'id','createdAt',t.data->'createdAt','targetPageId',t.data->'targetPageId','importId',t.data->'importId','importRunId',t.data->'importRunId','manualProvenance',t.data->'manualProvenance'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
@@ -67,6 +73,7 @@ function privateProjection(table:string):string | undefined {
   return undefined;
 }
 export function unknownPrivateReference(row: {table:string;data:Record<string,unknown>}) {
+  if (row.table === "workflow_shared_rooms") return true;
   if (row.table === "personal_saved_views" || row.table === "refinement_authority_policies")return true;
   if (row.table === "durable_jobs") return row.data.kind !== "retention";
   if (row.table === "durable_job_outbox") return row.data.job_kind !== "retention";
@@ -84,6 +91,8 @@ export async function inventory(
       "SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,column_name",
     )
   ).rows;
+  assertSharedDraftSchema(columns,"RETENTION_GRAPH_UNSUPPORTED");
+  assertWebhookReceiptColumns(columns);
   // These independently introduced control tables contain authority or host
   // configuration/index-maintenance metadata, never product content or resource lineage. Freeze
   // the exact SQL-visible schema: a future content column must fail closed.
@@ -164,6 +173,7 @@ export async function inventory(
   if (unknown.length || foreignRefs.some(r=>Object.hasOwn(compatibleControls,r.name) || (!tables.includes(r.name) && !controls.has(r.name)))) throw Error("RETENTION_GRAPH_UNSUPPORTED");
   const rows: ProductRow[] = [];
   for (const table of tables) {
+    if (table === webhookReceiptTable) continue; // Its reference-only ledger has a separate bound.
     const scoped = columns.some(
       (c) => c.table_name === table && c.column_name === "workspace_id",
     );
@@ -196,6 +206,14 @@ export async function inventory(
     );
     rows.push(...r.rows.map((row) => ({ table, ...row })));
     if (rows.length > 10000) throw Error("RETENTION_GRAPH_BOUND");
+  }
+  if (tables.includes(webhookReceiptTable)) {
+    const receipts = await db.query(
+      "SELECT ctid::text AS locator, jsonb_build_object('id',id,'source_id',source_id,'job_id',job_id) AS data FROM inbound_webhook_receipts WHERE workspace_id=$1 LIMIT $2",
+      [workspaceId, maxWebhookReceipts + 1],
+    );
+    if (receipts.rows.length > maxWebhookReceipts) throw Error("RETENTION_GRAPH_BOUND");
+    for (const receipt of receipts.rows) rows.push({ table: webhookReceiptTable, ...receipt });
   }
   return rows;
 }

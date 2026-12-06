@@ -140,7 +140,7 @@ export class WorkflowService {
     // explicitly read-only projections under the same canonical gate/ACL checks.
     return recheckRead ? execute(true) : result;
   }
-  private async page(
+  async page(
     db: PoolClient,
     ctx: Context,
     pageId: string,
@@ -183,7 +183,7 @@ export class WorkflowService {
     await assertLinkReadNotErased(db,ctx.workspaceId,p,[...visited]);
     return p;
   }
-  private async requireVersion(
+  async requireVersion(
     db: PoolClient,
     ctx: Context,
     p: Page,
@@ -196,7 +196,7 @@ export class WorkflowService {
     return v;
   }
   /** Resolve rendered same-space links server-side; client metadata is not an authority boundary. */
-  private async referenceDependencies(
+  async referenceDependencies(
     db: PoolClient,
     ctx: Context,
     content: string,
@@ -493,6 +493,11 @@ export class WorkflowService {
     additionalSourceIds: string[] = [],
     dependencies: Record<string, number> = {},
     commitGuard?: (db: PoolClient) => Promise<void>,
+    shared?: {
+      contributorIds: string[];
+      findReceipt: (db: PoolClient) => Promise<{ id: string; hash: string } | undefined>;
+      rememberReceipt: (db: PoolClient, receipt: { id: string; hash: string }) => Promise<void>;
+    },
   ) {
     const edit = editSchema.parse(input);
     const prepared = await this.run(
@@ -552,6 +557,8 @@ export class WorkflowService {
       prepared.draft.sourceIds,
       {
         referenceOrigin: this.origin,
+        contributorIds: shared?.contributorIds,
+        onBeforeCreate: shared?.findReceipt,
         expectedStateHash: prepared.fingerprint,
         inputEnvelope: prepared.envelope,
         humanExceptionReason: edit.reason,
@@ -562,6 +569,7 @@ export class WorkflowService {
         dependencyIds: prepared.envelope.pageIds,
         onCreated: async (db, batch) => {
           await commitGuard?.(db);
+          await shared?.rememberReceipt(db, batch);
           await db.query(
             "INSERT INTO workflow_events VALUES($1,$2,$3,'page.edit.propose',$4,$5,now())",
             [

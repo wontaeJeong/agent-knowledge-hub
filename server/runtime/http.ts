@@ -6,6 +6,8 @@ import { handleHomeRoute } from "../convenience/http";
 import { ScheduledPublicationService } from "../jobs/scheduled-publication";
 import { handleSourceSyncRoute } from "../source-sync/http";
 import type { SourceSyncService } from "../source-sync/service";
+import { InboundWebhooks } from "../integrations/webhooks";
+import { bounded } from "../storage/content";
 import { discoveryReport } from "../discovery";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -107,6 +109,7 @@ export function createRuntimeHandler(options: {
   admission?: HttpAdmission;
   operations?: (input: OperationsRouteInput) => Promise<boolean>;
   jobs?: RuntimeJobsBridge;
+  webhooks?: InboundWebhooks;
   collaboration?: CollaborationService;
   questions?: QuestionsService;
   platformOperatorIds?: readonly string[];
@@ -240,6 +243,41 @@ export function createRuntimeHandler(options: {
           ? await startDevice(options.pool, payload, options.origin)
           : await pollDevice(options.pool, payload);
         return send(result.status, result.body);
+      }
+      const inbound = path.match(
+        /^\/api\/v1\/inbound-webhooks\/([a-zA-Z0-9_-]{1,100})$/,
+      );
+      if (inbound) {
+        if (req.method !== "POST")
+          return send(405, { code: "METHOD_NOT_ALLOWED", requestId });
+        if (!options.webhooks) throw Error("WEBHOOK_NOT_CONFIGURED");
+        if (req.headers.authorization || req.headers.cookie)
+          throw Error("WEBHOOK_SIGNATURE");
+        if (
+          !/^application\/json(?:;|$)/i.test(req.headers["content-type"] ?? "")
+        )
+          return send(415, { code: "JSON_REQUIRED", requestId });
+        if (
+          req.headers["content-encoding"] &&
+          req.headers["content-encoding"] !== "identity"
+        )
+          return send(415, { code: "UNSUPPORTED_MEDIA_TYPE", requestId });
+        if (Number(req.headers["content-length"]) > 8192)
+          throw Error("INPUT_TOO_LARGE");
+        const timestamp = req.headers["x-akh-timestamp"],
+          signature = req.headers["x-akh-signature"];
+        if (typeof timestamp !== "string" || typeof signature !== "string")
+          throw Error("WEBHOOK_SIGNATURE");
+        const bytes = await bounded(req, 8192, 10000);
+        return send(
+          202,
+          await options.webhooks.receive(
+            inbound[1],
+            bytes,
+            timestamp,
+            signature,
+          ),
+        );
       }
       const access = new AccessService(options.pool);
       const authHeader = req.headers.authorization;
@@ -424,6 +462,24 @@ export function createRuntimeHandler(options: {
           }
         }
         throw Error("NOT_FOUND");
+      }
+      if (path === "/api/v1/webhook-receipts" && req.method === "GET") {
+        if (!options.webhooks) throw Error("WEBHOOK_NOT_CONFIGURED");
+        return send(
+          200,
+          await options.webhooks.list(
+            ctx,
+            Number(url.searchParams.get("offset") ?? 0),
+          ),
+        );
+      }
+      const webhookRetry = path.match(
+        /^\/api\/v1\/webhook-receipts\/([a-f0-9-]{36})\/retry$/,
+      );
+      if (webhookRetry && req.method === "POST") {
+        if (!options.webhooks) throw Error("WEBHOOK_NOT_CONFIGURED");
+        z.object({}).strict().parse(body);
+        return send(200, await options.webhooks.retry(ctx, webhookRetry[1]));
       }
       if (path.startsWith("/api/v1/identity/")) {
         if (credential || agent) throw Error("FORBIDDEN");
@@ -941,6 +997,7 @@ export function createRuntimeHandler(options: {
         await handleAgentRoute(
           { method: req.method ?? "GET", path, body, ctx, send },
           agents,
+          options.jobs,
         )
       )
         return;

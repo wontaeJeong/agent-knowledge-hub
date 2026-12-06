@@ -1,0 +1,30 @@
+-- Receipt and submission outbox are one atomic row. No bodies, signatures or secrets.
+CREATE TABLE inbound_webhook_receipts (
+ workspace_id text NOT NULL REFERENCES workspaces(id),
+ id uuid PRIMARY KEY,
+ connection_id text NOT NULL,
+ configuration_hash text NOT NULL,
+ principal_id text NOT NULL,
+ credential_id text NOT NULL,
+ stream_hash text NOT NULL,
+ event_hash text NOT NULL,
+ body_hash text NOT NULL,
+ sequence integer NOT NULL CHECK(sequence BETWEEN 1 AND 1000000000),
+ source_id text NOT NULL,
+ source_digest text NOT NULL,
+ policy_version integer NOT NULL,
+ policy_hash text NOT NULL,
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','delivering','submitted','completed','dead')),
+ attempts integer NOT NULL DEFAULT 0,
+ retry_count integer NOT NULL DEFAULT 0,
+ fence integer NOT NULL DEFAULT 0,
+ next_attempt_at timestamptz NOT NULL DEFAULT now(),
+ lease_until timestamptz,
+ job_id text,
+ last_error text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(workspace_id,connection_id,event_hash),
+ UNIQUE(workspace_id,connection_id,stream_hash,sequence)
+);
+CREATE INDEX inbound_webhook_due ON inbound_webhook_receipts(state,next_attempt_at);

@@ -97,6 +97,7 @@ type RuntimeBatch = Batch & {
   responsibleUserId?: string;
   proposedBy?: string;
   initialDocument?: { pageId: string; parentId: string | null };
+  contributorIds?: string[];
   importRunId?: string;
   importAuthorId?: string;
   contextDependencyIds?: string[];
@@ -299,6 +300,8 @@ export async function propose(
   sourceIds: string[],
   options?: {
     referenceOrigin?: string;
+    /** Trusted server-persisted content contributors; never caller DTO/presence. */
+    contributorIds?: string[];
     expectedStateHash?: string;
     mode?: "offline" | "model";
     dependencyIds?: string[];
@@ -417,6 +420,7 @@ export async function propose(
           options?.mode ?? "offline",
         );
         (batch as RuntimeBatch).proposedBy = ctx.principalId;
+        if(options?.contributorIds) (batch as RuntimeBatch).contributorIds = [...new Set(options.contributorIds)].sort();
         if (initialPermissions.warnings.length)
           Object.assign(batch, { reviewWarnings: initialPermissions.warnings });
         for (const id of options?.dependencyIds ?? []) {
@@ -776,6 +780,34 @@ async function checkedBatch(
   return batch;
 }
 
+/** The same server-persisted contributor exclusion is used by approval and
+ * independent-review feeds/assignment. Missing legacy metadata keeps the
+ * existing author/role checks; a present malformed list cannot qualify anyone.
+ * This is not a knowledge-read or rejection guard. */
+export async function assertNoBatchContribution(
+  db: PoolClient,
+  ctx: Context,
+  id: string,
+) {
+  const row = (
+    await db.query(
+      "SELECT data ? 'contributorIds' AS has_contributors,data->'contributorIds' AS contributors FROM batches WHERE workspace_id=$1 AND id=$2",
+      [ctx.workspaceId, id],
+    )
+  ).rows[0];
+  if (!row) throw Error("NOT_FOUND");
+  if (!row.has_contributors) return;
+  if (
+    !Array.isArray(row.contributors) ||
+    row.contributors.some(
+      (principal: unknown) =>
+        typeof principal !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(principal),
+    ) ||
+    row.contributors.includes(ctx.principalId)
+  )
+    throw Error("FORBIDDEN");
+}
+
 async function reviewQualification(
   db: PoolClient,
   ctx: Context,
@@ -783,6 +815,7 @@ async function reviewQualification(
   approval: boolean,
   verifiedIssuer?: string,
 ) {
+  if (approval) await assertNoBatchContribution(db, ctx, id);
   const s = await db.query(
     "SELECT policy_version,minimum_approvals FROM access_spaces WHERE workspace_id=$1",
     [ctx.workspaceId],

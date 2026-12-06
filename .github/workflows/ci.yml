@@ -34,6 +34,9 @@ jobs:
         if: runner.os == 'Linux'
         run: bun audit --production --audit-level=moderate
       - run: bun run check
+      - name: Verify instrumented local file boundaries
+        if: runner.os == 'Linux'
+        run: node --test scripts/wiki-connector/knowledge.test.mjs
       - name: Install the locked Playwright Chromium
         if: runner.os == 'Linux'
         run: bunx --bun --no-install playwright install --with-deps chromium

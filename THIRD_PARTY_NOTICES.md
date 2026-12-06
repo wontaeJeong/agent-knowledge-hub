@@ -19,6 +19,7 @@ Direct package metadata at the packaged lockfile versions. Preserve original not
 | openid-client | 6.8.4 | MIT |
 | yaml | 2.9.1 | ISC |
 | yauzl | 3.4.0 | MIT |
+| yjs | 13.6.33 | MIT |
 | csv-parse | 7.0.3 | MIT |
 | @types/yauzl | 3.4.0 | MIT |
 | @types/pg | 8.23.1 | MIT |
@@ -44,3 +45,4 @@ Brand wordmark outlines use a subset of DejaVu Sans glyphs (Bitstream Vera licen
 The operational server image installs Debian's Git system package for optional local source synchronization. Distribution copyright/license notices remain in `/usr/share/doc/git/copyright`; preserve them when redistributing the image and include the package in the corporate OSS review. Upstream source and license: [git/git](https://github.com/git/git), [COPYING](https://github.com/git/git/blob/master/COPYING).
 
 The local Git adapter uses the existing system Perl executable solely as a fixed file-descriptor `fchdir` launcher before execing Git. Preserve the distribution notices for both system packages; no supplied script, command or external module is evaluated.
+The bundled Yjs 13.6.33 MIT copyright and permission notice are preserved verbatim in `third-party-licenses/yjs-LICENSE.txt`.

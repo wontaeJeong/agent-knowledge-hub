@@ -1,3 +1,4 @@
+import {webhookErrorStatuses} from "../integrations/webhooks";
 import {executionErrorStatuses} from '../refinement/execution';
 import {governanceErrorStatuses} from '../workflows/governance/http';
 /** Explicit public codes only: native/provider messages and paths must never become responses. */
@@ -5,6 +6,7 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
   Object.freeze(
     Object.assign(Object.create(null), {
       ...executionErrorStatuses,
+      ...webhookErrorStatuses,
       ...governanceErrorStatuses,
       PERSONAL_LIBRARY_CAPACITY:409,
       FAVORITE_BOUNDARY:409,
@@ -26,6 +28,9 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
       SOURCE_SYNC_UNSAFE_TREE:400,
       SOURCE_SYNC_INVALID_ACL:400,
       SOURCE_SYNC_LIMIT:413,
+      INVALID_SHARED_UPDATE:400,
+      SHARED_ROOM_LIMIT:429,
+      ERASURE_PRODUCT_WRITES_FENCED:409,
       SEMANTIC_JOB_REQUIRED:409,
       INVALID_SCHEDULE:400,
       INVALID_SCHEDULE_KIND:400,
@@ -73,6 +78,9 @@ export const extensionErrorStatuses: Readonly<Record<string, number>> =
       INDEPENDENT_EXECUTION_REQUIRED: 409,
       UNKNOWN_TOOL: 400,
       UNKNOWN_OPERATION: 400,
+      UNSUPPORTED_OPERATION: 400,
+      SCOPED_CREDENTIAL_REQUIRED: 403,
+      EXECUTION_NOT_CONFIGURED: 503,
       MODEL_INVALID: 502,
       MODEL_UNAVAILABLE: 502,
       STORAGE_NOT_CONFIGURED: 503,
