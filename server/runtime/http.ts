@@ -177,6 +177,11 @@ export function createRuntimeHandler(options: {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "same-origin");
     res.setHeader("X-Request-Id", requestId);
+    const requestAbort=new AbortController();
+    const abortRequest=()=>requestAbort.abort();
+    const abortOnClose=()=>{if(!res.writableEnded)requestAbort.abort();};
+    req.once("aborted",abortRequest);res.once("close",abortOnClose);
+    if(req.aborted)requestAbort.abort();
     let ticket: ReturnType<HttpAdmission["enter"]> | undefined;
     let releaseShutdown: (() => void) | undefined;
     const send = (status: number, body: unknown) => {
@@ -430,6 +435,7 @@ export function createRuntimeHandler(options: {
       const actor = agent ?? session!;
       const ctx: Context = {
         requestId,
+        requestSignal: requestAbort.signal,
         workspaceId: actor.workspaceId,
         principalId: actor.principalId,
         credentialId: credential?.credentialId,
@@ -1550,6 +1556,7 @@ export function createRuntimeHandler(options: {
       }
       send(status ?? 503, { code: safe, requestId });
     } finally {
+      req.off("aborted",abortRequest);res.off("close",abortOnClose);
       ticket?.release();
       releaseShutdown?.();
     }

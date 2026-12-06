@@ -37,6 +37,13 @@ test("OIDC/CSRF protected humans converge, reload and lose revoked access before
     expect((await request(prefix,{pageId:"topic",baseVersion:1},"editor","wrong")).status).toBe(403);
     const room=await json(prefix,{pageId:"topic",baseVersion:1});
     const a=await json(`${prefix}/${room.id}/join`,{}),b=await json(`${prefix}/${room.id}/join`,{},"reviewer");
+    const overLimit=new Y.Doc();
+    try {
+      Y.applyUpdate(overLimit,Buffer.from(a.state,"base64"));
+      overLimit.getText("body").insert(0,Array.from({length:101},(_,i)=>`[f](/api/v1/storage/attachments/file-slot/versions/${i+1})`).join("\n"));
+      const rejected=await request(`${prefix}/${room.id}/sync`,{clientId:a.clientId,update:Buffer.from(Y.encodeStateAsUpdate(overLimit)).toString("base64")});
+      expect(rejected.status).toBe(413);expect(await rejected.json()).toMatchObject({code:"SHARED_ATTACHMENT_LIMIT"});
+    } finally {overLimit.destroy();}
     const da=new Y.Doc(),db=new Y.Doc();Y.applyUpdate(da,Buffer.from(a.state,"base64"));Y.applyUpdate(db,Buffer.from(b.state,"base64"));
     da.getText("body").insert(0,"A ");db.getText("body").insert(0,"B ");
     await Promise.all([["editor",a,da],["reviewer",b,db]].map(([who,c,d]:any)=>json(`${prefix}/${room.id}/sync`,{clientId:c.clientId,update:Buffer.from(Y.encodeStateAsUpdate(d)).toString("base64")},who)));

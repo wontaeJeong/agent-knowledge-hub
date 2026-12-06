@@ -1,5 +1,17 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - Bounded shared-room inspection under competing processes
+
+PR #123 initial full CI reported DONE false from one of two concurrent 128-room previews; the other workspace writer completed in 3.327 seconds. The CI log did not identify which room proofs were missing. In a separate synthetic one-CPU container, two processes each proved 56 of 128 canonical states before the 14-second per-inspection cutoff. This reproduces a plausible cause, not proof of the exact CI cause. Raising only that inspection cutoff to 45 seconds allowed both processes to prove all 128 states in 32.9 and 33.1 seconds under the same synthetic limit. An initial diagnostic container omitted one required module and did not run. The two-worker global cap, one background inspector per process, two queued waiters, 14-second queue wait, per-worker limits, cancellation and opaque fallback remain unchanged. A slow inspection can now take longer, and real deployment latency and cross-process load are not established by this test. The changed product code subsequently passed 314 tests across 27 synthetic PostgreSQL files and the full local check; final CI remains required.
+
+### 2026-12-07 - Shared-room two-cluster restore fixture isolation
+
+An initial two-format restore test dumped the whole synthetic test database but included files from only the current workspace in its archive. Both formats failed with the generic restore error. A fresh database passed the first legacy case and showed three total blobs, only two current, before the AKH3 case failed; a diagnostic copy identified RESTORED_BLOB_MISSING for that AKH3 failure. The specific causes of the two initial generic failures were not independently identified. The diagnostic first used a Bun filter without ./ and did not run. A new standalone file creates one isolated fixture and both pre-retirement archive formats; the official CLI restored each into a separate synthetic PG17 cluster, replayed the current signed ledger, kept quarantine, preserved the shared room and removed the retired attachment reference. No production data or generic CLI error behavior was changed. The first attempt to record this entry failed with an input encoding error and wrote no documentation.
+
+### 2026-12-07 — 공동 방 수정의 최신 main 통합
+
+기존 b236678 후보를 #122가 병합된 main에 3방향 적용할 때 보존 그래프와 인계·실수 문서가 충돌했다. 공동 방 검사와 기존 Git 원본 검증·웹훅 결속·같은 공간 저장소 범위를 함께 보존하도록 수동 결합했으며 문서 양쪽 이력을 유지했다. 서버 타입 검사는 통과했다. 이 결합본의 PostgreSQL 회귀·복구 CLI·독립 리뷰와 CI는 아직 실행 전이며 기존 후보의 242건 성공으로 대체하지 않는다.
+
 ### 2026-12-07 - Question HTTP regression timeout in recovery CI
 
 PR #122 commit bb96e10 completed 196 other server test files but the question HTTP integration test exceeded its 20-second limit. It executes two durable jobs sequentially, each with repeated authorization checks. With the same Bun 1.4.5 image and a dedicated synthetic PostgreSQL DB, the complete test passed in 16.1 seconds: the first worker tick took 8.7 seconds, the second 4.3 seconds, and cleanup was immediate. That is too close to the test budget under variable CI load; the test limit is now 45 seconds without changing product execution limits or removing assertions. The actual cause of the individual CI delay is unconfirmed; exact-head CI remains required. One diagnostic reused a test DB and failed on a fixture session primary key; another tried an unsupported temp bind mount. Both temporary resources were isolated and subsequent instrumentation used a fresh DB and copied fixture. No production data was used.
@@ -72,6 +84,52 @@ The first synthetic end-to-end test lacked the independent disclosure Owner, the
 ### 2026-12-07 — 복구 차단 테이블의 앱 역할 쓰기 권한
 
 새 복구 차단 테이블이 기본 일괄 GRANT에 포함돼 앱 DB 역할이 서명 없이 직접 재인가할 수 있었다. 자체 UUID 합성 역할 시험에서 쓰기 거부 예상이 성공해 실패했다. 역할 적용 SQL에서 앱을 SELECT로 제한하고 수동 비활성화가 서명 우회 없이 동작하도록 제한된 SECURITY DEFINER trigger를 추가했다. 같은 역할 시험은 수정 후 통과했다. 운영 역할이나 실데이터는 변경하지 않았다.
+
+
+### 2026-12-07 — commit 결과 불명과 과거 계보 ACL
+
+합성 DB에서 실행 commit이 실제로 적용된 직후 client 오류를 발생시키자 정상 영수증과 거짓 실패 영수증이 함께 기록됐다. 오류 처리에서 동일 요청자·plan·hash 및 현재 상태를 gate 안에서 확인하고 완료된 plan은 실제 영수증을 대조한다. 완료·손상·불일치는 실패로 기록하지 않으며, 동일 승인 상태의 실제 롤백은 계속 실패로 기록한다. 실제 네트워크 단절은 시험하지 않았다.
+
+직접 부모는 읽을 수 있으나 과거 linkReferences 또는 dependencyVersions 대상이 권한 밖인 첨부는 최종 목록에서 숨겨지는데도 불필요한 방 capture를 유발했다. canonical closure 및 모든 버전의 권한으로 목록 사전 판단을 정렬했다. 값비싼 검사는 blocking 사전 인증 트랜잭션 밖의 bounded admission 안에서 수행한다. 목록은 숨은 첨부 존재와 관계없이 동일한 admission 두 번을 사용하지만 시간까지 일정한 것은 아니다. 접근 가능한 첨부가 없으면 방 CRDT 사전 수집을 하지 않고 직접 reader 후보가 없을 때만 사전 inventory를 생략한다. 최종 graph는 inventory를 읽는다. 최초 100개 후보 이후의 유효 첨부는 보수적 blocker가 될 수 있다. 기존 공통 트랜잭션의 client 오류 및 취소 처리는 이번 admission 경로의 개선 범위가 아니다.
+
+
+### 2026-12-07 — 최종 graph 대기와 인증·취소 경계
+
+분산 admission을 capture에만 적용한 후보에서 두 final graph가 먼저 기존 exclusive gate에 줄 서면 다른 공간 writer가 5초 `55P03`으로 실패했다. 최종 graph도 동일 admission을 통과하게 하고 기존 gate를 유지했다. 인증 전 사전 수집 대기, 취소된 SQL 반환 뒤 후속 SQL 실행, checkout client 비동기 오류의 프로세스 전파 가능성도 확인해 각각 사전 권한 트랜잭션, SQL 사이 취소 확인과 오류 수신·연결 폐기를 추가했다. identity refresh 두 회는 유지하지만 수집이 필요한 읽기는 세 트랜잭션을 사용한다. 실 SQL 중단 및 commit 여부 보장은 제공하지 않는다.
+
+읽을 수 없는 첨부 또는 철회된 원본만 있는 목록도 CRDT 사전 수집을 수행하는 합성 RED가 나왔다. 현재 접근 가능한 부모를 먼저 확인하도록 수정했으며 후보 100개 상한을 넘어서는 경우는 보수적으로 차단될 수 있다. 접근 재확인과 최종 지문 검증은 그대로 유지한다.
+
+
+### 2026-12-07 — 다중 프로세스 capture와 취소 대기
+
+프로세스 안에서 worker만 제한한 후보는 별도 Bun 프로세스의 128페이지 preview 두 건이 capture를 연속 대기하면서 다른 공간 writer를 5.004초·`55P03`으로 실패시켰다. 별도 DB transaction-scoped admission과 기존 exclusive gate의 nonblocking 재시도 및 workspace row NOWAIT를 추가해 대기 중 연결을 반환한다. 합성 테스트에서 pool 한 개가 이미 점유된 상태의 취소와 기존 gate·row lock 대기 취소가 지연되는 후속 RED가 나와 늦은 checkout 회수와 전체 transaction rollback을 적용했다. 활성 SQL은 자체적으로 중단하지 않으며, DB timeout 또는 SQL 완료 후 취소를 확인한다.
+
+
+### 2026-12-07 — plan preflight의 guard 순서와 동시 preview worker 점유
+
+첫 gate 분리 후보는 plan의 Owner·요청자·완료 상태·엄격 DTO보다 graph preflight를 먼저 실행해 이미 완료된 plan의 동일 재시도가 나중의 schema drift로 실패했다. 별도 합성 회귀는 중복 선택과 다른 Owner 등의 기존 guard 오류가 drift에 가려지는 점도 재현했다. 실제 최종 트랜잭션과 같은 guard를 preflight 앞에 적용하고 최종 트랜잭션에서 반복해 완료 영수증 재시도와 상태 변경 경합을 확인했다. 초기 테스트 fixture는 추가한 합성 컬럼을 원복하지 않아 다음 테스트를 오염시켰고, 각 테스트 `finally`에서 본인 컬럼만 제거하도록 수정했다.
+
+서로 다른 동시 preview가 두 worker를 점유해 방 동기화가 `RATE_LIMITED`되는 사례와 runtime-only 목록의 불필요한 CRDT 수집도 합성 RED로 확인했다. background 검사 전역 한 개, 최대 두 대기·14초 제한 및 첨부 없는 graph의 방 검사 생략으로 수정했다. 대기 상한 초과·불명 상태는 안전하게 차단하며 동시 interactive/복구 worker 포화와 운영 지연은 별도 검증이 필요하다.
+
+
+### 2026-12-07 — 잠금 밖 preflight가 기존 identity refresh 횟수를 변경
+
+경합 수정의 첫 후보는 사전 수집에도 기존 `run`을 사용해 읽기 요청의 두 identity refresh와 두 트랜잭션 계약을 늘렸다. 고정본 전체 회귀에서 identity refresh 3건이 실패했다. 첫 트랜잭션에서 권한을 확인해 수집하고 lock 밖 worker 종료 뒤 두 번째 refresh와 최종 검증 트랜잭션을 실행하도록 변경했다. 기존 private-graph 파일 36건과 새 방·경합 회귀 32건이 통과했고, 실제 합성 128개 별도 페이지의 두 exclusive 구간과 다른 공간 writer를 재측정했다.
+
+
+### 2026-12-07 — 공동 방 전체 검사 동안 다른 공간의 쓰기가 시간 초과
+
+128방의 worker 계산을 전역 exclusive gate 안에서 수행한 첫 후보는 합성 경합에서 다른 공간 초안 저장, 같은 공간 동기화와 보류 설정 모두 5.007초에 실패했다. 현재 권한을 확인한 수집과 최종 지문·권한·보류·CAS 확인은 기존 lock을 유지하고 worker만 lock 밖으로 옮겼다. 같은 페이지의 128방 사례에서 세 쓰기는 모두 1초 이내로 성공했고, 다른 128개 페이지 사례의 최종 graph lock과 실제 다른 공간 쓰기는 약 3.6초였다. 별도 클러스터·원격 DB 지연과 다중 동시 preview의 worker 포화는 이 시험으로 검증하지 않았다.
+
+
+### 2026-12-07 — 공동 방 proof 승계·제출·권한·호출량 누락
+
+독립 검토와 합성 PostgreSQL RED에서 첫 후보는 일치하는 해시만으로 숨은 Yjs 삭제 텍스트가 있는 이전 상태를 편집 후 신뢰 상태로 승계했고, 연결을 입증하지 못한 제출 metadata 및 page 삭제 fence를 무시한 방도 무관한 방으로 판정했다. 같은 첨부 링크 500회의 처리는 SQL 8,000회를 수행했다. 이전 전체 상태 재검사, 제출 blocker, 원본·페이지 권한과 삭제 fence 확인 이후의 CRDT 조회, 정규화·일괄 조회 및 고유 참조 상한을 추가했다. 첫 fence의 별도 법정 삭제 호환성 오류와 조치는 아래 기록을 유지한다. 느린 worker 또는 100개 초과 고유 참조의 보수적 거부, 정상 제출 batch의 가용성 제약과 의미상 복사 출처 미입증은 남는다.
+
+
+### 2026-12-07 — 공동 방의 구버전 쓰기 차단이 승인된 본문 삭제도 차단
+
+동기화의 구버전 오프라인 참조 재삽입을 막기 위해 새 DB 트리거를 추가한 첫 후보에서 기존 법정 삭제 회귀가 `SHARED_ROOM_FENCE_REQUIRED`로 실패했다. 승인된 삭제와 서명 복구 재생이 같은 일반 본문 갱신 경로를 사용한다는 점을 첫 트리거에 반영하지 못했다. 해당 승인·복구 트랜잭션 안에서 fence 표시를 설정하고 합성 복원 fixture를 명시적으로 갱신했다. 변경 후 공동 방 실제 정리 전 덤프의 격리 복원·서명 재생 1건, 보존/실시간 12파일 198건과 해당 묶음 후 추가한 복원 사례를 통과했다. 이 결과는 이중 클러스터 운영 복구 수용을 의미하지 않는다.
 
 ### 2026-12-07 — PR #65 통합 검사에서 하위 Bun 버전 불일치
 

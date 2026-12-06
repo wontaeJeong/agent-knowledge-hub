@@ -1,4 +1,6 @@
 import * as granular from "./granular";
+import {inspectPreparedSharedRooms, type SharedRoomProofs} from "./shared-room-proof";
+import {captureRetentionTransaction} from "./capture-admission";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -13,6 +15,8 @@ import { selectErasureRows } from "../operations/erasure";
 import { contains, inventory, unknownPrivateReference } from "./inventory";
 import { allContentReferences } from "../../scripts/k8s/operations-storage-graph.mjs";
 import { draftRetirementId, replayRetentionTombstones } from "./drafts";
+
+function assertRequestActive(ctx:Context) {if(ctx.requestSignal?.aborted)throw Error("REQUEST_ABORTED");}
 
 const period = z.number().int().min(1).max(36500).nullable();
 const policySchema = z
@@ -78,23 +82,66 @@ export class ContentRetentionService {
   ) {
     this.clock = options.clock ?? Date.now;
   }
+  private async authorizedTransaction<T>(ctx:Context,work:(db:PoolClient)=>Promise<T>) {
+    assertRequestActive(ctx);
+    return retentionTransaction(this.pool,ctx.workspaceId,async db=>{
+      assertRequestActive(ctx);
+      await membership(db,ctx);
+      await ctx.authorization?.assertSession(db);
+      await this.authorize(db,ctx,"space.admin");
+      const result=await work(db);assertRequestActive(ctx);return result;
+    });
+  }
+  private async authorizedCapture<T>(ctx:Context,work:(db:PoolClient)=>Promise<T>) {
+    return captureRetentionTransaction(this.pool,ctx.workspaceId,async db=>{
+      await membership(db,ctx);
+      await ctx.authorization?.assertSession(db);
+      await this.authorize(db,ctx,"space.admin");
+      return work(db);
+    },ctx.requestSignal);
+  }
   private async run<T>(
     ctx: Context,
     work: (db: PoolClient) => Promise<T>,
     recheckRead = false,
   ) {
-    await ctx.authorization?.revalidate();
-    const execute = () => retentionTransaction(this.pool, ctx.workspaceId, async (db) => {
-      await membership(db, ctx);
-      await ctx.authorization?.assertSession(db);
-      await this.authorize(db, ctx, "space.admin");
-      return work(db);
-    });
-    const result = await execute();
+    assertRequestActive(ctx);await ctx.authorization?.revalidate();
+    const result=await this.authorizedTransaction(ctx,work);
     await ctx.authorization?.revalidate();
     // Only opt-in read projections may run again after an asynchronous identity
     // refresh. Mutations return the receipt of their single committed operation.
-    return recheckRead ? execute() : result;
+    return recheckRead ? this.authorizedTransaction(ctx,work) : result;
+  }
+  private async runPruningMutation<T>(ctx:Context,work:(db:PoolClient)=>Promise<T>) {
+    assertRequestActive(ctx);await ctx.authorization?.revalidate();
+    const result=await this.authorizedCapture(ctx,work);
+    await ctx.authorization?.revalidate();return result;
+  }
+  private async readPruningWithoutSharedProofs<T>(ctx:Context,work:(db:PoolClient)=>Promise<T>) {
+    assertRequestActive(ctx);await ctx.authorization?.revalidate();
+    await this.authorizedTransaction(ctx,async()=>undefined);
+    await ctx.authorization?.revalidate();
+    return this.authorizedCapture(ctx,work);
+  }
+  private async readWithSharedProofs<T>(ctx:Context,work:(db:PoolClient,proofs:SharedRoomProofs)=>Promise<T>,onlyIfAttachments=false) {
+    // Preserve the two identity refreshes: authenticate before admission,
+    // capture, inspect outside the gate, then refresh immediately before the
+    // final transaction which rechecks all current authority and bindings.
+    assertRequestActive(ctx);await ctx.authorization?.revalidate();
+    // Check the same current session and space.admin policy before a caller
+    // can occupy distributed capture admission; capture and final recheck it.
+    await this.authorizedTransaction(ctx,async()=>undefined);
+    // Every list uses the same bounded admission regardless of hidden rows.
+    // The potentially expensive canonical check happens only after that
+    // admission, not inside the preceding blocking authorization transaction.
+    const items=await this.authorizedCapture(ctx,async db=>{
+      if(onlyIfAttachments && !(await granular.hasReadableAttachmentForList(db,ctx)))return [];
+      return granular.captureSharedRoomInspections(db,ctx);
+    });
+    let proofs:SharedRoomProofs;
+    try {proofs=await inspectPreparedSharedRooms(items,ctx.requestSignal);} finally {items.length=0;}
+    await ctx.authorization?.revalidate();
+    return this.authorizedCapture(ctx,db=>work(db,proofs));
   }
   private async current(db: PoolClient, workspaceId: string) {
     const row = (
@@ -645,17 +692,49 @@ export class ContentRetentionService {
       return {items};
     }, true);
   }
+  private async prepareSharedProofs(ctx:Context,input:unknown):Promise<SharedRoomProofs> {
+    if(ctx.credentialId||ctx.agent||!ctx.authorization?.sessionId)return new Set();
+    const items=await this.authorizedCapture(ctx,async db=>{
+      await granular.guardPlanPruning(db,ctx,input);
+      return granular.captureSharedRoomInspections(db,ctx);
+    });
+    try {return await inspectPreparedSharedRooms(items,ctx.requestSignal);} finally {items.length=0;}
+  }
+  private async preparePlanProofs(ctx:Context,input:unknown,operation:"review"|"execute",onAdmitted?:()=>void):Promise<{proofs?:SharedRoomProofs;executed:boolean}> {
+    assertRequestActive(ctx);await ctx.authorization?.revalidate();
+    const status=async(db:PoolClient)=>{
+      const {p}=operation==="review" ? await granular.guardReviewPruning(db,ctx,input) : await granular.guardExecutePruning(db,ctx,input);
+      const selection=granular.selectionSchema.safeParse({selection:p.selection});
+      return {executed:operation==="execute"&&p.state==="executed",hasAttachment:selection.success&&selection.data.selection.some(s=>s.kind==="attachment-version")};
+    };
+    // Strict DTO, current actor/state/owner and reviewer are checked before
+    // any admission wait. The final transaction repeats the same guard.
+    const initial=await this.authorizedTransaction(ctx,async db=>{onAdmitted?.();return status(db);});
+    if(initial.executed||!initial.hasAttachment||ctx.credentialId||ctx.agent||!ctx.authorization?.sessionId)return {executed:initial.executed};
+    const items=await this.authorizedCapture(ctx,async db=>{
+      const current=await status(db);
+      return !current.executed&&current.hasAttachment?granular.captureSharedRoomInspections(db,ctx):[];
+    });
+    try {return {proofs:await inspectPreparedSharedRooms(items,ctx.requestSignal),executed:false};} finally {items.length=0;}
+  }
   async previewPruning(ctx: Context, input: unknown) {
-    return this.run(ctx, (db) => granular.previewPruning(db, ctx, input), true);
+    const selection=granular.selectionSchema.safeParse(input);
+    if(!selection.success)return this.run(ctx,(db)=>granular.previewPruning(db,ctx,input),true);
+    if(selection.data.selection.some(s=>s.kind==="attachment-version"))
+      return this.readWithSharedProofs(ctx,(db,proofs)=>granular.previewPruning(db,ctx,input,false,undefined,proofs));
+    return this.readPruningWithoutSharedProofs(ctx,(db)=>granular.previewPruning(db,ctx,input));
   }
   async planPruning(ctx: Context, input: unknown) {
-    try { return await this.run(ctx, (db) => granular.planPruning(db, ctx, input)); }
+    assertRequestActive(ctx);await ctx.authorization?.revalidate();
+    const selection=await this.authorizedTransaction(ctx,db=>granular.guardPlanPruning(db,ctx,input));
+    const proofs=selection.selection.some(s=>s.kind==="attachment-version") ? await this.prepareSharedProofs(ctx,input) : undefined;
+    try { return await this.runPruningMutation(ctx, (db) => granular.planPruning(db, ctx, input, proofs)); }
     catch (error) {
       if (error instanceof Error && error.message === "RETENTION_SELECTION_BLOCKED")
-        await this.run(ctx, async db => {
+        await this.runPruningMutation(ctx, async db => {
           const d=z.object({selection:z.unknown(),previewHash:z.string().regex(/^[a-f0-9]{64}$/),policyRevision:z.number().int().nonnegative()}).strict().parse(input);
           const selection=granular.selectionSchema.parse({selection:d.selection}).selection;
-          const current=await granular.previewPruning(db,ctx,{selection});
+          const current=await granular.previewPruning(db,ctx,{selection},false,undefined,proofs);
           await db.query("INSERT INTO content_retention_receipts(workspace_id,id,preview_hash,policy_revision,status,actor,details) VALUES($1,$2,$3,$4,'blocked',$5,$6)",[ctx.workspaceId,randomUUID(),d.previewHash,d.policyRevision,ctx.principalId,{code:"RETENTION_SELECTION_BLOCKED",selection,reasons:current.records.map(r=>({selection:r.selection,reasons:r.reasons})),allCopiesErased:false}]);
           await appendOperationalAudit(db,ctx,{operation:"retention.pruning.blocked"});
         });
@@ -663,14 +742,21 @@ export class ContentRetentionService {
     }
   }
   async reviewPruning(ctx: Context, input: unknown) {
-    return this.run(ctx, (db) => granular.reviewPruning(db, ctx, input));
+    const prepared=await this.preparePlanProofs(ctx,input,"review");
+    return this.runPruningMutation(ctx, (db) => granular.reviewPruning(db, ctx, input, prepared.proofs));
   }
   async executePruning(ctx: Context, input: unknown) {
     let admitted = false;
     try {
-      return await this.run(ctx, async (db) => {
+      const prepared=await this.preparePlanProofs(ctx,input,"execute",()=>{admitted=true;});
+      if(prepared.executed)return await this.run(ctx,async db=>{
+        admitted=true;const {p}=await granular.guardExecutePruning(db,ctx,input);
+        if(p.state!=="executed")throw Error("RETENTION_PREVIEW_STALE");
+        return p.receipt;
+      });
+      return await this.runPruningMutation(ctx, async (db) => {
         admitted = true;
-        return granular.executePruning(db, ctx, input);
+        return granular.executePruning(db, ctx, input, prepared.proofs);
       });
     } catch (error) {
       if (admitted)
@@ -685,11 +771,26 @@ export class ContentRetentionService {
           if (!d.success) return;
           const plan = (
             await db.query(
-              "SELECT policy_revision FROM content_retention_plans WHERE workspace_id=$1 AND id=$2 AND requested_by=$3",
+              "SELECT state,preview_hash,policy_revision,receipt FROM content_retention_plans WHERE workspace_id=$1 AND id=$2 AND requested_by=$3",
               [ctx.workspaceId, d.data.planId, ctx.principalId],
             )
           ).rows[0];
-          if (!plan) return;
+          // Another actor, changed approval, or an inconclusive state is not
+          // evidence that this exact execution failed. The global gate keeps
+          // this reconciliation and any failure receipt atomic.
+          if (!plan || plan.preview_hash !== d.data.previewHash) return;
+          if (plan.state === "executed") {
+            const saved = z.object({id:z.string().uuid(),status:z.enum(["completed","blocked"]),previewHash:z.string(),policyRevision:z.number()}).passthrough().safeParse(plan.receipt);
+            if (saved.success && saved.data.previewHash === d.data.previewHash && saved.data.policyRevision === plan.policy_revision) {
+              const committed = await db.query(
+                "SELECT 1 FROM content_retention_receipts WHERE workspace_id=$1 AND id=$2 AND preview_hash=$3 AND policy_revision=$4 AND actor=$5 AND status=$6 AND details=$7::jsonb",
+                [ctx.workspaceId,saved.data.id,d.data.previewHash,plan.policy_revision,ctx.principalId,saved.data.status,JSON.stringify(plan.receipt)],
+              );
+              if (committed.rowCount === 1) return; // The original transaction committed.
+            }
+            return; // Corrupt/missing receipt: outcome is unknown, not a failure.
+          }
+          if (plan.state !== "approved") return;
           const code =
             error instanceof Error && /^[A-Z_]+$/.test(error.message)
               ? error.message
@@ -710,7 +811,7 @@ export class ContentRetentionService {
     }
   }
   async listPruning(ctx: Context) {
-    return this.run(ctx, (db) => granular.listPruning(db, ctx), true);
+    return this.readWithSharedProofs(ctx,(db,proofs)=>granular.listPruning(db,ctx,proofs),true);
   }
   async replayRetirements(db: PoolClient, workspaceId: string) {
     return replayRetentionTombstones(db, workspaceId);

@@ -2732,3 +2732,49 @@ test("Git checkpoint dates must satisfy both the writer format and PostgreSQL ti
     db.release();
   }
 });
+
+test("Git provenance and a verified shared room remain independent only while both are valid", async () => {
+  const { selection } = await independentAttachment();
+  const gitId = await syncGitForRetention("Unrelated synthetic body");
+  const human = async (principalId: string) => {
+    const sessionId = `${f.workspaceId}-${principalId}-combined`;
+    await f.pool.query("INSERT INTO runtime_sessions(id,workspace_id,principal_id,csrf,expires_at,subject,access_token) VALUES($1,$2,$3,'csrf',now()+interval '1 hour',$3,'fixture')", [sessionId, f.workspaceId, principalId]);
+    return {
+      workspaceId: f.workspaceId,
+      principalId,
+      authorization: {
+        sessionId,
+        revalidate: async () => {},
+        assertSession: async (db: import("pg").PoolClient) => {
+          if (!(await db.query("SELECT 1 FROM runtime_sessions WHERE id=$1 AND workspace_id=$2 AND principal_id=$3 AND expires_at>now()", [sessionId, f.workspaceId, principalId])).rowCount) throw Error("UNAUTHENTICATED");
+        },
+      },
+    };
+  };
+  const owner = await human("fixture-owner"), editor = await human("editor");
+  const { WorkflowService } = await import("../workflows/service");
+  const { RealtimeDraftService } = await import("../workflows/realtime/service");
+  const Y = await import("yjs");
+  const rooms = new RealtimeDraftService(new WorkflowService(f.pool, new RuntimeService(f.pool), authorizeInTransaction));
+  const room = await rooms.create(editor, { pageId: "topic", baseVersion: 1 });
+  const preview = () => service.previewPruning(owner, { selection });
+  expect((await preview()).records[0].reasons).toEqual([]);
+  await f.pool.query("UPDATE sources SET data=jsonb_set(data,'{content}',to_jsonb('changed bytes'::text)) WHERE workspace_id=$1 AND id=$2", [f.workspaceId, gitId]);
+  const invalidGit = await preview();
+  expect(invalidGit.records[0].reasons).toContain("UNKNOWN_REFERENCE");
+  expect(JSON.stringify(invalidGit)).not.toContain("changed bytes");
+  await f.pool.query("UPDATE sources SET data=jsonb_set(data,'{content}',to_jsonb('Unrelated synthetic body'::text)) WHERE workspace_id=$1 AND id=$2", [f.workspaceId, gitId]);
+  expect((await preview()).records[0].reasons).toEqual([]);
+  const joined = await rooms.join(editor, room.id, {});
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, Buffer.from(joined.state, "base64"));
+    doc.getText("body").insert(0, "![old](/api/v1/storage/blobs/old-file)");
+    await rooms.sync(editor, room.id, { clientId: joined.clientId, update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64") });
+    const referenced = await preview();
+    expect(referenced.records[0].reasons).toContain("UNKNOWN_REFERENCE");
+    expect(JSON.stringify(referenced)).not.toContain(room.id);
+  } finally {
+    doc.destroy();
+  }
+}, 45000);

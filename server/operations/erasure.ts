@@ -621,6 +621,8 @@ async function redactProductRow(
       ? await erasedNonce(db, row) : "[법정 삭제]";
   }
   if (!Object.keys(replacements).length) return;
+  // Approved erasure and signed recovery replay also scrub room state.
+  if (row.table === "workflow_shared_rooms") await db.query("SET LOCAL akh.shared_room_fence = '1'");
   await db.query(
     "SELECT operations_privileged_product_redaction($1,$2::tid,$3::jsonb)",
     [row.table, row.locator, JSON.stringify(replacements)],

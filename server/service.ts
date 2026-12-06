@@ -17,6 +17,8 @@ export interface Context {
   principalId: string;
   /** Generated at the authenticated transport boundary, never read from a caller DTO/header. */
   requestId?: string;
+  /** Transport-owned cancellation; never read from an untrusted DTO. */
+  requestSignal?: AbortSignal;
   /** Server-resolved hashed credential, never parsed from a caller context. */
   credentialId?: string;
   /** Scoped machine credential; never accepted from a client-supplied DTO. */

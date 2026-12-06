@@ -95,7 +95,7 @@ test("default is no automatic deletion; explicit policy CAS, exact preview and d
 test("ordinary draft cleanup and restore replay preserve a private reference in a shared room", async () => {
   await oldDraft();
   await f.pool.query(
-    "INSERT INTO workflow_shared_rooms(workspace_id,id,page_id,creator_id,data) VALUES($1,'shared','topic','editor',$2)",
+    "WITH fence AS (SELECT set_config('akh.shared_room_fence','1',true)) INSERT INTO workflow_shared_rooms(workspace_id,id,page_id,creator_id,data) SELECT $1,'shared','topic','editor',$2 FROM fence",
     [f.workspaceId,{content:input.id,sourceIds:["source-a"],dependencyVersions:{topic:1}}],
   );
   await service.setPolicy(admin(), {expectedRevision:0,policy});

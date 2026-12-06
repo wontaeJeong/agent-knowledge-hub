@@ -11,7 +11,9 @@ import {captureEnvelope} from "../../provenance";
 import {assertProductWritesNotErased} from "../../operations/product-erasure";
 import {current} from "../../../src/domain/wiki";
 import {dependencyVersions,mergeDependencyVersions} from "../references";
-import {mergeSharedState} from "./crdt";
+import {inspectSharedState,mergeSharedState} from "./crdt";
+import {sharedRetentionEvidence, hasSharedRetentionEvidence, type SharedRetentionEvidence} from "./retention-evidence";
+import {sharedAttachmentParents} from "./attachment-references";
 const id=z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const create=z.object({pageId:id,baseVersion:z.number().int().positive()}).strict();
 const sync=z.object({clientId:z.string().uuid(),update:z.string().min(1).max(174764).optional(),dependencyVersions:dependencyVersions.optional(),sourceIds:z.array(id).max(100).optional()}).strict();
@@ -22,7 +24,7 @@ interface RoomSubmission {
   id: string;
   hash: string;
 }
-interface RoomData {crdtState:string;content:string;baseVersion:number;sourceIds:string[];dependencyVersions:Record<string,number>;contributors:string[];lastSubmission?:RoomSubmission}
+interface RoomData {crdtState:string;content:string;baseVersion:number;sourceIds:string[];dependencyVersions:Record<string,number>;contributors:string[];lastSubmission?:RoomSubmission;retentionEvidence?:SharedRetentionEvidence}
 interface Room {id:string;page_id:string;creator_id:string;revision:number;data:RoomData}
 export class RealtimeDraftService {
   constructor(readonly workflows:WorkflowService){}
@@ -97,8 +99,14 @@ export class RealtimeDraftService {
       const encoded=Y.encodeStateAsUpdate(doc);doc.destroy();
       if(encoded.byteLength>262144)throw Error("INVALID_SHARED_UPDATE");
       const data:RoomData={crdtState:Buffer.from(encoded).toString("base64"),content:current(p).content,baseVersion:d.baseVersion,sourceIds:[],dependencyVersions:{},contributors:[]};
+      for(const ref of await sharedAttachmentParents(db,ctx,data.content,this.workflows.origin)) {
+        if(ref.kind==="source")data.sourceIds.push(ref.id);
+        else {const target=await this.workflows.page(db,ctx,ref.id);data.dependencyVersions=mergeDependencyVersions(data.dependencyVersions,{[ref.id]:current(target).number});}
+      }
       Object.assign(data,await this.lineage(db,ctx,d.pageId,data,data.content,[],true));
       const roomId=randomUUID();
+      data.retentionEvidence=sharedRetentionEvidence(ctx.workspaceId,roomId,d.pageId,1,data);
+      await db.query("SET LOCAL akh.shared_room_fence = '1'");
       await db.query("INSERT INTO workflow_shared_rooms(workspace_id,id,page_id,creator_id,data) VALUES($1,$2,$3,$4,$5)",[ctx.workspaceId,roomId,d.pageId,ctx.principalId,data]);
       await audit(db,ctx,"shared-draft.create",roomId);
       return {id:roomId,pageId:d.pageId,committedRevision:1};
@@ -160,13 +168,32 @@ export class RealtimeDraftService {
       if(Number(lease.rate_second)===second && lease.rate_count>=10)throw Error("RATE_LIMITED");
       await db.query("UPDATE workflow_shared_presence SET expires_at=clock_timestamp()+interval '5 seconds',rate_second=$4,rate_count=CASE WHEN rate_second=$4 THEN rate_count+1 ELSE 1 END WHERE workspace_id=$1 AND room_id=$2 AND id=$3",[ctx.workspaceId,roomId,d.clientId,second]);
       if(d.update || d.dependencyVersions || d.sourceIds) {
+        let wasProven=hasSharedRetentionEvidence(ctx.workspaceId,roomId,r.page_id,r.revision,r.data);
+        if(wasProven) {
+          try {
+            const prior=await inspectSharedState(r.data.crdtState);
+            wasProven=prior.canonical && prior.noHiddenText && prior.contentHash===createHash("sha256").update(r.data.content,"utf8").digest("hex");
+          } catch(error) {
+            if(error instanceof Error && error.message==="INVALID_SHARED_UPDATE")wasProven=false;
+            else throw error;
+          }
+        }
         const merged=await mergeSharedState(r.data.crdtState,d.update);
+        if (!merged.noHiddenText) throw Error("INVALID_SHARED_UPDATE");
         const data={...r.data,crdtState:merged.state,content:merged.content,sourceIds:[...new Set([...r.data.sourceIds,...d.sourceIds??[]])],dependencyVersions:mergeDependencyVersions(r.data.dependencyVersions,d.dependencyVersions??{})};
+        for(const ref of await sharedAttachmentParents(db,ctx,data.content,this.workflows.origin)) {
+          if(ref.kind==="source")data.sourceIds=[...new Set([...data.sourceIds,ref.id])];
+          else {const target=await this.workflows.page(db,ctx,ref.id);data.dependencyVersions=mergeDependencyVersions(data.dependencyVersions,{[ref.id]:current(target).number});}
+        }
         Object.assign(data,await this.lineage(db,ctx,r.page_id,data,data.content,merged.inserted,true));
         // Attribute only actual canonical text changes to authenticated actors, never presence/DTOs.
         if(data.content!==r.data.content)data.contributors=[...new Set([...data.contributors,ctx.principalId])].sort();
         if(JSON.stringify(data)!==JSON.stringify(r.data)) {
-          r.data=data;r.revision++;
+          r.revision++;
+          if(wasProven)data.retentionEvidence=sharedRetentionEvidence(ctx.workspaceId,roomId,r.page_id,r.revision,data);
+          else delete data.retentionEvidence; // Never silently upgrade unproven legacy state.
+          r.data=data;
+          await db.query("SET LOCAL akh.shared_room_fence = '1'");
           await db.query("UPDATE workflow_shared_rooms SET data=$3,revision=$4,updated_at=clock_timestamp() WHERE workspace_id=$1 AND id=$2",[ctx.workspaceId,roomId,data,r.revision]);
         }
       }
