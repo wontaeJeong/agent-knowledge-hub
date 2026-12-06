@@ -354,7 +354,7 @@ test("site disable overrides resource grants and malformed site config fails clo
     ).rejects.toThrow("FEATURE_DISABLED");
     process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS = '{"unknown":true}';
     await expect(f.producer()).rejects.toThrow("POLICY_CONFIGURATION");
-    process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS = '{"company":true}';
+    process.env.AGENT_KNOWLEDGE_HUB_FEATURE_DEFAULTS = '{"company":"true"}';
     await expect(f.producer()).rejects.toThrow("POLICY_CONFIGURATION");
     expect(f.received()).toBe(0);
   } finally {

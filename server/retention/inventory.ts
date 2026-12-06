@@ -2,12 +2,14 @@ import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "..
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
 import { directoryEventControlSchemas, assertDirectoryEventControlSchema } from '../identity/directory-event-controls';
+import {assertAudienceSchema,audienceTable,audienceProjection,audienceSessionTable,audienceSessionProjection} from '../audiences/inventory';
 import type { PoolClient } from "pg";
 import type { ProductRow } from "../operations/erasure";
 import { releasedImportTables, releasedImportProjection } from "../operations/released-imports";
 // The same storage/product graph classes as operations erasure, including immutable
 // histories and released private imports. Unknown/new classes are never deleted.
 const productTables = new Set([
+  audienceTable,audienceSessionTable,
   "personal_saved_views","personal_saved_view_mutations",
   "workflow_bulk_requests","workflow_bulk_items",
   "published_page_links","workflow_document_order","scheduled_publications","sources","pages","versions","batches","requests","publications","approvals",
@@ -43,6 +45,8 @@ function privateProjection(table:string):string | undefined {
   if(table === "workflow_bulk_requests" || table === "workflow_bulk_items") return `(to_jsonb(t)-'reason'-'patch'-'result'-'session_id'-'token_hash') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "batches") return `(to_jsonb(t)-'data') || jsonb_build_object('sourceIds',(SELECT jsonb_agg(s->'id') FROM jsonb_array_elements(t.data->'snapshots') s),'pageIds',(SELECT jsonb_agg(u->'id') FROM jsonb_array_elements(t.data->'updates') u),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "scheduled_publications") return `(to_jsonb(t)-'session_id'-'request_key'-'result') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
+  if(table===audienceTable)return audienceProjection;
+  if(table===audienceSessionTable)return audienceSessionProjection;
   if (table === "collaboration_subscriptions") return `(to_jsonb(t)-'target') || jsonb_build_object('private_payload_sha256',encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex'))`;
   if (table === "versions") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('at',t.data->'at','sourceIds',t.data->'sourceIds','pageIds',t.data->'pageIds','provenance',jsonb_build_object('pageIds',t.data->'provenance'->'pageIds','sourceIds',t.data->'provenance'->'sourceIds'),'dependencyVersions',t.data->'dependencyVersions','linkReferences',(SELECT jsonb_agg(jsonb_build_object('targetPageId',ref->'targetPageId')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(t.data->'linkReferences')='array' THEN t.data->'linkReferences' ELSE '[]'::jsonb END) ref WHERE jsonb_typeof(ref->'targetPageId')='string')),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
   if (table === "sources") return `(to_jsonb(t)-'data') || jsonb_build_object('data',jsonb_build_object('id',t.data->'id','createdAt',t.data->'createdAt','targetPageId',t.data->'targetPageId','importId',t.data->'importId','importRunId',t.data->'importRunId','manualProvenance',t.data->'manualProvenance'),'private_payload_sha256',encode(sha256(convert_to(t.data::text,'UTF8')),'hex'))`;
@@ -78,6 +82,7 @@ export async function inventory(
   await assertSavedViewsSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
   await assertPublishedLinksSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
   await assertDocumentOrderSchema(db,"RETENTION_GRAPH_UNSUPPORTED");
+  await assertAudienceSchema(db);
   const columns = (
     await db.query(
       "SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,column_name",

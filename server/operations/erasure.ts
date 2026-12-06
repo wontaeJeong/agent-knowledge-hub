@@ -2,6 +2,7 @@ import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "..
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
 import { assertDirectoryEventControlSchema } from '../identity/directory-event-controls';
+import {assertAudienceSchema} from '../audiences/inventory';
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PoolClient } from "pg";
@@ -508,6 +509,7 @@ async function inventory(db: PoolClient, ctx: Context): Promise<Inventory> {
   await assertPublishedLinksSchema(db,"ERASURE_GRAPH_UNSUPPORTED");
   await assertDocumentOrderSchema(db,"ERASURE_GRAPH_UNSUPPORTED");
   await assertDirectoryEventControlSchema(db,"ERASURE_AUTHORITY_SCHEMA_UNSUPPORTED");
+  await assertAudienceSchema(db);
   const metadata = (
       await db.query(
         "SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position",

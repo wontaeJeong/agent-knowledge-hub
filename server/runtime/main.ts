@@ -1,4 +1,5 @@
 import { ScheduledPublicationService } from "../jobs/scheduled-publication";
+import { expireAudienceCredentials } from "../audiences/identity";
 import { directoryEventAuthoritiesFromEnvironment } from '../identity/directory-events';
 import { QuestionsService } from "../questions/service";
 import { createServer } from "node:http";
@@ -278,6 +279,17 @@ if (process.argv.includes("--migrate")) {
       );
     },
   });
+  const guestCredentialSweep = new OperationsLoop(
+    () => expireAudienceCredentials(pool), {
+      intervalMs: 60000,
+      onError: async () => {
+        await operationalHost.service.queueAlert(
+          "AUDIENCE_CREDENTIAL_SWEEP_FAILED",
+          `audience-credential-sweep-failed:${Math.floor(Date.now() / 300000)}`,
+        );
+      },
+    },
+  );
   const scheduledPublications = new ScheduledPublicationService(
     pool,
     (row) => auth.backgroundContext(row),
@@ -324,6 +336,7 @@ if (process.argv.includes("--migrate")) {
   if (process.env.AKH_COLLABORATION_DISPATCHER_ID) collaboration.worker.start();
   monitor.start();
   handoffs.start();
+  guestCredentialSweep.start();
   publicationLoop.start();
   const stopImports =
     process.env.IMPORT_WORKER_ENABLED === "false"
@@ -337,6 +350,7 @@ if (process.argv.includes("--migrate")) {
       await collaboration.worker.stop();
       await monitor.stop();
       await handoffs.stop();
+      await guestCredentialSweep.stop();
       await publicationLoop.stop();
       await shutdown.drain(8000);
       await telemetryPool.end();
