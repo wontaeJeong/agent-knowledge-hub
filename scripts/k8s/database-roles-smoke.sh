@@ -40,9 +40,9 @@ SQL
   fi
   RUNTIME_TEST_URL="postgres://knowledge_app:runtime-synthetic$target" bun scripts/k8s/database-roles-smoke.mts
   clone="akh_ops_restore_$(openssl rand -hex 16)"
-  docker exec "$source_db" createdb -U knowledge -T knowledge "$clone"
+  docker exec "$source_db" createdb -U knowledge -O knowledge_migrator -T knowledge "$clone"
   clone_target="@127.0.0.1:$port/$clone"
-  TEST_DATABASE_URL="postgres://knowledge:synthetic-dba-only$clone_target" \
+  TEST_DATABASE_URL="postgres://knowledge_migrator:migrate-synthetic$clone_target" \
     BACKUP_TEST_URL="postgres://knowledge_backup:backup-synthetic$clone_target" \
     bun scripts/k8s/retained-backup-roles.mjs
   dbname="akh_ops_restore_$(openssl rand -hex 16)"

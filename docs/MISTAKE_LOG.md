@@ -1,8 +1,12 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - CI role and historical baseline fixtures
+
+PR #122 commit e7b3d6b failed the K8s role and server-image jobs. The retained-backup fixture connected to a cloned database as the bootstrap DBA even though its functions were owned by the migrator; the new owner check correctly refused it. The image fixture used the current migration entry point to manufacture pre-163 schemas, but that entry point now correctly requires the current recovery functions. The disposable clone is now owned and accessed by the function-owning migrator; an explicitly fixture-only historical migration runner constructs the old baseline, while the final image still performs and verifies the actual upgrade. Local synthetic role smoke passed fresh and legacy scenarios; the final image passed fresh, upgrade-from-147 and release-150 scenarios. Exact-head CI remains required. No production databases were changed.
+
 ### 2026-12-07 - Restore ACL follow-up integration
 
-The initial patch check could not create temporary Git objects under the restricted worktree metadata path. The authorized write was then applied with the appropriate filesystem permission and the documentation conflicts were resolved by preserving both histories. Synthetic integrated legacy and AKH3 restore tests passed for public-schema restrictions but each exposed the same unresolved PUBLIC EXECUTE grant in a private schema. The private-schema fix and exact-head regression are pending.
+The initial patch check could not create temporary Git objects under the restricted worktree metadata path. The authorized write was then applied with the appropriate filesystem permission and the documentation conflicts were resolved by preserving both histories. Synthetic integrated legacy and AKH3 restore tests passed for public-schema restrictions but each exposed the same unresolved PUBLIC EXECUTE grant in a private schema. The private-schema guard was subsequently integrated and synthetic two-cluster regression passed for both formats; exact-head CI remains required.
 
 ### 2026-12-07 — 디렉터리 복구 스키마와 백업 역할 시험
 

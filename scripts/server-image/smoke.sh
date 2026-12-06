@@ -80,6 +80,52 @@ INSERT INTO identity_session_activity(session_id) SELECT id FROM runtime_session
 SQL
 }
 admin_url=postgres://knowledge:smoke-only@db:5432/knowledge
+# Construct only the historical fixture. The final migration entry point requires
+# current security functions, so it cannot itself manufacture a pre-163 schema.
+baseline_migrate() {
+  local baseline=$1 bootstrap_json=${2:-}
+  docker run --rm -i --network "$project" -e "DATABASE_URL=$admin_url" \
+    -e "ACCESS_BOOTSTRAP_JSON=$bootstrap_json" -v "$temp/$baseline:/app/server/migrations:ro" "$image" bun - <<'JS'
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { Pool } from "pg";
+import { bootstrapAccess, validateAccessBootstrap } from "./server/access/index.ts";
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const db = await pool.connect();
+try {
+  await db.query("BEGIN");
+  await db.query("SELECT pg_advisory_xact_lock(720291)");
+  await db.query("CREATE TABLE IF NOT EXISTS schema_migrations(version integer PRIMARY KEY, hash text NOT NULL)");
+  const directory = "/app/server/migrations/";
+  const names = (await readdir(directory)).filter(n => /^\d+-.*\.sql$/.test(n)).sort();
+  if (!names.length || names.some(n => Number(n.split("-")[0]) >= 163)) throw Error("BASELINE_FIXTURE_ONLY");
+  for (const name of names) {
+    const version = Number(name.split("-")[0]);
+    const sql = await readFile(directory + name, "utf8");
+    const hash = createHash("sha256").update(sql).digest("hex");
+    const previous = await db.query("SELECT hash FROM schema_migrations WHERE version=$1", [version]);
+    if (previous.rowCount && previous.rows[0].hash !== hash) throw Error("Migration checksum mismatch");
+    if (!previous.rowCount) {
+      await db.query(sql);
+      await db.query("INSERT INTO schema_migrations VALUES($1,$2)", [version, hash]);
+    }
+  }
+  await db.query("COMMIT");
+} catch (error) {
+  await db.query("ROLLBACK");
+  throw error;
+} finally {
+  db.release();
+}
+if (process.env.ACCESS_BOOTSTRAP_JSON) {
+  const input = validateAccessBootstrap(JSON.parse(process.env.ACCESS_BOOTSTRAP_JSON));
+  for (const space of input.spaces ?? [])
+    await pool.query("INSERT INTO workspaces VALUES($1) ON CONFLICT DO NOTHING", [space.workspaceId]);
+  await bootstrapAccess(pool, input);
+}
+await pool.end();
+JS
+}
 migrator_url=postgres://knowledge_migrator:migrate-synthetic@db:5432/knowledge
 app_url=postgres://knowledge_app:runtime-synthetic@db:5432/knowledge
 for scenario in fresh upgraded released150; do
@@ -90,13 +136,12 @@ for scenario in fresh upgraded released150; do
     if [[ $scenario == released150 ]]; then baseline=released150; last=150; fi
     # Reset only this smoke's private container. Model the previous release's DBA-owned PVC.
     psql_db -d postgres -c 'DROP DATABASE knowledge' -c 'CREATE DATABASE knowledge'
-    "${migrate[@]}" -e "DATABASE_URL=$admin_url" -v "$temp/$baseline:/app/server/migrations:ro" "$image" bun run migrate:server
+    baseline_migrate "$baseline"
     [[ $(psql_db -At -d knowledge -c 'SELECT max(version) FROM schema_migrations') == "$last" ]]
     [[ $(psql_db -At -d knowledge -c 'SELECT count(*) FROM schema_migrations WHERE version=149') == 0 ]]
     legacy_owner=$(seed_legacy_owner)
     legacy_bootstrap='{"spaces":[{"workspaceId":"smoke","team":{"slug":"smoke","name":"Smoke"},"owners":[{"principalId":"'"$legacy_owner"'"}]}]}'
-    "${migrate[@]}" -e "DATABASE_URL=$admin_url" -e "ACCESS_BOOTSTRAP_JSON=$legacy_bootstrap" \
-      -v "$temp/$baseline:/app/server/migrations:ro" "$image" bun run migrate:server
+    baseline_migrate "$baseline" "$legacy_bootstrap"
     seed_session
   fi
   psql_db -d knowledge < deploy/database/provision.sql

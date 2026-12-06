@@ -9,6 +9,10 @@ LIF-005·LIF-006·VER-012·CORE-009. 정규 등록 영수증과 현재 읽을 �
 
 디렉터리 복구 변경과 합친 사본의 기존 PG17 24파일은 261건 통과·1건 실패였고, 실패 파일은 같은 제한으로 단독 재실행해 16건 통과했다. 원인은 미확정이다. 합성 시험에서는 정상 게스트 초안과 공동 방이 무관한 첨부 정리·서명 복구를 차단함을 확인했다. 게스트 초안 수정, 공동 방 수정 및 Git 폐기 원장 불일치 검증은 완료 전이다. 디렉터리 관리 주체의 안전한 스트림 재수립과 실제 IdP·운영 인수도 별도다. 지식 및 에이전트 성능 효과는 평가 계약의 대조 실험 전까지 목표다.
 
+## 2026-12-07 - Recovery CI role and upgrade fixtures
+
+ACL-007, ACL-013, SEC-009, LIF-006. PR #122 exposed fixture incompatibilities with the new function-owner and migration-completeness checks. `scripts/k8s/database-roles-smoke.sh` now exercises the retained clone as the actual migrator owner, and `scripts/server-image/smoke.sh` constructs only the pre-163 baseline with a bounded fixture runner before exercising the real final-image migration. Local synthetic role smoke passed fresh and legacy; the server image passed fresh, upgrade-from-147 and release-150 paths with readiness and authenticated read. `docs/MISTAKE_LOG.md` records the original CI failures. CI for the final commit and real deployment roles remain unverified.
+
 ## 2026-12-07 - Recovery migration completeness and trusted catalogs
 
 After migration, both restricted functions and the two correctly bound, enabled 163 triggers are required in the actual installation schema; before migration old dumps may advance normally. Synthetic partial dumps and disabled-trigger dumps fail under quarantine, while pre-028 and pre-163 dumps migrate using a current signed source ledger. Qualified pg_catalog references and operators prevent tested unprivileged lookalike catalog and equality operator search_path attacks. The earlier standalone 1217 worktree had the older public-bound 163 and failed legacy schema compatibility. The main-integrated candidate includes schema-aware 163; the combined synthetic PostgreSQL regression passed 134 tests across 13 files.
