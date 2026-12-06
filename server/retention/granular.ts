@@ -9,6 +9,7 @@ import { selectErasureRows, type ProductRow } from "../operations/erasure";
 import { canonicalGraph, resourceId as id, type Resource } from "./canonical-lineage";
 import { attachmentLineageKey } from "./legal-holds";
 import { inventory, unknownPrivateReference } from "./inventory";
+import { webhookReceiptTable } from "../integrations/webhook-lifecycle";
 import { allContentReferences } from "../../scripts/k8s/operations-storage-graph.mjs";
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const selectionItem = z.discriminatedUnion("kind", [
@@ -73,7 +74,9 @@ async function hasPrivateMention(
 ) {
   const locatorsByTable = new Map<string, string[]>();
   for (const row of rows) {
-    if (excluded.has(row)) continue;
+    // Webhook receipts participate through their public source/job binding.
+    // Reading these rows as JSON would also inspect private connector fields.
+    if (row.table === webhookReceiptTable || excluded.has(row)) continue;
     const locators = locatorsByTable.get(row.table);
     if (locators) locators.push(row.locator);
     else locatorsByTable.set(row.table, [row.locator]);
@@ -594,6 +597,44 @@ async function verifiedGitRows(
   return { metadata, sources, unknown };
 }
 
+const webhookReceiptProjection = z.object({
+  id: z.string().uuid(), source_id: id, job_id: id.nullable(),
+}).strict();
+const webhookIngestProjection = z.object({
+  sourceIds: z.array(id).min(1).max(200), pageIds: z.array(id).max(200),
+}).strict();
+
+/** A receipt binds only its source and ingest job. An unbound or unresolved
+ * enqueue remains uncertain irrespective of the private receipt contents. */
+export function verifiedWebhookBindings(
+  rows: ProductRow[], workspaceId: string, readable: Set<ProductRow>,
+) {
+  const bindings = new Map<string, {sourceId: string; jobId: string}>();
+  const receipts = rows.filter(row => row.table === webhookReceiptTable);
+  if (!receipts.length) return bindings;
+  const sources = new Set<string>();
+  const jobs = new Map<string, ProductRow>();
+  const projectedSource = z.object({id});
+  for (const row of rows) {
+    if (row.data.workspace_id !== workspaceId) continue;
+    if (row.table === "durable_jobs") jobs.set(String(row.data.id), row);
+    if (row.table !== "sources" || !readable.has(row)) continue;
+    const parsed = projectedSource.safeParse(row.data.data);
+    if (parsed.success && parsed.data.id === row.data.id) sources.add(parsed.data.id);
+  }
+  for (const row of receipts) {
+    const receipt = webhookReceiptProjection.safeParse(row.data);
+    if (!receipt.success || !receipt.data.job_id || !sources.has(receipt.data.source_id)) continue;
+    const job = jobs.get(receipt.data.job_id);
+    if (job?.data.kind !== "ingest") continue;
+    // An ingest envelope can also include other visible sources and pages.
+    const input = webhookIngestProjection.safeParse(job.data.input);
+    if (input.success && input.data.sourceIds.includes(receipt.data.source_id)) {
+      bindings.set(row.locator, {sourceId: receipt.data.source_id, jobId: receipt.data.job_id});
+    }
+  }
+  return bindings;
+}
 async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
   const rows = (await inventory(db, ctx.workspaceId)).filter(
       (r) => r.table !== "content_retention_plans",
@@ -669,6 +710,7 @@ async function pruningGraph(db: PoolClient, ctx: Context, recovery = false) {
     if (origin) registrations.set(row, origin);
   }
   return {
+    webhookBindings: verifiedWebhookBindings(rows, ctx.workspaceId, readableCanonical),
     gitMetadata: git.metadata, gitSources: [...git.sources], unknownGitSources: git.unknown,
     slotCache: new Map<string, boolean>(),
     rows,
@@ -707,7 +749,7 @@ export async function previewPruning(
     readableAnswers,
     readableCanonical,
     registrations,
-    slotCache, gitMetadata, gitSources, unknownGitSources,
+    slotCache, gitMetadata, gitSources, unknownGitSources, webhookBindings,
     canonical,
   } = graph ?? (await pruningGraph(db, ctx, recovery));
   const slotIds = [...new Set(d.selection.flatMap(s => s.kind === "attachment-version" ? [s.slotId] : []))];
@@ -871,6 +913,11 @@ export async function previewPruning(
     }
     const unknown = rows.filter((r) => {
       if (excludedRows.has(r)) return false;
+      if (r.table === webhookReceiptTable) {
+        const binding = webhookBindings.get(r.locator);
+        return !binding || selectedLineage.has(`source:${binding.sourceId}`) ||
+          (s.kind === "runtime-job" && s.id === binding.jobId);
+      }
       if (unknownGitSources.has(r)) return true;
       if (r.table === "source_sync_files" || r.table === "source_sync_connections") return true;
       if (readableCanonical.has(r)) return false;
