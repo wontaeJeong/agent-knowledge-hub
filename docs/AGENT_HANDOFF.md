@@ -1358,3 +1358,7 @@ PR #113 최종 CI에서 발견된 GHSA-qm7q-q8h9-jg8q 대응으로 DOMPurify를 
 ## 2026-12-07 · 고정 의존성 보안 수정
 
 SEC-012. Bun production 감사가 DOMPurify 3.4.18과 MCP SDK의 cross-spawn 7.1.0을 보고했다. 공개 권고에 맞춰 3.5.0과 7.1.1로 갱신하고 고정 잠금 설치와 동일 감사에서 260개 패키지의 보고 0건을 확인했다. 로드맵 후속 순서와 외부 인수 조건은 [통합 계획](superpowers/plans/2026-12-07-remaining-roadmap-integration.md)에 있다.
+
+## 2026-12-07 서명 디렉터리 이벤트
+
+IAM-007. Migration 158과 `server/identity/directory-event*`가 기존 OIDC 세션·디렉터리 그룹·서비스 자격증명·복구로 연결된다. 팀 범위가 확인된 사용자만 디렉터리 주체로 묶고, 기존 주체의 입장 그룹 철회는 익명화 영수증 및 후속 시퀀스를 보존하면서 현재 자격증명을 회수한다. PostgreSQL 통합 52건과 표준 검사 통과. 복구된 백업의 스트림 재연결에는 운영자가 검증한 별도 체크포인트 절차가 필요하다. [설정과 검증](implementation/2026-11-17-directory-events.md)

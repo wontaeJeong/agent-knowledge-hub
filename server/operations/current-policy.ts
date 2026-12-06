@@ -1,3 +1,4 @@
+import { retireDirectoryEventAuthority } from '../identity/directory-event-controls';
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -220,6 +221,7 @@ export function readCurrentPolicy(
   return p;
 }
 export async function revokeHistoricalAuthority(db: PoolClient) {
+  await retireDirectoryEventAuthority(db);
   const existing = new Set(
     (
       await db.query(

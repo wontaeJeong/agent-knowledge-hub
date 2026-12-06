@@ -1,3 +1,4 @@
+import type { DirectoryEvents } from "./directory-events";
 import { z } from "zod";
 import type { Context } from "../service";
 import { authorizeActionDb } from "../access/index";
@@ -19,6 +20,7 @@ export type DirectoryBindingOption = {
 };
 export interface IdentityHttpServices {
   sessions: IdentityOperations;
+  directoryEvents?: DirectoryEvents;
   emergency?: EmergencyAccess;
   /** Approved mappings registered at server construction. Browser can select a
    * mapping key, not fabricate a proof, issuer, group name or principal. */
@@ -50,6 +52,29 @@ export async function handleIdentityRequest(
   await ctx.authorization!.revalidate();
   const route = url.pathname,
     offset = page.parse(url.searchParams.get("offset") ?? 0);
+  const eventConnection = route.match(
+    /^\/api\/v1\/identity\/directory-events\/([a-zA-Z0-9_-]{1,100})$/,
+  );
+  if (eventConnection && services.directoryEvents) {
+    if (method === "GET")
+      return {
+        status: 200,
+        body: await services.directoryEvents.inspect(
+          ctx,
+          eventConnection[1],
+          offset,
+        ),
+      };
+    if (method === "PUT")
+      return {
+        status: 200,
+        body: await services.directoryEvents.configure(
+          ctx,
+          eventConnection[1],
+          body,
+        ),
+      };
+  }
   const pinned = route.match(
     /^\/api\/v1\/identity\/emergency-pages\/([a-zA-Z0-9_-]{1,100})\/versions\/([1-9][0-9]{0,8})$/,
   );

@@ -1,3 +1,7 @@
+import {
+  DirectoryEvents,
+  type DirectoryEventAuthority,
+} from "./directory-events";
 import type { Pool } from "pg";
 import type { OidcIdentityOptions } from "../runtime/auth";
 import { assertResourceUpperBound } from "../access/index";
@@ -32,6 +36,7 @@ export async function refreshVerifiedDirectoryMemberships(
 }
 export interface IdentityRuntimeOptions {
   sessionPolicy?: SessionPolicy;
+  directoryEventAuthorities?: readonly DirectoryEventAuthority[];
   platformEmergencyApproverIds?: readonly string[];
   globalLogout?: GlobalLogoutAdapter;
   directoryAuthority?: DirectoryAuthority;
@@ -69,8 +74,13 @@ export function createIdentityRuntime(
         },
       })
     : undefined;
+  const directoryEvents = new DirectoryEvents(
+    pool,
+    options.directoryEventAuthorities ?? [],
+  );
   const httpServices: IdentityHttpServices = {
     sessions,
+    ...(options.directoryEventAuthorities?.length ? { directoryEvents } : {}),
     ...(emergency ? { emergency } : {}),
     ...(options.directoryBindings
       ? {
@@ -96,6 +106,7 @@ export function createIdentityRuntime(
   };
   return {
     httpServices,
+    reconcileDirectoryEvents: () => directoryEvents.reconcileConfiguration(),
     authOptions,
     emergency,
     /** Host credential authorizer passes canonical actor or sponsor ID; subject
