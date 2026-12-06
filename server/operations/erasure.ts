@@ -1,6 +1,7 @@
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
+import { assertWebhookReceiptColumns } from "../integrations/webhook-lifecycle";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PoolClient } from "pg";
@@ -27,7 +28,7 @@ export interface ProductRow {
   data: Record<string, unknown>;
 }
 const tablePattern =
-  /^(personal_saved_views|personal_saved_view_mutations|published_page_links|scheduled_publications|sources|pages|versions|batches|requests|publications|approvals|workflow_[a-z_]+|runtime_(answers|lints|jobs)|agent_[a-z_]+|refinement_[a-z_]+|durable_(jobs|job_outbox|model_calls)|storage_(imports|import_sources|import_effects|snapshots|attachment_links)|question_(threads|turns|feedback|feedback_work)|version_(metadata|metadata_events|restore_previews|restore_plans|restore_applications)|versions_decisions|model_usage_events|collaboration_[a-z_]+|governance_[a-z_]+)$/;
+  /^(inbound_webhook_receipts|personal_saved_views|personal_saved_view_mutations|published_page_links|scheduled_publications|sources|pages|versions|batches|requests|publications|approvals|workflow_[a-z_]+|runtime_(answers|lints|jobs)|agent_[a-z_]+|refinement_[a-z_]+|durable_(jobs|job_outbox|model_calls)|storage_(imports|import_sources|import_effects|snapshots|attachment_links)|question_(threads|turns|feedback|feedback_work)|version_(metadata|metadata_events|restore_previews|restore_plans|restore_applications)|versions_decisions|model_usage_events|collaboration_[a-z_]+|governance_[a-z_]+)$/;
 const identityColumns =
   /^(id|workspace_id|principal_id|owner_id|created_by|recorded_by|reviewed_by|approved_by|actor_id|kind|state|status|operation|role|scope|parent_kind|[a-z_]+_id|[a-z_]+_hash|sha256|mime|provider|model|key|token_hash|mode|policy_mode|category|decision|action|requested_scope|cadence|backend|user_code|document_type|due_cycle|updated_by|applied_by|decision_by|resource_type)$/;
 const referenceKeys: Record<string, string> = {
@@ -508,10 +509,11 @@ async function inventory(db: PoolClient, ctx: Context): Promise<Inventory> {
   await assertDocumentOrderSchema(db,"ERASURE_GRAPH_UNSUPPORTED");
   const metadata = (
       await db.query(
-        "SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position",
+        "SELECT table_name,column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema='public' ORDER BY table_name,ordinal_position",
       )
     ).rows,
     columns = new Map<string, { name: string; type: string }[]>();
+  assertWebhookReceiptColumns(metadata);
   for (const r of metadata)
     if (
       tablePattern.test(r.table_name) ||
@@ -556,6 +558,11 @@ async function eraseScheduledPublication(db:PoolClient,row:ProductRow) {
  if(row.table!=="scheduled_publications")return false;
  await db.query("UPDATE scheduled_publications SET status='cancelled',finished_at=clock_timestamp(),session_id=NULL,result=NULL,error_code='LEGAL_ERASURE',request_key='erased:'||id WHERE ctid=$1::tid",[row.locator]);
  return true;
+}
+async function eraseInboundReceipt(db: PoolClient,row: ProductRow) {
+  if(row.table!=="inbound_webhook_receipts")return false;
+  await db.query("UPDATE inbound_webhook_receipts SET state='dead',last_error='WEBHOOK_ERASED',lease_until=NULL,fence=fence+1,updated_at=now() WHERE ctid=$1::tid",[row.locator]);
+  return true;
 }
 async function eraseCollaborationSubscription(db: PoolClient, row: ProductRow) {
   if (row.table !== "collaboration_subscriptions") return false;
@@ -613,7 +620,7 @@ export async function replayProductErasure(
     fingerprint(resources),
   );
   for (const row of selected) {
-    if (await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) {
+    if (await eraseInboundReceipt(db,row) || await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) {
       if(!isPersonalViewTable(row.table))counts[row.table] = (counts[row.table] ?? 0) + 1;
       continue;
     }
@@ -831,7 +838,7 @@ export async function executeErasure(
         );
         // Privileged append-only refinement redaction happens only inside this explicit, preview-bound operation.
         for (const row of p.selected) {
-          if (await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) continue;
+          if (await eraseInboundReceipt(db,row) || await eraseSelectedMetadata(db,row) || await eraseScheduledPublication(db,row) || await eraseCollaborationSubscription(db,row) || await redactReleasedImportRow(db, row)) continue;
           const replacements: Record<string, unknown> = {};
           for (const c of p.all.columns.get(row.table) ?? []) {
             if ((identityColumns.test(c.name) && !(row.table === "model_usage_events" && ["model", "deployment_id"].includes(c.name))) || (row.table === "agent_outcomes" && c.name === "result") || (row.table === "version_restore_previews" && c.name === "hash")) continue;
