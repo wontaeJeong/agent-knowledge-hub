@@ -1,5 +1,11 @@
 # 에이전트 인계
 
+## 2026-12-07 · PR #65 MCP SDK 간접 의존성 감사
+
+보안 CI의 production moderate 검사를 위해 `bun.lock`의 cross-spawn만 7.1.1로 올렸다. 루트와 SDK의 stdio 모듈은 같은 패키지를 해석한다. 앱은 SDK에 실행 파일 경로와 인수 배열을 별도로 넘긴다. 7.1.0과 7.1.1의 배포 MIT 라이선스 원문 지문이 일치한다. 저장소의 직접 의존성 표는 기존 대상을 유지한다.
+
+Bun 1.4.5에서 frozen install, 260개 패키지 감사(보고 0건), 실제 MCP stdio 및 커넥터 CLI 3건이 통과했다. macOS에서 Windows 전용 파서 2건은 건너뛰었다. `windows-latest`의 최종 커밋 검사는 공개 CI에서 확인해야 한다. [GitHub 보안 권고](https://github.com/advisories/GHSA-w3gc-668g-rf8f)
+
 ## 2026-12-04 · PR #65 DOMPurify 보안 패치
 
 공개 HEAD `6887d18`의 Linux 의존성 감사 실패에 대응해 `package.json`의 DOMPurify 직접 의존성을 3.5.0으로 고정했다. Mermaid 12.3.0도 `bun.lock`의 같은 버전을 사용한다. `THIRD_PARTY_NOTICES.md`에 배포 버전을 갱신했고 두 배포 라이선스 파일은 기존 고지 사본과 바이트 단위로 일치했다. [공식 보안 권고](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)

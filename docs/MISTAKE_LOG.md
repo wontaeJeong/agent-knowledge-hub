@@ -1,5 +1,9 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 — PR #65 최종 검증의 간접 의존성 감사 실패
+
+12월 4일 결과가 0건이었던 production moderate 감사가 12월 7일에는 SDK를 통해 설치한 cross-spawn 7.1.0의 Windows 명령 실행 권고 1건으로 실패했다. 당시 잠금 파일로 재검사한 결과이며 실제 침해 여부를 시험한 기록은 없다. Bun이 기존 SDK 의존성 범위에서 권고의 최소 수정판 7.1.1을 선택했다. frozen install 뒤 감사를 반복해 260개 패키지에서 보고 0건을 확인했다. [GitHub 보안 권고](https://github.com/advisories/GHSA-w3gc-668g-rf8f)
+
 ### 2026-12-04 — PR #65의 Linux 의존성 감사 실패
 
 기본 브랜치에서 가져온 DOMPurify 3.4.18이 GHSA-hrxw-jjj6-2g2j 영향 범위에 포함돼 공개 CI 47248302121의 production moderate 감사 단계가 실패했다. 공지의 수정 버전 3.5.0으로 직접 의존성과 Mermaid 간접 해석을 함께 갱신했다. 로컬에서 동일한 정책으로 260개 패키지를 감사해 보고 0건을 확인했다. Markdown·Mermaid 렌더러의 기존 회귀와 보존 미리보기 실화면의 키보드 경로를 확인했다. 이번 작업은 앱에서 해당 취약점의 악용 가능성을 실험하지 않았다. [CI 실행](https://github.com/wontaeJeong/agent-knowledge-hub/actions/runs/47248302121) · [보안 권고](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)
