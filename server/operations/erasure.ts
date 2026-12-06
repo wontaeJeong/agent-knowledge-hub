@@ -1,6 +1,7 @@
 import {assertSavedViewsSchema,isPersonalViewTable,savedViewProjection} from "../convenience/views-schema";
 import {assertPublishedLinksSchema} from "../convenience/links";
 import {assertDocumentOrderSchema} from "../convenience/structure-schema";
+import { assertSharedDraftSchema } from "../workflows/realtime/schema";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PoolClient } from "pg";
@@ -70,6 +71,7 @@ const referenceKeys: Record<string, string> = {
   import_id: "import",
   importId: "released-import",
   importRunId: "released-run",
+  room_id: "shared-room",
   draftId: "draft",
   draft_id: "draft",
   template_id: "template",
@@ -228,7 +230,8 @@ function own(row: ProductRow) {
   if(t==="workflow_bulk_items") result.add("bulk-request:"+d.request_id);
   if(t==="workflow_bulk_requests") result.add("bulk-request:"+id);
   let kind: string | undefined;
-  if (t === "collaboration_events") kind = "collaboration-event";
+  if (t === "workflow_shared_rooms") kind = "shared-room";
+  else if (t === "collaboration_events") kind = "collaboration-event";
   else if (t === "question_threads") kind = "question-thread";
   else if (t === "question_turns") kind = "question-turn";
   else if (t === "question_feedback") kind = "question-feedback";
@@ -512,6 +515,7 @@ async function inventory(db: PoolClient, ctx: Context): Promise<Inventory> {
       )
     ).rows,
     columns = new Map<string, { name: string; type: string }[]>();
+  assertSharedDraftSchema(metadata,"ERASURE_GRAPH_UNSUPPORTED");
   for (const r of metadata)
     if (
       tablePattern.test(r.table_name) ||
