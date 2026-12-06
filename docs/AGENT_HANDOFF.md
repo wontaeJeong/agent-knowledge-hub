@@ -1,5 +1,12 @@
 # 에이전트 인계
 
+## 2026-12-07 · 워크트리 개발 도구
+
+- 제품 요구사항 상태 변경 없음. IAM-001과 공개 화면·데모 진입의 개발 회귀를 추가했다. 실제 사내 SSO, 모델, 지식 품질에 대한 인수 상태는 그대로 증거 대장을 따른다.
+- `.mise.toml`의 초기화 태스크는 `.bun-version`과 잠금 파일을 사용한다. `.python-version`, 요구사항 생성 안내, `scripts/package-release.py`는 보조 도구의 실행 버전과 결과 경로를 고정한다.
+- Compose 시험 DB는 기본적으로 호스트에 포트를 열지 않으며, 호스트용 override가 임의 loopback 포트를 공개한다. kind 연결 워크트리는 클러스터·kubeconfig·이미지·포트를 구분한다. 같은 브라우저에서 여러 kind 환경에 로그인하려면 별도 프로필이 필요하다.
+- Playwright 1.65.2를 고정하고 Linux CI에서 Chromium 데스크톱·모바일 진입을 실행한다. macOS에서 실행 두 개를 겹쳐 각각 4개가 통과했다. Bun 전체 검사, Kubernetes 정적 회귀 47개, 실제 PostgreSQL Compose 프로젝트 두 개의 동시 기동을 확인했다. Kubernetes의 운영 백업·복원 인수는 이 개발 회귀의 범위 밖이다.
+
 ### 2026-12-02 · DI-05~18/24 · 주간 대화 입력 비교
 
 - ImportWorkbench와 imports/service·comparison, 파서 및 마이그레이션 153에서 같은 공간·사용자·출처의 이전 모델 정리 입력을 비교한다. 원문별 선택은 기존 입력 revision과 재분석 경로를 거쳐 실제 정리 범위에 적용된다. 이미 처리된 기록이 사라졌다는 이유로 삭제하지 않는다.
