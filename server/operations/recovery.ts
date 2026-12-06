@@ -196,7 +196,7 @@ export async function secureRestoredDatabase(
     await acl.query("ROLLBACK");
     throw e;
   } finally { acl.release(); }
-  await assertRestrictedRecoveryDefinerAcl(pool);
+  await assertRestrictedRecoveryDefinerAcl(pool, false);
   // Restore verification owns this newly named database. Migrate only after
   // the committed startup barrier, before any new-column read or ledger replay.
   if (!refreshExisting) await migrate(pool);

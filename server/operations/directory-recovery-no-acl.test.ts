@@ -15,7 +15,7 @@ const triggerFn = "public.identity_recovery_revoke_override()";
 const redactFn =
   "public.operations_privileged_product_redaction(text,tid,jsonb)";
 
-test.each(["restore", "migration-rerun", "role-script"])(
+test.each(["restore", "migration-rerun", "role-script", "role-script-limited"])(
   "no-ACL restore hardens restricted SECURITY DEFINER functions through %s",
   async (mode) => {
     const f = await fixture();
@@ -24,17 +24,30 @@ test.each(["restore", "migration-rerun", "role-script"])(
     const app = "akh_app_" + suffix,
       backup = "akh_backup_" + suffix,
       other = "akh_other_" + suffix,
-      schema = "akh_owned_" + suffix;
+      migrator = "akh_migrator_" + suffix,
+      schema = "akh_owned_" + suffix,
+      privateSchema = "akh_private_" + suffix;
     const ledgerKey = "synthetic-acl-encryption".repeat(4),
       ledgerSigning = "synthetic-acl-signing".repeat(4);
     let restored: Pool | undefined,
       created = false;
     const madeRoles: string[] = [];
     try {
-      for (const role of [app, backup, other]) {
+      for (const role of [app, backup, other, ...(mode === "role-script-limited" ? [migrator] : [])]) {
         await f.pool.query(`CREATE ROLE ${role} NOLOGIN`);
         madeRoles.push(role);
       }
+      await f.pool.query(`CREATE SCHEMA "${privateSchema}"`);
+      const canonical = (await f.pool.query("SELECT pg_get_functiondef('public.identity_recovery_revoke_override()'::regprocedure) AS sql")).rows[0].sql as string;
+      const privateDefinition = canonical.replace("public.identity_recovery_revoke_override()", `"${privateSchema}".identity_recovery_revoke_override()`);
+      if (privateDefinition === canonical) throw Error("SYNTHETIC_PRIVATE_FUNCTION_SETUP_FAILED");
+      await f.pool.query(privateDefinition);
+      await f.pool.query(`REVOKE ALL ON FUNCTION "${privateSchema}".identity_recovery_revoke_override() FROM PUBLIC`);
+      const redaction = (await f.pool.query("SELECT pg_get_functiondef('public.operations_privileged_product_redaction(text,tid,jsonb)'::regprocedure) AS sql")).rows[0].sql as string;
+      const privateRedaction = redaction.replace("public.operations_privileged_product_redaction(", `"${privateSchema}".operations_privileged_product_redaction(`);
+      if (privateRedaction === redaction) throw Error("SYNTHETIC_PRIVATE_FUNCTION_SETUP_FAILED");
+      await f.pool.query(privateRedaction);
+      await f.pool.query(`REVOKE ALL ON FUNCTION "${privateSchema}".operations_privileged_product_redaction(text,tid,jsonb) FROM PUBLIC`);
       const source = (
         await f.pool.query(
           "SELECT current_database() AS name,(SELECT system_identifier::text FROM pg_control_system()) AS system",
@@ -60,7 +73,7 @@ test.each(["restore", "migration-rerun", "role-script"])(
         source.name,
         "-Fc",
       ]);
-      run(["createdb", "-U", "knowledge", database]);
+      run(["createdb", "-U", "knowledge", ...(mode === "role-script-limited" ? ["-O", migrator] : []), database]);
       created = true;
       run(
         [
@@ -68,6 +81,7 @@ test.each(["restore", "migration-rerun", "role-script"])(
           "-U",
           "knowledge",
           "--no-owner",
+          ...(mode === "role-script-limited" ? ["--role", migrator] : []),
           "--no-acl",
           "--exit-on-error",
           "-d",
@@ -91,6 +105,11 @@ test.each(["restore", "migration-rerun", "role-script"])(
           `GRANT USAGE ON SCHEMA public TO ${app},${backup},${other}`,
         );
         await db.query(`CREATE SCHEMA ${schema} AUTHORIZATION ${other}`);
+        // An unrelated legitimate private function and schema grants must survive.
+        await db.query(`CREATE FUNCTION "${privateSchema}".legitimate() RETURNS integer LANGUAGE sql AS $$ SELECT 7 $$`);
+        await db.query(`REVOKE ALL ON FUNCTION "${privateSchema}".legitimate() FROM PUBLIC`);
+        await db.query(`GRANT USAGE ON SCHEMA "${privateSchema}" TO ${app}`);
+        await db.query(`GRANT EXECUTE ON FUNCTION "${privateSchema}".legitimate() TO ${app}`);
         for (const role of [app, backup, other]) {
           const dbRights = (
             await db.query(
@@ -107,6 +126,8 @@ test.each(["restore", "migration-rerun", "role-script"])(
           )
         ).rows[0];
         expect(exposed).toEqual({ trigger: true, redact: true });
+        expect((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [other, `${privateSchema}.identity_recovery_revoke_override()`])).rows[0].allowed).toBe(true);
+        expect((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [other, `${privateSchema}.operations_privileged_product_redaction(text,tid,jsonb)`])).rows[0].allowed).toBe(true);
         await db.query(`SET ROLE ${other}`);
         await db.query(`CREATE TABLE ${schema}.owned(id text,active boolean)`);
         await db.query(
@@ -122,6 +143,11 @@ test.each(["restore", "migration-rerun", "role-script"])(
         )
           .replaceAll("knowledge_app", app)
           .replaceAll("knowledge_backup", backup);
+        const applyRoleSql = async () => {
+          if (mode === "role-script-limited") await db.query(`SET ROLE ${migrator}`);
+          try { await db.query(roleSql); }
+          finally { if (mode === "role-script-limited") await db.query("RESET ROLE"); }
+        };
         if (mode === "restore") {
           await secureRestoredDatabase(restored, ledger, {
             backupId: "synthetic-no-acl",
@@ -130,7 +156,7 @@ test.each(["restore", "migration-rerun", "role-script"])(
             databaseSha256: createHash("sha256").update(dump).digest("hex"),
           });
         } else if (mode === "migration-rerun") await migrate(restored);
-        else await db.query(roleSql);
+        else await applyRoleSql();
         const hardened = (
           await db.query(
             "SELECT has_function_privilege($1,$2,'EXECUTE') AS trigger,has_function_privilege($1,$3,'EXECUTE') AS redact",
@@ -138,6 +164,8 @@ test.each(["restore", "migration-rerun", "role-script"])(
           )
         ).rows[0];
         expect(hardened).toEqual({ trigger: false, redact: false });
+        expect((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [other, `${privateSchema}.identity_recovery_revoke_override()`])).rows[0].allowed).toBe(false);
+        expect((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [other, `${privateSchema}.operations_privileged_product_redaction(text,tid,jsonb)`])).rows[0].allowed).toBe(false);
         await db.query(`SET ROLE ${other}`);
         await expect(
           db.query(
@@ -164,8 +192,15 @@ test.each(["restore", "migration-rerun", "role-script"])(
         await db.query(`GRANT EXECUTE ON FUNCTION ${triggerFn} TO ${other}`);
         await db.query(`GRANT EXECUTE ON FUNCTION ${redactFn} TO ${other}`);
         await db.query("RESET ROLE");
-        await db.query(roleSql);
-        await db.query(roleSql);
+        await db.query(`GRANT EXECUTE ON FUNCTION "${privateSchema}".identity_recovery_revoke_override() TO PUBLIC,${app},${backup},${other}`);
+        await db.query(`GRANT EXECUTE ON FUNCTION "${privateSchema}".operations_privileged_product_redaction(text,tid,jsonb) TO PUBLIC,${app},${backup},${other}`);
+        await applyRoleSql();
+        await applyRoleSql();
+        for (const role of [app, backup, other]) expect((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [role, `${privateSchema}.identity_recovery_revoke_override()`])).rows[0].allowed).toBe(false);
+        for (const role of [app, backup, other]) expect((await db.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed", [role, `${privateSchema}.operations_privileged_product_redaction(text,tid,jsonb)`])).rows[0].allowed).toBe(false);
+        await db.query(`SET ROLE ${app}`);
+        try { expect((await db.query(`SELECT "${privateSchema}".legitimate() AS result`)).rows[0].result).toBe(7); }
+        finally { await db.query("RESET ROLE"); }
         const roles = (
           await db.query(
             "SELECT has_function_privilege($1,$3,'EXECUTE') AS app_trigger,has_function_privilege($2,$3,'EXECUTE') AS backup_trigger,has_function_privilege($1,$4,'EXECUTE') AS app_redact,has_function_privilege($2,$4,'EXECUTE') AS backup_redact,has_function_privilege($5,$3,'EXECUTE') AS other_trigger,has_function_privilege($5,$4,'EXECUTE') AS other_redact",
@@ -186,12 +221,12 @@ test.each(["restore", "migration-rerun", "role-script"])(
       }
     } finally {
       if (restored) {
-        for (const role of madeRoles)
+        for (const role of madeRoles.filter(role => role !== migrator))
           await restored.query(`DROP OWNED BY ${role}`);
         await restored.end();
       }
-      for (const role of madeRoles) await f.pool.query(`DROP ROLE ${role}`);
       if (created) run(["dropdb", "-U", "knowledge", database]);
+      for (const role of madeRoles) await f.pool.query(`DROP ROLE ${role}`);
       await f.pool.end();
     }
   },

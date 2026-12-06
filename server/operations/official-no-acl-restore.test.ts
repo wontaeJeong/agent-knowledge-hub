@@ -1,11 +1,12 @@
 import { test, expect } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, realpath, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { fixture } from "../test-support";
+import { assertRestrictedRecoveryDefinerAcl } from "../database";
 import { captureRecoveryLedger, assertOperationalStartup } from "./recovery";
 import { runTestPgTool } from "./test-pg-tools";
 const backupModulePath: string = "../../scripts/k8s/operations-backup.mjs";
@@ -15,9 +16,11 @@ const targetUrl = process.env.AKH_TEST_ISOLATED_RESTORE_URL;
 const targetContainer = process.env.AKH_TEST_ISOLATED_RESTORE_CONTAINER;
 const isolatedTest = targetUrl && targetContainer ? test : test.skip;
 
-isolatedTest.each(["legacy", "AKH3"] as const)(
-  "official isolated verify-restore: %s retains a private UUID DB and hardened no-acl functions",
-  async (format) => {
+isolatedTest.each(["legacy-valid", "AKH3-valid", "legacy-poisoned", "AKH3-poisoned"] as const)(
+  "official isolated verify-restore: %s",
+  async (scenario) => {
+    const format = scenario.startsWith("legacy") ? "legacy" : "AKH3";
+    const poisoned = scenario.endsWith("poisoned");
     if (
       !targetUrl ||
       !targetContainer ||
@@ -53,13 +56,15 @@ isolatedTest.each(["legacy", "AKH3"] as const)(
     if (!/^\/[a-zA-Z0-9._/-]+$/.test(docker))
       throw Error("SYNTHETIC_DOCKER_REQUIRED");
     const f = await fixture(),
+      schema = "akh_private_" + randomUUID().replaceAll("-", ""),
+      schemaAware = "akh_aware_" + randomUUID().replaceAll("-", ""),
       root = await mkdtemp(
         join(await realpath(tmpdir()), "akh-official-no-acl-"),
       ),
       content = join(root, "content"),
       wrappers = join(root, "wrappers"),
       staging = join(root, "staging");
-    let restoredName: string | undefined, restored: Pool | undefined;
+    let restoredName: string | undefined, restored: Pool | undefined, fakeSchema: string | undefined;
     const admin = new Pool({ connectionString: target.href });
     try {
       await mkdir(content, { mode: 0o700 });
@@ -72,6 +77,48 @@ isolatedTest.each(["legacy", "AKH3"] as const)(
         `#!/bin/sh\nexec '${docker}' exec -i -e PGUSER -e PGPASSWORD '${targetContainer}' pg_restore "$@"\n`,
         { mode: 0o700 },
       );
+      await f.pool.query(`CREATE SCHEMA "${schema}"`);
+      const definition = (await f.pool.query("SELECT pg_get_functiondef('public.identity_recovery_revoke_override()'::regprocedure) AS sql")).rows[0].sql as string;
+      const privateDefinition = definition.replace("public.identity_recovery_revoke_override()", `"${schema}".identity_recovery_revoke_override()`);
+      if (privateDefinition === definition) throw Error("SYNTHETIC_PRIVATE_FUNCTION_SETUP_FAILED");
+      await f.pool.query(privateDefinition);
+      await f.pool.query(`REVOKE ALL ON FUNCTION "${schema}".identity_recovery_revoke_override() FROM PUBLIC`);
+      const redaction = (await f.pool.query("SELECT pg_get_functiondef('public.operations_privileged_product_redaction(text,tid,jsonb)'::regprocedure) AS sql")).rows[0].sql as string;
+      const privateRedaction = redaction.replace("public.operations_privileged_product_redaction(", `"${schema}".operations_privileged_product_redaction(`);
+      if (privateRedaction === redaction) throw Error("SYNTHETIC_PRIVATE_FUNCTION_SETUP_FAILED");
+      await f.pool.query(privateRedaction);
+      await f.pool.query(`REVOKE ALL ON FUNCTION "${schema}".operations_privileged_product_redaction(text,tid,jsonb) FROM PUBLIC`);
+      await f.pool.query(`CREATE SCHEMA "${schemaAware}"`);
+      // Exact separately released schema-aware 163 definition, distinct from
+      // the older definition in this standalone worktree.
+      await f.pool.query(`CREATE FUNCTION "${schemaAware}".identity_recovery_revoke_override() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE
+ principal text;
+BEGIN
+ IF TG_TABLE_NAME='access_principals' THEN
+  IF OLD.active AND NOT NEW.active THEN principal := NEW.id; END IF;
+ ELSIF TG_TABLE_NAME='identity_event_subjects' THEN
+  IF NOT OLD.manual_disabled AND NEW.manual_disabled THEN principal := NEW.principal_id; END IF;
+ END IF;
+ IF principal IS NOT NULL THEN
+  EXECUTE pg_catalog.format('UPDATE %I.identity_recovery_fences SET reauthorized=false WHERE principal_id=$1', TG_TABLE_SCHEMA)
+  USING principal;
+ END IF;
+ RETURN NULL;
+END $$`);
+      await f.pool.query(`REVOKE ALL ON FUNCTION "${schemaAware}".identity_recovery_revoke_override() FROM PUBLIC`);
+      const legacyMigration = await readFile(new URL("../migrations/028-operational-recovery-erasure.sql", import.meta.url), "utf8");
+      const legacyRedaction = legacyMigration.match(/CREATE FUNCTION operations_privileged_product_redaction\([\s\S]*?AS \$\$[\s\S]*?\$\$;/)?.[0];
+      if (!legacyRedaction) throw Error("SYNTHETIC_LEGACY_REDACTION_SETUP_FAILED");
+      await f.pool.query(legacyRedaction.replace("CREATE FUNCTION operations_privileged_product_redaction(", `CREATE FUNCTION "${schemaAware}".operations_privileged_product_redaction(`));
+      await f.pool.query(`REVOKE ALL ON FUNCTION "${schemaAware}".operations_privileged_product_redaction(text,tid,jsonb) FROM PUBLIC`);
+      expect((await f.pool.query("SELECT has_function_privilege('public',$1,'EXECUTE') AS allowed", [`${schema}.identity_recovery_revoke_override()`])).rows[0].allowed).toBe(false);
+      if (poisoned) {
+        fakeSchema = "akh_spoof_" + randomUUID().replaceAll("-", "");
+        await f.pool.query(`CREATE SCHEMA "${fakeSchema}"`);
+        await f.pool.query(`CREATE FUNCTION "${fakeSchema}".identity_recovery_revoke_override() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN RETURN NULL; END $$`);
+        await expect(assertRestrictedRecoveryDefinerAcl(f.pool)).rejects.toThrow("RECOVERY_FUNCTION_IDENTITY_UNSAFE");
+      }
       const source = (
         await f.pool.query(
           "SELECT current_database() AS name,(SELECT system_identifier::text FROM pg_control_system()) AS system",
@@ -123,7 +170,9 @@ isolatedTest.each(["legacy", "AKH3"] as const)(
         });
         archivePath = backupTarget.name(result.name);
       }
-      const stdout = execFileSync(
+      let stdout: string;
+      try {
+        stdout = execFileSync(
         process.execPath,
         ["scripts/k8s/verify-restore.mjs", archivePath, "--retain-quarantined"],
         {
@@ -145,7 +194,14 @@ isolatedTest.each(["legacy", "AKH3"] as const)(
           stdio: ["ignore", "pipe", "pipe"],
           timeout: 120000,
         },
-      );
+        );
+      } catch (error) {
+        if (!poisoned) throw error;
+        expect(error).toMatchObject({ status: 1 });
+        expect(String((error as { stderr?: unknown }).stderr)).toContain("복원 검증 실패");
+        return;
+      }
+      if (poisoned) throw Error("POISONED_RESTORE_WAS_ACCEPTED");
       const match = stdout.match(/격리 보존: (akh_ops_restore_[a-f0-9]{32}), /);
       if (!match) throw Error("SYNTHETIC_RESTORE_RECEIPT_MISSING");
       restoredName = match[1];
@@ -163,6 +219,8 @@ isolatedTest.each(["legacy", "AKH3"] as const)(
         "SELECT p.proname FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE p.oid IN(to_regprocedure('public.identity_recovery_revoke_override()'),to_regprocedure('public.operations_privileged_product_redaction(text,tid,jsonb)')) AND a.grantee=0 AND a.privilege_type='EXECUTE'",
       );
       expect(publicFunctions.rowCount).toBe(0);
+      for (const privateSchema of [schema, schemaAware]) expect((await restored.query("SELECT has_function_privilege('public',$1,'EXECUTE') AS allowed", [`${privateSchema}.identity_recovery_revoke_override()`])).rows[0].allowed).toBe(false);
+      for (const privateSchema of [schema, schemaAware]) expect((await restored.query("SELECT has_function_privilege('public',$1,'EXECUTE') AS allowed", [`${privateSchema}.operations_privileged_product_redaction(text,tid,jsonb)`])).rows[0].allowed).toBe(false);
       expect(
         (
           await restored.query(
@@ -175,6 +233,8 @@ isolatedTest.each(["legacy", "AKH3"] as const)(
       if (restoredName && /^akh_ops_restore_[a-f0-9]{32}$/.test(restoredName))
         await admin.query(`DROP DATABASE "${restoredName}"`);
       await admin.end();
+      for (const ownedSchema of [schema, schemaAware, ...(fakeSchema ? [fakeSchema] : [])])
+        await f.pool.query(`DROP SCHEMA IF EXISTS "${ownedSchema}" CASCADE`);
       await f.pool.end();
       await rm(root, { recursive: true, force: true });
     }
