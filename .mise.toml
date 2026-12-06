@@ -1,0 +1,6 @@
+[settings]
+idiomatic_version_file_enable_tools = ["bun"]
+
+[tasks.bootstrap]
+description = "Install locked dependencies and verify the selected Bun runtime"
+run = ["bun install --frozen-lockfile", "bun run doctor"]

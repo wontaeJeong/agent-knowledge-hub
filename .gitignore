@@ -11,6 +11,9 @@ demo-dist/
 .superpowers/
 .playwright-mcp/
 /.local-wiki-demo/
+/.local-kind/
+/test-results/
+/release/
 
 # Generated, site-specific Kubernetes overlays (may reveal internal network details)
 /deploy/sites/
