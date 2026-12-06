@@ -1,3 +1,4 @@
+import { recoverySigningKeyId, recoveryLedgerBinding, parseRecoveryLedgerBinding } from "./recovery-signing";
 import { assertDirectoryEventControlSchema } from "../identity/directory-event-controls";
 import { migrate, assertSchemaCurrent } from "../database";
 import {
@@ -68,16 +69,16 @@ export async function captureRecoveryLedger(
     await assertDirectoryEventControlSchema(db, "RECOVERY_DIRECTORY_SCHEMA_UNSUPPORTED");
     const directoryFences = (await db.query(`
       SELECT principal_id,bool_and(source_active) AS source_active FROM (
-        SELECT s.principal_id, CASE WHEN c.recovery_blocked THEN coalesce(f.reauthorized,false)
-          ELSE s.active AND NOT s.manual_disabled AND c.active AND p.active END AS source_active
+        SELECT s.principal_id, s.active AND NOT s.manual_disabled AND c.active AND NOT c.recovery_blocked AND p.active AS source_active
         FROM identity_event_subjects s JOIN identity_event_connections c ON c.id=s.connection_id
-          JOIN access_principals p ON p.id=s.principal_id LEFT JOIN identity_recovery_fences f ON f.principal_id=s.principal_id
-        UNION ALL SELECT principal_id,source_active AND reauthorized FROM identity_recovery_fences
+          JOIN access_principals p ON p.id=s.principal_id
+        UNION ALL SELECT principal_id,false AS source_active FROM identity_recovery_fences
       ) snapshots GROUP BY principal_id ORDER BY principal_id`,
     )).rows;
     const sealed = sealExport(
       {
         version: 3,
+        signingKeyId: recoverySigningKeyId(signingKey),
         directoryFences,
         at: new Date().toISOString(),
         tombstones,
@@ -103,6 +104,7 @@ export async function captureRecoveryLedger(
 }
 interface RecoveryLedger {
   version: 1 | 2 | 3;
+  signingKeyId?: string;
   directoryFences?: {principal_id: string; source_active: boolean}[];
   sourceSyncRetirements?: SourceSyncRetirement[];
   source?: { database: string; systemIdentifier: string };
@@ -156,6 +158,8 @@ export function readRecoveryLedger(
     age > maxAgeMs
   )
     throw Error("RECOVERY_LEDGER_STALE_OR_INVALID");
+  if (ledger.version === 3 && ledger.signingKeyId !== recoverySigningKeyId(signingKey))
+    throw Error("RECOVERY_LEDGER_SIGNING_KEY_MISMATCH");
   return ledger;
 }
 /** Isolated recovery only. Intersect current signed read grants, replay deletions, then quarantine ALL restored workspaces.
@@ -220,7 +224,7 @@ export async function secureRestoredDatabase(
     await db.query("BEGIN");
     if (ledger.version >= 2 && !Array.isArray(ledger.legalHolds))
       throw Error("CURRENT_LEGAL_HOLDS_REQUIRED");
-    if (backupIdentity && (ledger.version < 3 || !Array.isArray(ledger.directoryFences) ||
+    if (backupIdentity && (ledger.version < 3 || !/^[a-f0-9]{64}$/.test(ledger.signingKeyId ?? "") || !Array.isArray(ledger.directoryFences) ||
       ledger.directoryFences.some((entry) => !entry || typeof entry !== "object" || !/^[a-f0-9]{64}$/.test(entry.principal_id) || typeof entry.source_active !== "boolean")))
       throw Error("CURRENT_DIRECTORY_AUTHORITY_REQUIRED");
     // Validate before any destructive tombstone replay. Quarantine and
@@ -426,7 +430,7 @@ export async function secureRestoredDatabase(
           backupIdentity.database,
           backupIdentity.systemIdentifier,
           backupIdentity.databaseSha256,
-          "recovery-ledger:" + ledger.at,
+          recoveryLedgerBinding(ledger.at, ledger.signingKeyId!),
           requireFiles,
         ],
       );
@@ -502,8 +506,8 @@ async function refreshUnderLock(pool:Pool,ledger: RecoveryLedger,directory?:stri
     ledger.source.systemIdentifier !== binding.source_system_identifier
   )
     throw Error("RECOVERY_LEDGER_SOURCE_MISMATCH");
-  if (String(binding.policy_hash).startsWith("recovery-ledger:") &&
-      Date.parse(ledger.at) < Date.parse(String(binding.policy_hash).slice("recovery-ledger:".length)))
+  const previousLedger = parseRecoveryLedgerBinding(binding.policy_hash);
+  if (previousLedger && Date.parse(ledger.at) < Date.parse(previousLedger.at))
     throw Error("RECOVERY_LEDGER_ROLLBACK");
   const result = await secureRestoredDatabase(
     pool,

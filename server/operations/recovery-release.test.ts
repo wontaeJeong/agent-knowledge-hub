@@ -134,7 +134,7 @@ test("a current directory denial created after the backup survives signed recove
   }
 }, 30000);
 
-test("explicit signed reauthorization needs a current positive provider snapshot", async () => {
+test("a signed positive provider attestation cannot clear a fence without a restorable event stream", async () => {
   const { f, cleanup } = await isolatedRecoveryFixture();
   const name = "akh_ops_restore_" + randomUUID().replaceAll("-", "");
   const extraction = await mkdtemp(join(await realpath(tmpdir()),"akh-verified-restore-"));
@@ -152,7 +152,7 @@ test("explicit signed reauthorization needs a current positive provider snapshot
     const namespace=(await f.pool.query("SELECT namespace_id FROM access_spaces WHERE workspace_id=$1",[f.workspaceId])).rows[0].namespace_id;
     await f.pool.query("INSERT INTO identity_event_connections(id,workspace_id,namespace_id,configuration_hash,approved_by,active) VALUES('source-stream',$1,$2,'fixture','fixture-owner',true)",[f.workspaceId,namespace]);
     await f.pool.query("INSERT INTO identity_event_subjects(connection_id,principal_id,subject,last_sequence,active,owns_membership) VALUES('source-stream',$1,'owner',1,false,true)",[owner]);
-    const key="reauthorization-fixture-key".repeat(4), signing="reauthorization-independent-signing".repeat(4);
+    const key="reauthorization-fixture-key".repeat(4), signing="reauthorization-ledger-signing".repeat(4), policySigning="reauthorization-policy-signing".repeat(4);
     const signedNow=async()=>readRecoveryLedger(await captureRecoveryLedger(f.pool,key,signing),key,signing);
     run(["createdb","-U","knowledge",name]); created=true;
     run(["pg_restore","-U","knowledge","--no-owner","--exit-on-error","-d",name],dump);
@@ -168,15 +168,16 @@ test("explicit signed reauthorization needs a current positive provider snapshot
       spaces:workspaces.map(workspaceId=>({workspaceId,namespaceId:"synthetic-team",kind:"team",slug:workspaceId,visibility:"private",owners:[owner],grants:[{principalId:reviewer,role:"maintain"}],reviewers:[{principalId:reviewer,qualified:true,qualifiedAt:new Date().toISOString()}],minimumApprovals:1,readers:[]})),
       directoryReauthorizations:[{principalId:owner,providerCheckedAt:observedAt,providerStatus:"active"}],
     }; };
-    const request=async(policy:ReturnType<typeof makePolicy>)=>{
+    const request=async(policy:ReturnType<typeof makePolicy>, selectedSigning=policySigning)=>{
       const nonce = randomUUID(), inputPath=join(extraction,nonce+".json"), signedPath=join(extraction,nonce+".signed");
       await writeFile(inputPath,JSON.stringify(policy),{mode:0o600,flag:"wx"});
-      const cliEnv={...process.env,DATABASE_URL:url.href,CURRENT_POLICY_ENCRYPTION_KEY:key,CURRENT_POLICY_SIGNING_KEY:signing,RECOVERY_OPERATOR_ID:owner,RECOVERY_RELEASE_CONFIRMATION:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"};
+      const cliEnv={...process.env,DATABASE_URL:url.href,CURRENT_POLICY_ENCRYPTION_KEY:key,CURRENT_POLICY_SIGNING_KEY:selectedSigning,RECOVERY_OPERATOR_ID:owner,RECOVERY_RELEASE_CONFIRMATION:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"};
       const cli=(args:string[])=>execFileSync(process.execPath,["scripts/k8s/operations-current-policy.mts",...args],{env:cliEnv,encoding:"utf8",stdio:["ignore","pipe","pipe"]});
       cli(["sign",inputPath,signedPath]);
       const preview=JSON.parse(cli(["preview",signedPath]));
       return JSON.parse(cli(["release",signedPath,preview.id,preview.previewHash]));
     };
+    await expect(request(makePolicy(),signing)).rejects.toThrow("RECOVERY_SIGNING_KEYS_MUST_DIFFER");
     await expect(request(makePolicy())).rejects.toThrow("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
     await expect(syncIdentity(restored,{issuer,subject:"owner"})).rejects.toThrow("UNAUTHENTICATED");
     await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
@@ -184,12 +185,9 @@ test("explicit signed reauthorization needs a current positive provider snapshot
     await refreshRestoredLedger(restored,await signedNow(),content);
     const stale=makePolicy();stale.directoryReauthorizations[0].providerCheckedAt="2020-01-01T00:00:00.000Z";
     await expect(request(stale)).rejects.toThrow("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
-    expect(await request(makePolicy())).toMatchObject({released:true,requiresNewSsoLogin:true});
-    const db=await restored.connect();try{await expect(assertDirectoryEventAdmission(db,owner)).resolves.toBeUndefined();}finally{db.release();}
-    expect(await syncIdentity(restored,{issuer,subject:"owner"})).toBe(owner);
-    expect((await effectiveAccess(restored,{workspaceId:f.workspaceId,principalId:owner})).role).toBe("admin");
-    await restored.query("UPDATE access_principals SET active=false WHERE id=$1",[owner]);
-    await restored.query("UPDATE access_principals SET active=true WHERE id=$1",[owner]);
+    await expect(request(makePolicy())).rejects.toThrow("DIRECTORY_RECOVERY_REAUTHORIZATION_UNSUPPORTED");
+    await restored.query("UPDATE identity_recovery_fences SET reauthorized=true WHERE principal_id=$1",[owner]);
+    await expect(assertOperationalStartup(restored)).rejects.toThrow("QUARANTINED");
     await expect(syncIdentity(restored,{issuer,subject:"owner"})).rejects.toThrow("UNAUTHENTICATED");
   } finally {
     await restored?.end();if(created)run(["dropdb","-U","knowledge",name]);await f.pool.end();await cleanup();await rm(extraction,{recursive:true,force:true});
@@ -370,9 +368,11 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     await f.pool.query("INSERT INTO operations_erased_artifacts(workspace_id,artifact_kind,artifact_id,hashes,preview_hash,approved_by,purge_lineage,purge_size) VALUES($1,'attachment-version','slot/1/old',$2,'approved','editor',$3,$4)",[f.workspaceId,JSON.stringify([oldHash]),JSON.stringify([{kind:"source",id:"source-a"}]),old.length]);
     const dump = run(["pg_dump", "-U", "knowledge", "-d", sourceDatabase, "-Fc"]);
     await audience.revoke(audienceContext(owner),oldPublic.id);
-    // The independent Owner becomes directory-managed only after this backup.
-    await f.pool.query("INSERT INTO identity_event_connections(id,workspace_id,namespace_id,configuration_hash,approved_by,active) SELECT 'post-backup-reviewer',$1,namespace_id,'synthetic',$2,true FROM access_spaces WHERE workspace_id=$1",[f.workspaceId,owner]);
-    await f.pool.query("INSERT INTO identity_event_subjects(connection_id,principal_id,subject,last_sequence,active,owns_membership) VALUES('post-backup-reviewer',$1,'qualified-reviewer',1,true,true)",[reviewer]);
+    // Another subject becomes directory-managed only after this backup.
+    const blocked = digest(issuer + "\0blocked-after-backup");
+    await f.pool.query("INSERT INTO access_principals(id,issuer,subject) VALUES($1,$2,'blocked-after-backup')",[blocked,issuer]);
+    await f.pool.query("INSERT INTO identity_event_connections(id,workspace_id,namespace_id,configuration_hash,approved_by,active) SELECT 'post-backup-subject',$1,namespace_id,'synthetic',$2,true FROM access_spaces WHERE workspace_id=$1",[f.workspaceId,owner]);
+    await f.pool.query("INSERT INTO identity_event_subjects(connection_id,principal_id,subject,last_sequence,active,owns_membership) VALUES('post-backup-subject',$1,'blocked-after-backup',1,true,true)",[blocked]);
     const ledger = readRecoveryLedger(
         await captureRecoveryLedger(f.pool, key, signing),
         key,
@@ -529,13 +529,17 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       ],
       spaces,
     };
-    const config = {
-      encrypted: sealExport(policy, key, signing),
-      key,
-      signingKey: signing,
-      operatorId: owner,
-    };
+    const policySigning = "independent-policy-signing".repeat(4), policyEncryption = "independent-policy-encryption".repeat(4);
+    const sameKeyConfig = { encrypted:sealExport(policy,policyEncryption,signing), key:policyEncryption, signingKey:signing, operatorId:owner };
+    // Recovery ledger and policy signed by the same actual key cannot be used
+    // even if their encryption keys are distinct.
+    await expect(previewCurrentPolicyRelease(restored, sameKeyConfig)).rejects.toThrow("RECOVERY_SIGNING_KEYS_MUST_DIFFER");
+    const config = { encrypted:sealExport(policy,policyEncryption,policySigning), key:policyEncryption, signingKey:policySigning, operatorId:owner };
     const preview = await previewCurrentPolicyRelease(restored, config);
+    await expect(releaseCurrentPolicy(restored,{...sameKeyConfig,previewId:preview.id,previewHash:preview.previewHash,confirm:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"})).rejects.toThrow("RECOVERY_SIGNING_KEYS_MUST_DIFFER");
+    expect(() => readRecoveryLedger(sealExport({...ledger,signingKeyId:"0".repeat(64)},key,signing),key,signing)).toThrow("RECOVERY_LEDGER_SIGNING_KEY_MISMATCH");
+    const oldV3 = {...ledger}; delete oldV3.signingKeyId;
+    expect(() => readRecoveryLedger(sealExport(oldV3,key,signing),key,signing)).toThrow("RECOVERY_LEDGER_SIGNING_KEY_MISMATCH");
     await expect(refreshRestoredLedger(restored,ledger,join(extraction,"other"))).rejects.toThrow("RESTORE_CONTENT_ROOT_MISMATCH");
     const releaseRequest={...config,previewId:preview.id,previewHash:preview.previewHash,confirm:"RELEASE_VERIFIED_CURRENT_POLICY_NEW_SSO_ONLY"};
     await expect(releaseCurrentPolicy(restored,releaseRequest)).rejects.toThrow("RESTORE_CONTENT_BINDING_REQUIRED");
@@ -594,7 +598,7 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     await expect(
       previewCurrentPolicyRelease(restored, {
         ...config,
-        encrypted: sealExport(widened, key, signing),
+        encrypted: sealExport(widened, policyEncryption, policySigning),
       }),
     ).rejects.toThrow("RAW_ACL_WIDENING");
     expect(
@@ -633,12 +637,12 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
       ...policy,
       version:3,
       collectedAt:reauthorizedAt,
-      directoryReauthorizations:[{principalId:reviewer,providerCheckedAt:reauthorizedAt,providerStatus:"active"}],
+      directoryReauthorizations:[],
       teams: policy.teams.map(team => ({...team, members: team.members.map(member =>
         member.principalId === reviewer ? {...member, role:"owner"} : member)})),
       spaces: policy.spaces.map(space => ({...space, owners:[owner, reviewer]})),
     };
-    const independentConfig = {...config, encrypted:sealExport(independentPolicy,key,signing)};
+    const independentConfig = {...config, encrypted:sealExport(independentPolicy,policyEncryption,policySigning)};
     const independentPreview = await previewCurrentPolicyRelease(restored,independentConfig);
     expect(await releaseCurrentPolicy(restored, {
       ...independentConfig, previewId:independentPreview.id, previewHash:independentPreview.previewHash,
@@ -646,6 +650,7 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
     })).toMatchObject({released:true,requiresNewSsoLogin:true});
     const admitted = await restored.connect();
     try {
+      await expect(assertDirectoryEventAdmission(admitted,blocked)).rejects.toThrow("UNAUTHENTICATED");
       await expect(assertDirectoryEventAdmission(admitted,owner)).rejects.toThrow("UNAUTHENTICATED");
       await expect(assertDirectoryEventAdmission(admitted,reviewer)).resolves.toBeUndefined();
     } finally { admitted.release(); }

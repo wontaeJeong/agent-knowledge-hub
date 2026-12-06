@@ -147,10 +147,11 @@ try {
       readers: [],
     })),
   };
+  const policySigning = "independent-current-policy-signature".repeat(2);
   const config = {
-    encrypted: sealExport(policy, key, signing),
+    encrypted: sealExport(policy, key, policySigning),
     key,
-    signingKey: signing,
+    signingKey: policySigning,
     operatorId: members[0],
   };
   async function prepareRelease() {

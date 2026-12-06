@@ -1,5 +1,13 @@
 # 실수와 교훈 기록
 
+### 2026-12-07 - Group proof did not check recovered-only subject fences
+
+A verified group proof could be recorded for a synthetic subject whose recovery fence existed but whose directory event row was absent from the old backup. The regression reproduced the successful sync despite an expected denial. The group synchronization path now checks the same admission fence before recording proof or projecting membership. The existing access check also blocked the subject; no production identity was used.
+
+### 2026-12-07 - Directory recovery reauthorization and signing keys
+
+The initial recovery change treated a separately signed positive provider assertion as sufficient to clear a directory fence. Independent review found that the restored stream could not be re-established, preventing later signed disable events; the normal OIDC group synchronization also rejected the recovery-blocked stream. The regression first reproduced the incorrect release. Recovery now refuses this reauthorization and ignores historical exception flags. A second regression reproduced acceptance of the same actual ledger and policy signing key despite differing encryption keys. Recovery now checks a signed key identifier at preview and release. Distinct key values are not evidence of independent custody. Actual identity providers and production data were not used.
+
 ### 2026-12-07 - Directory revocation test isolation
 
 The requester and reviewer cases shared a synthetic principal across workspaces in one UUID test database. The first case left its denial record behind, so the second failed before creating its plan. Cleaning only that test's synthetic subject and connection after each case produced two passing independent cases. No user data was used.

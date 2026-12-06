@@ -1,18 +1,10 @@
 # 에이전트 인계
 
-## 2026-12-07 - Recovery CLI and migration evidence
+## 2026-12-07 - Directory event recovery review corrections
 
-Synthetic PostgreSQL 17 tests used the official current-policy sign, preview and release CLI: a denied or stale directory subject stayed quarantined and an independently signed positive current provider attestation enabled explicit reauthorization. A simulated dump with migrations 158-161 and 163 removed was restored with a fresh v3 ledger, applied those migrations, and remained quarantined. This is not an actual released production dump. Synthetic app and backup roles could read the fence; neither could directly change it. The app role could still revoke a principal, and the backup role could capture the signed v3 ledger. Actual IdP, provider completeness, real deployment roles and production promotion were not tested.
+ACL-007, ACL-013, SEC-009, LIF-006. Independent review found that the earlier positive reauthorization was unsafe: restored directory streams cannot receive later disables, and the normal OIDC group sync rejects their recovery-blocked connections. Reauthorization is now rejected and old `reauthorized=true` flags do not admit the principal. Recovery can release only with a separate admissible Owner; one synthetic fresh OIDC/group-sync path was exercised. This does not prove actual provider availability or that any particular production Owner can log in.
 
-## 2026-12-07 - Controlled audiences and signed recovery
-
-In a synthetic PG17 dump and restore, an anonymous projection revoked after the backup remained inaccessible with STALE_VERSION after an independently signed v3 directory reauthorization. Historical guest sessions and invitation hashes were removed. The independent Owner could enter, while the fenced Owner remained blocked. Actual IdP evidence and production promotion remain unverified.
-
-## 2026-12-07 · 보존 복구와 디렉터리 이벤트 결합 검증 중
-
-ACL-007·ACL-013·SEC-009·LIF-006. 최신 서명 원장의 디렉터리 주체 제한과 입장 가능한 Owner 검사를 격리 복구에 연결하고 명시적 현재 재인가 경로를 추가했다. 원본의 최신 provider 확인은 독립 서명자의 진술이며 실시간 IdP 검증이 아니다. 구형 v1/v2 원장은 최신 v3 증거로 갱신해야 한다. 기존 백업의 근거·ACL 제한을 보존한다. [계약과 운영 한계](implementation/2026-12-07-directory-recovery.md)
-
-합성 PG17에서 구형 dump 이후 차단, 차단된 단독 Owner와 입장 가능한 독립 Owner, 현재 비활성 및 오래된 확인의 재인가 거부, 서명 재인가와 후속 수동 철회, 이전 자격증명 철회·보류 충돌을 시험했다. 전체 CI, 별도 검토, 실제 IdP와 실제 운영 프로모션은 미완료다.
+Current v3 recovery ledgers bind a domain-separated signing-key identifier to the verified restore. Current-policy preview and release reject the same actual signing key, including when the encryption keys differ. Different key values alone do not prove independent control. Old ledgers without the identifier must be freshly captured; old backups can be restored using a current complete ledger. Runtime and backup roles have read-only fence access in the synthetic role test. There is no safe product path yet to restore a directory-managed subject or re-establish its event stream. Actual IdP and production role acceptance remain unverified. See [recovery contract](implementation/2026-12-07-directory-recovery.md).
 
 ## 2026-12-07 · PR #65와 선택 원본 지식 순환 통합
 
