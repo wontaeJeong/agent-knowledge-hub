@@ -714,6 +714,7 @@ test("actual dump restore→signed current owner/qualified reviewer import→exp
         })
       ).status,
     ).toBe(401);
+    expect((await restored.query("SELECT 1 FROM identity_directory_proofs WHERE principal_id=$1",[reviewer])).rowCount).toBe(0);
     const login = await fetch(origin + "/auth/login", { redirect: "manual" }),
       authorization = new URL(login.headers.get("location")!);
     nonce = authorization.searchParams.get("nonce")!;
