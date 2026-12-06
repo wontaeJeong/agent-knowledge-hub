@@ -4,6 +4,7 @@ import { BulkDocumentService } from "../convenience/bulk";
 import type { RuntimeJobsBridge } from "../jobs/runtime";
 import { handlePersonalRoute } from "../convenience/http";
 import { PersonalLibraryService } from "../convenience/personal";
+import { RealtimeDraftService } from "./realtime/service";
 import { z } from "zod";
 import type { Context } from "../service";
 import type { WorkflowService } from "./service";
@@ -34,6 +35,16 @@ export async function handleWorkflowRoute(
     return reply(await new OutcomeCorrections(service.pool).act(ctx, action, body));
   }
   const empty = () => z.object({}).strict().parse(body);
+  const realtime = new RealtimeDraftService(service);
+  const rooms=route.match(/^\/pages\/([^/]+)\/shared-rooms$/);
+  if(method==="GET" && rooms)return reply(await realtime.list(ctx,rooms[1]));
+  if(method==="POST" && route==="/shared-rooms")return reply(await realtime.create(ctx,body),201);
+  const shared=route.match(/^\/shared-rooms\/([^/]+)\/(join|sync|leave|submit)$/);
+  if(method==="POST" && shared) {
+    const operation=shared[2] as "join"|"sync"|"leave"|"submit";
+    return reply(await realtime[operation](ctx,shared[1],body));
+  }
+
   if (method === "GET") {
     const properties=route.match(/^\/pages\/([^/]+)\/properties$/);if(properties)return reply(await new DocumentPropertiesService(service).read(ctx,properties[1]));
     const receipt=route.match(/^\/bulk\/([^/]+)$/);if(receipt)return reply(await new BulkDocumentService(service,jobs).read(ctx,receipt[1]));

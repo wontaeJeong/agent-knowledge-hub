@@ -1463,6 +1463,9 @@ PR #113 최종 CI에서 발견된 GHSA-qm7q-q8h9-jg8q 대응으로 DOMPurify를 
 ## 2026-12-07 · 고정 의존성 보안 수정
 
 SEC-012. Bun production 감사가 DOMPurify 3.4.18과 MCP SDK의 cross-spawn 7.1.0을 보고했다. 공개 권고에 맞춰 3.5.0과 7.1.1로 갱신하고 고정 잠금 설치와 동일 감사에서 260개 패키지의 보고 0건을 확인했다. 로드맵 후속 순서와 외부 인수 조건은 [통합 계획](superpowers/plans/2026-12-07-remaining-roadmap-integration.md)에 있다.
+## 2026-12-07 팀 문서의 공동 초안
+
+VER-011. Migration 157과 팀 문서 편집기의 공동 초안이 서버에 저장한 CRDT를 동기화한다. 기준 문서와 누적 입력의 접근을 저장과 응답 때 확인하며 공동 작성자를 승인·부분 결정에서 제외한다. PostgreSQL 35건과 클라이언트 7건, Chrome 1440×1000·390×1000의 두 세션을 검증했다. 대규모 운영 부하와 현재 탭 종료 뒤 미전송 변경 복구에는 제약이 있다. [운영 계약](REALTIME_DRAFTING.md) · [화면 검증](pr-assets/realtime-editing/README.md)
 
 ## 2026-12-07 · 승인된 인바운드 웹훅 · INT-004
 

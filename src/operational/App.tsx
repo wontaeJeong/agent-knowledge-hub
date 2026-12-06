@@ -1510,6 +1510,7 @@ function OperationalWorkspace({
                 )}
                 {tab === "workflows" && !preview && dataReady && !(location.kind === "document" && (location.version !== undefined || !!location.anchor)) && (
                   <DocumentComposer mode="edit"
+                    sharedDraftsEnabled={identity.space?.namespaceKind === "team"}
                     principalId={identity.principalId}
                     spaceId={identity.workspaceId}
                     initialPageId={

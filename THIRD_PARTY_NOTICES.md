@@ -20,6 +20,7 @@ Direct package metadata at the packaged lockfile versions. Preserve original not
 | openid-client | 6.8.4 | MIT |
 | yaml | 2.9.1 | ISC |
 | yauzl | 3.4.0 | MIT |
+| yjs | 13.6.33 | MIT |
 | csv-parse | 7.0.3 | MIT |
 | @types/yauzl | 3.4.0 | MIT |
 | @types/pg | 8.23.1 | MIT |
@@ -41,3 +42,5 @@ parse5 8.0.1 was promoted from an existing pinned transitive dependency to a dir
 Original available direct-package license texts are included under third-party-licenses/. Transitive packages retain their npm notices. No upstream wiki product or Enterprise Edition source was copied into this repository.
 
 Brand wordmark outlines use a subset of DejaVu Sans glyphs (Bitstream Vera license; DejaVu changes are public domain). The original copyright and license notice is retained in third-party-licenses/dejavu-font-license.txt. No font file is loaded by the app. The original project-specific hexagon-book symbol and workspace icon paths are maintained separately.
+
+The bundled Yjs 13.6.33 MIT copyright and permission notice are preserved verbatim in `third-party-licenses/yjs-LICENSE.txt`.
