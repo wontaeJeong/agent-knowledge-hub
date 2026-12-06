@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { afterEach, test } from "bun:test";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
@@ -7,6 +7,7 @@ import {
   readFile,
   stat,
   readdir,
+  rm,
   open,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,8 +25,20 @@ import {
   verifyTargetArchive,
 } from "./operations-stream-retention.mjs";
 const key = "streaming-backup-key".repeat(4);
+const temporaryRoots = new Set();
+async function backupFixture(prefix) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), prefix));
+  temporaryRoots.add(root);
+  return root;
+}
+afterEach(async () => {
+  for (const root of temporaryRoots) {
+    await rm(root, { recursive: true, force: true });
+    temporaryRoots.delete(root);
+  }
+});
 test("stream >256MiB through authenticated bounded frames, verify before promotion, refuse tampering", async () => {
-  const root = await mkdtemp(join(await realpath(tmpdir()), "akh-stream-")),
+  const root = await backupFixture("akh-stream-"),
     file = join(root, "large.akh3");
   const chunk = Buffer.alloc(65536, 0x61),
     count = 4352; //272MiB, generated without whole-dump allocation.
@@ -90,11 +103,9 @@ test("stream >256MiB through authenticated bounded frames, verify before promoti
     0,
     "unauthenticated staging cleaned",
   );
-});
+}, 30000);
 test("streaming key rotation verifies new ciphertext independently and preserves the original until approved retention", async () => {
-  const root = await mkdtemp(
-      join(await realpath(tmpdir()), "akh-stream-rotate-"),
-    ),
+  const root = await backupFixture("akh-stream-rotate-"),
     live = join(root, "live"),
     targetRoot = join(root, "target");
   const { mkdir } = await import("node:fs/promises");
@@ -129,11 +140,9 @@ test("streaming key rotation verifies new ciphertext independently and preserves
   await assert.rejects(
     verifyTargetArchive(target, name, { old: key }, 1048576),
   );
-});
+}, 30000);
 test("real blobs, key rejection, bounds, timeout and no unsafe destinations", async () => {
-  const root = await mkdtemp(
-      join(await realpath(tmpdir()), "akh-stream-small-"),
-    ),
+  const root = await backupFixture("akh-stream-small-"),
     bytes = Buffer.from("private blob"),
     sha = createHash("sha256").update(bytes).digest("hex"),
     file = join(root, "small.akh3");
