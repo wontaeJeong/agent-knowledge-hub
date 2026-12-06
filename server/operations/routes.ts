@@ -1,3 +1,5 @@
+import type { PurgeStore } from "./purge-proof";
+import { classHoldMirrorIds } from "../retention/legal-holds";
 import { z } from "zod";
 import type { Context } from "../service";
 import { OperationsService, appendOperationalAudit } from "./service";
@@ -33,7 +35,7 @@ export interface AuditExportConfig {
 export function operationsRoutes(
   service: OperationsService,
   exportConfig?: AuditExportConfig,
-  deletionAdapter?: { remove: (hash: string) => Promise<void> },
+  deletionAdapter?: PurgeStore,
 ) {
   return async function handleOperationsRoute({
     method,
@@ -69,9 +71,7 @@ export function operationsRoutes(
     if (method === "POST" && route === "erasure/execute") {
       const receipt = await executeErasure(service, ctx, body);
       if (deletionAdapter && service.options.physicalDeletionGateConfirmed) {
-        const physical = await service.purgeApprovedBlobs(ctx, (h) =>
-          deletionAdapter.remove(h),
-        );
+        const physical = await service.purgeApprovedBlobs(ctx, deletionAdapter);
         const completion = physical.finalized.find(
           (r) =>
             r.previewHash === (body as { previewHash: string }).previewHash,
@@ -163,8 +163,8 @@ export function operationsRoutes(
           else if (d.resource.id !== ctx.workspaceId) throw Error("NOT_FOUND");
           const id = randomUUID();
           await db.query(
-            "UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND resource_kind=$2 AND resource_id=$3",
-            [ctx.workspaceId, d.resource.kind, d.resource.id],
+            "UPDATE operations_legal_holds SET active=false WHERE workspace_id=$1 AND resource_kind=$2 AND resource_id=$3 AND NOT (resource_kind='workspace' AND id=ANY($4::text[]))",
+            [ctx.workspaceId, d.resource.kind, d.resource.id, classHoldMirrorIds],
           );
           if (d.active)
             await db.query(
@@ -227,7 +227,7 @@ export function operationsRoutes(
         .parse(body);
       send(
         200,
-        await service.purgeApprovedBlobs(ctx, (h) => deletionAdapter.remove(h)),
+        await service.purgeApprovedBlobs(ctx, deletionAdapter),
       );
       return true;
     }

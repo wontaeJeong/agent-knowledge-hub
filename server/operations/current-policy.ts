@@ -1,4 +1,6 @@
-import { retireDirectoryEventAuthority } from '../identity/directory-event-controls';
+import { recoverySigningKeyId, parseRecoveryLedgerBinding } from "./recovery-signing";
+import { checkBoundContent, RESTORE_FILES_GATE } from "./recovery-files";
+import { assertDirectoryEventAdmission, retireDirectoryEventAuthority } from "../identity/directory-event-controls";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -8,7 +10,7 @@ const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
 const role = z.enum(["read", "triage", "write", "maintain", "admin"]);
 const schema = z
   .object({
-    version: z.literal(2),
+    version: z.union([z.literal(2), z.literal(3)]),
     collectedAt: z.iso.datetime(),
     maxAgeMs: z.number().int().min(1000).max(900000),
     organization: z
@@ -27,6 +29,7 @@ const schema = z
       .object({ id, databaseSha256: z.string().regex(/^[a-f0-9]{64}$/) })
       .strict(),
     operators: z.array(id).min(1).max(100),
+    directoryReauthorizations: z.array(z.object({principalId:id, providerCheckedAt:z.iso.datetime(), providerStatus:z.literal("active")}).strict()).max(100000).optional(),
     principals: z
       .array(
         z
@@ -160,6 +163,11 @@ export function readCurrentPolicy(
   };
   for (const v of p.organization.members) known(v);
   for (const v of p.operators) known(v);
+  if ((p.version === 2 && p.directoryReauthorizations !== undefined) ||
+      (p.version === 3 && !p.directoryReauthorizations) ||
+      new Set((p.directoryReauthorizations ?? []).map((v) => v.principalId)).size !== (p.directoryReauthorizations ?? []).length)
+    throw Error("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
+  for (const v of p.directoryReauthorizations ?? []) known(v.principalId);
   for (const team of p.teams) {
     if (
       new Set(team.members.map((m) => m.principalId)).size !==
@@ -291,11 +299,8 @@ async function boundIdentity(db: PoolClient): Promise<RestoreIdentity> {
   ).rows[0];
   if (!binding || binding.status !== "previewed")
     throw Error("VERIFIED_BACKUP_BINDING_REQUIRED");
-  const ledgerAt =
-    typeof binding.policy_hash === "string" &&
-    binding.policy_hash.startsWith("recovery-ledger:")
-      ? Date.parse(binding.policy_hash.slice("recovery-ledger:".length))
-      : NaN;
+  const ledgerBinding = parseRecoveryLedgerBinding(binding.policy_hash);
+  const ledgerAt = ledgerBinding?.keyId ? Date.parse(ledgerBinding.at) : NaN;
   if (
     !Number.isFinite(ledgerAt) ||
     Date.now() - ledgerAt > 900000 ||
@@ -356,6 +361,7 @@ async function locked<T>(pool: Pool, work: (db: PoolClient) => Promise<T>) {
   try {
     await db.query("BEGIN");
     await db.query("SET LOCAL lock_timeout='10s'");
+    await db.query("SELECT pg_advisory_xact_lock($1)", [RESTORE_FILES_GATE]);
     await db.query("SELECT pg_advisory_xact_lock($1)", [MUTATION_GATE]);
     const result = await work(db);
     await db.query("COMMIT");
@@ -366,6 +372,12 @@ async function locked<T>(pool: Pool, work: (db: PoolClient) => Promise<T>) {
   } finally {
     db.release();
   }
+}
+async function assertIndependentPolicySigningKey(db: PoolClient, policySigningKey: string) {
+  const binding = (await db.query("SELECT policy_hash FROM operations_recovery_releases WHERE id='restore-binding'")).rows[0];
+  const current = parseRecoveryLedgerBinding(binding?.policy_hash);
+  if (!current?.keyId) throw Error("RECOVERY_LEDGER_STALE_REPLAY_REQUIRED");
+  if (current.keyId === recoverySigningKeyId(policySigningKey)) throw Error("RECOVERY_SIGNING_KEYS_MUST_DIFFER");
 }
 /** Operator-only, independently signed authority. No HTTP route accepts this bundle. */
 export async function previewCurrentPolicyRelease(
@@ -385,6 +397,7 @@ export async function previewCurrentPolicyRelease(
         config.signingKey,
         identity,
       );
+    await assertIndependentPolicySigningKey(db, config.signingKey);
     if (!p.operators.includes(config.operatorId))
       throw Error("RECOVERY_OPERATOR_NOT_AUTHORIZED");
     if (
@@ -460,6 +473,7 @@ export async function releaseCurrentPolicy(
       previewHash = hash(
         JSON.stringify({ identity, policyHash, spaces: p.spaces }),
       );
+    await assertIndependentPolicySigningKey(db, config.signingKey);
     if (
       config.confirm !==
         (config.keepQuarantined
@@ -476,6 +490,10 @@ export async function releaseCurrentPolicy(
       )
     ).rowCount;
     if (!preview) throw Error("RECOVERY_PREVIEW_MISMATCH");
+    await checkBoundContent(db, "release");
+    // A large retained manifest can take time to read. Check both signed
+    // freshness limits again before changing any access state.
+    readCurrentPolicy(config.encrypted,config.key,config.signingKey,await boundIdentity(db));
     if (
       !config.keepQuarantined &&
       (
@@ -572,10 +590,38 @@ export async function releaseCurrentPolicy(
         { operation: "recovery.current-policy-release" },
       );
     }
-    if (!config.keepQuarantined)
+    if (!config.keepQuarantined) {
+      const binding = (await db.query("SELECT policy_hash FROM operations_recovery_releases WHERE id='restore-binding'" )).rows[0];
+      const ledgerAt = Date.parse(parseRecoveryLedgerBinding(binding.policy_hash)?.at ?? "");
+      for (const reauthorization of p.directoryReauthorizations ?? []) {
+        const checked = Date.parse(reauthorization.providerCheckedAt);
+        if (!Number.isFinite(ledgerAt) || checked < ledgerAt || checked > Date.parse(p.collectedAt) || Date.now() - checked > p.maxAgeMs)
+          throw Error("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
+        const eligible = await db.query("SELECT 1 FROM identity_recovery_fences WHERE principal_id=$1 AND source_active",[reauthorization.principalId]);
+        if (!eligible.rowCount) throw Error("DIRECTORY_REAUTHORIZATION_EVIDENCE_REQUIRED");
+        // A restored event stream cannot yet be safely re-established; even a
+        // signed positive observation must not suppress future disables.
+        throw Error("DIRECTORY_RECOVERY_REAUTHORIZATION_UNSUPPORTED");
+      }
+      // An active canonical owner may still be fenced by a retired or disabled
+      // directory stream. Never release a space with no admissible Owner.
+      for (const space of p.spaces) {
+        let admissible = false;
+        for (const owner of space.owners) {
+          try {
+            await assertDirectoryEventAdmission(db, owner);
+            admissible = true;
+            break;
+          } catch (error) {
+            if (!(error instanceof Error) || error.message !== "UNAUTHENTICATED") throw error;
+          }
+        }
+        if (!admissible) throw Error("CURRENT_ADMISSIBLE_OWNER_REQUIRED");
+      }
       await db.query(
         "DELETE FROM operations_tombstones WHERE id='restore-quarantine'",
       );
+    }
     await db.query(
       "UPDATE operations_recovery_releases SET status=$2,released_at=CASE WHEN $2='released' THEN now() ELSE NULL END WHERE id=$1",
       [config.previewId, config.keepQuarantined ? "previewed" : "released"],

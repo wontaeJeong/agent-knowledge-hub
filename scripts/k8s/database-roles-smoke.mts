@@ -6,6 +6,11 @@ import { KnowledgeService } from "../../server/service.ts";
 const data = await fixture(); // Seed only through the migration connection.
 const runtime = new Pool({ connectionString: process.env.RUNTIME_TEST_URL });
 try {
+  const observations = await runtime.query(`
+    SELECT privilege FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) privilege
+    WHERE has_table_privilege(current_user,'operations_recovery_class_observations',privilege)
+  `);
+  assert.deepEqual(observations.rows, [{ privilege: "SELECT" }]);
   await adoptFixture(data.pool, data.workspaceId);
   for (const sql of [
     "CREATE TABLE role_probe(id int)",

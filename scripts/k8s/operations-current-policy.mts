@@ -3,6 +3,7 @@ import { Pool } from "pg";
 import { sealExport } from "../../server/operations/service";
 import { OperationsService } from "../../server/operations/service";
 import { authorizeInTransaction } from "../../server/access";
+import { boundPurgeFile } from "../../server/operations/recovery-files";
 import { PhysicalDeletionStore } from "../../server/operations/filesystem";
 import {
   readRecoveryLedger,
@@ -44,7 +45,7 @@ try {
     );
     await writeFile(outputOrPreviewId, encrypted, { mode: 0o600, flag: "wx" });
     console.log(
-      "독립 현재 정책 서명·암호화 완료. 과거 reviewer에서 Owner를 추정하지 않았습니다.",
+      "현재 정책 서명·암호화 완료. 운영 권한의 독립성은 별도로 확인하세요.",
     );
   } else {
     if (!env.DATABASE_URL) throw Error("DATABASE_URL_REQUIRED");
@@ -70,6 +71,7 @@ try {
               env.AUDIT_EXPORT_KEY,
               env.AUDIT_SIGNING_KEY,
             ),
+            env.AKH_BLOB_ROOT ?? env.CONTENT_DIRECTORY,
           ),
           null,
           2,
@@ -150,6 +152,7 @@ try {
             throw Error("EXPLICIT_PHYSICAL_PURGE_CONFIRMATION_REQUIRED");
           const deletion = new PhysicalDeletionStore(
             env.AKH_BLOB_ROOT ?? env.CONTENT_DIRECTORY ?? "",
+            env.AUDIT_SIGNING_KEY,
           );
           if (
             !/\/akh-verified-restore-[a-zA-Z0-9]+\/content$/.test(deletion.root)
@@ -157,7 +160,7 @@ try {
             throw Error("ISOLATED_RESTORE_CONTENT_DIRECTORY_REQUIRED");
           console.log(
             JSON.stringify(
-              await service.purgeApprovedBlobs(ctx, (h) => deletion.remove(h)),
+              await service.purgeApprovedBlobs(ctx,deletion,(db,hash)=>boundPurgeFile(db,deletion.root,hash)),
               null,
               2,
             ),

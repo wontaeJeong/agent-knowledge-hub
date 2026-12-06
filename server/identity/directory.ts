@@ -1,3 +1,4 @@
+import { assertDirectoryEventAdmission } from "./directory-event-controls";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Context } from "../service";
@@ -173,6 +174,7 @@ export async function syncDirectoryMemberships(
   );
   const principalId = result.rows[0]?.id;
   if (!principalId) throw Error("DIRECTORY_IDENTITY_MISMATCH");
+  await assertDirectoryEventAdmission(db, principalId);
   const eventFence = await db.query(
     `SELECT 1 FROM identity_event_subjects s
     JOIN identity_event_connections c ON c.id=s.connection_id

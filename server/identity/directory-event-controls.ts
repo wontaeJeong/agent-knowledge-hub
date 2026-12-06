@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 export const directoryEventControlSchemas: Readonly<
   Record<string, readonly string[]>
 > = Object.freeze({
+  identity_recovery_fences: ["principal_id:text:NO", "source_active:boolean:NO", "reauthorized:boolean:NO"],
   identity_event_connections: [
     "id:text:NO",
     "workspace_id:text:NO",
@@ -110,7 +111,8 @@ export async function assertDirectoryEventAdmission(
   principalId: string,
 ) {
   const blocked = await db.query(
-    `SELECT 1 FROM identity_event_subjects s JOIN identity_event_connections c ON c.id=s.connection_id
+    `SELECT 1 FROM identity_recovery_fences f WHERE (f.principal_id=$1 OR f.principal_id IN(SELECT sponsor_id FROM access_service_accounts WHERE principal_id=$1))
+    UNION ALL SELECT 1 FROM identity_event_subjects s JOIN identity_event_connections c ON c.id=s.connection_id
   WHERE (s.principal_id=$1 OR s.principal_id IN(SELECT sponsor_id FROM access_service_accounts WHERE principal_id=$1))
    AND (NOT s.active OR s.manual_disabled OR NOT c.active OR c.recovery_blocked) LIMIT 1`,
     [principalId],

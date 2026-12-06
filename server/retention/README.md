@@ -59,3 +59,9 @@ C6 리뷰 수정 2차는 등록된 파생 사본의 disclosure.source_id까지 �
 
 
 C6 final F2: template insert/CAS uses the existing product-write fence in its mutation-gated transaction. Completed workspace/physical-purge-blocked receipts apply regardless of page binding. Actual pageId/originPageId is used for page-bound writes; page-less draft/manual snapshot/bare template IDs never become unrelated page tombstone authority. Same-ID and actual-origin regressions test those boundaries separately.
+
+## 일반 법적 보류의 복원과 개별 승인 범위
+
+일반 보류의 식별자는 배치할 때마다 새 UUID다. 해제는 해당 행을 비활성화하고 이력을 보존한다. 최초 복원 및 동일 격리본 재생은 인증한 덤프의 현재 행마다 서명 원장에서 동일 공간·ID·대상 유형·대상 ID·배치자를 찾아야 한다. 같은 ID가 활성에서 비활성으로 바뀌려면 원본 DB·클러스터 바인딩이 일치해야 한다. 비활성 ID의 재활성화나 기존 행 누락은 격리 상태에서 실패한다. 따라서 벽시계가 같아도 명시적으로 해제된 보류를 구별한다. 재사용하는 클래스 ID는 별도의 클래스별 감사 순번을 따른다. 배치 역사를 재작성한 외부 DB에서의 보류 해제나 서명 이후 발생한 변경을 검증하는 프로토콜은 제공하지 않는다.
+
+개별 정리 검토 해시는 해당 공간의 정책·권한·제품 상태와 선택된 SHA에 대한 다른 공간의 저장 참조를 포함한다. 파일 없는 작업의 미리보기에는 외부 파일 참조를 넣지 않는다. 같은 SHA의 추가 참조는 보류·공유 검사 및 승인 직전 재검토에 반영한다. 전역 CAS 그래프의 자원 상한은 100,000개이며, 백업과 물리 삭제는 전체 그래프를 검사한다.

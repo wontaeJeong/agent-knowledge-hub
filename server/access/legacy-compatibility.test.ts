@@ -99,6 +99,14 @@ test("pre-010 migration captures only proven session membership and leaves unver
       versions[0],
     ]);
     await migrate(pool);
+    const fenced = pid("isolated-recovery-fence");
+    await pool.query("INSERT INTO access_principals(id) VALUES($1)", [fenced]);
+    await pool.query(
+      "INSERT INTO identity_recovery_fences(principal_id,source_active,reauthorized) VALUES($1,true,true)",
+      [fenced],
+    );
+    await pool.query("UPDATE access_principals SET active=false WHERE id=$1", [fenced]);
+    expect((await pool.query("SELECT reauthorized FROM identity_recovery_fences WHERE principal_id=$1", [fenced])).rows).toEqual([{ reauthorized: false }]);
     expect(
       (
         await pool.query(
