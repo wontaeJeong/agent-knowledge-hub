@@ -117,6 +117,9 @@ export async function createArchive({
       { once: true },
     ),
   );
+  // Setup for the output file can outlast the deadline. Observe the rejection
+  // immediately while retaining it for each later race.
+  void untilAbort.catch(() => {});
   const entries = [],
     seen = new Set();
   async function* entry(kind, name, input, expectedSize) {
@@ -198,11 +201,14 @@ export async function createArchive({
     } finally {
       await f.close();
     }
+    controller.signal.throwIfAborted();
     await Promise.race([
       pipeline(
         Readable.from(plaintext()),
         cipher,
-        createWriteStream(file, { flags: "a", mode: 0o600 }),
+        // The prefix was created exclusively above. A delayed stream open
+        // must not recreate the path after timeout cleanup.
+        createWriteStream(file, { flags: "r+", start: prefix.length }),
         { signal: controller.signal },
       ),
       untilAbort,
@@ -214,11 +220,13 @@ export async function createArchive({
     } finally {
       await out.close();
     }
+    controller.signal.throwIfAborted();
     return { version: 3, file, entries: entries.length, plaintextBytes: total };
-  } catch (e) {
+  } catch (error) {
+    const failure = controller.signal.aborted ? controller.signal.reason : error;
     controller.abort();
     if (created) await unlink(file).catch(() => {});
-    throw e;
+    throw failure;
   } finally {
     clearTimeout(timer);
     stream?.destroy?.();
