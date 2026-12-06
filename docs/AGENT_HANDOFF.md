@@ -1355,6 +1355,10 @@ SEC-012. Bun production 감사가 DOMPurify 3.4.18과 MCP SDK의 cross-spawn 7.1
 ## 2026-12-07 서명 디렉터리 이벤트
 
 IAM-007. Migration 158과 `server/identity/directory-event*`가 기존 OIDC 세션·디렉터리 그룹·서비스 자격증명·복구로 연결된다. 팀 범위가 확인된 사용자만 디렉터리 주체로 묶고, 기존 주체의 입장 그룹 철회는 익명화 영수증 및 후속 시퀀스를 보존하면서 현재 자격증명을 회수한다. PostgreSQL 통합 52건과 표준 검사 통과. 복구된 백업의 스트림 재연결에는 운영자가 검증한 별도 체크포인트 절차가 필요하다. [설정과 검증](implementation/2026-11-17-directory-events.md)
+
+## 2026-12-07 사내 독자·격리 게스트·익명 공개 투영
+
+SHR-010~012. 관리자가 승인한 별도의 평문 투영을 발행한다. 기존 원본 권한과 독립 검토를 적용하고, 현재 사내 독자 권한을 가진 다른 팀의 직원과 정확한 OIDC 주체의 게스트를 구분한다. migration 159–161, `server/audiences/`, 실제 웹과 OIDC 경로를 연결했다. PostgreSQL 40건, 클라이언트 2건, Bun 표준 및 Chrome 1440×1000·390×1000을 검증했다. 기능은 기본 비활성이며 회사 운영 정책·IdP·실제 외부 발행 승인은 별도다. [계약](CONTROLLED_AUDIENCES.md) · [화면](pr-assets/controlled-audiences/README.md)
 ## 2026-12-07 승인된 Git 원본 동기화
 
 INT-008, LIF-005/006, ACL-005/007/013/014. `server/source-sync/`와 migration 156이 승인된 읽기 전용 로컬 Git 커밋을 정규 원본·정정·계보·현재 접근에 연결한다. 교체·철회 이력은 기존 정정과 독립 검토 및 서명 복구 경로로 전달한다. 전용 PostgreSQL에서 Git 어댑터 35건, 삭제·서명 복구·보존 회귀 78건을 실행했다. 새 사이트를 활성화하려면 승인된 읽기 전용 저장소 마운트와 접근 매핑이 필요하다. 평가 계약상의 업무 품질 및 운영 인수는 별도다. 자세한 설정과 경계는 [운영 노트](implementation/2026-11-17-source-sync.md)에 기록했다.

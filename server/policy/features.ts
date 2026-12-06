@@ -58,13 +58,6 @@ export function siteFeatureDefaults(): Record<Feature, boolean> {
     )
   )
     throw Error("POLICY_CONFIGURATION");
-  // Optional public/company identities are not implemented: configuration cannot enable them.
-  if (
-    ["company", "guest", "anonymous"].some(
-      (k) => (parsed as Record<string, unknown>)[k] === true,
-    )
-  )
-    throw Error("POLICY_CONFIGURATION");
   return { ...defaults, ...parsed };
 }
 export async function featureState(db: PoolClient, ctx: Context) {
@@ -82,7 +75,7 @@ async function readFeatureState(db: PoolClient, ctx: Context) {
     const p = rows.rows.find((r) => r.feature === feature);
     return {
       feature,
-      enabled: site[feature] && (p?.enabled ?? true),
+      enabled: site[feature] && (p?.enabled ?? !["company", "guest", "anonymous"].includes(feature)),
       revision: p?.revision ?? 0,
     };
   });

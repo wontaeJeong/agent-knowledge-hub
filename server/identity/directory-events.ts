@@ -322,6 +322,12 @@ export class DirectoryEvents {
       "DELETE FROM runtime_sessions WHERE principal_id=ANY($1::text[])",
       [ids],
     );
+    // Isolated guests are credentials without product membership. Lifecycle
+    // revocation must destroy both pending exchanges and redeemed sessions.
+    await db.query(
+      "DELETE FROM workflow_audience_sessions WHERE principal_id=ANY($1::text[])",
+      [ids],
+    );
     await db.query(
       "UPDATE agent_api_keys SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE principal_id=ANY($1::text[])",
       [ids],
