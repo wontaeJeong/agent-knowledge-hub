@@ -17,3 +17,5 @@ Migration 163은 관리 주체 해시와 복구 제한 상태를 보존한다. �
 운영 역할 설정은 `identity_recovery_fences`에 대해 앱 역할에 SELECT만 부여한다. 앱이 사람을 비활성화할 때 복구 재인가가 함께 취소되도록 trigger는 별도의 제한된 definer 권한으로 실행한다. 이 역할 계약은 합성 UUID PostgreSQL 역할로 검증했으며 실제 배포 역할은 검증하지 않았다.
 
 Verification uses the official current-policy sign, preview and release CLI with synthetic keys. The older-database test simulates removing migrations 158-161 and 163 before dump/restore; it is not a production backup. In a separate synthetic-role test the application and backup roles could read, but not update, the recovery fence; the backup role could capture a v3 ledger and the application role could still revoke a principal. This does not verify deployed roles or a live identity provider.
+
+The synthetic backup role also ran `scripts/k8s/operations-recovery-ledger.mts`; the resulting sealed file verified as v3 with independent synthetic keys. The temporary role and file were removed by the test.

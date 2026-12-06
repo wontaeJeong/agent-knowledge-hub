@@ -1,6 +1,9 @@
 import { test, expect } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { fixture } from "../test-support";
 import type { Pool } from "pg";
 import { captureRecoveryLedger, readRecoveryLedger } from "./recovery";
@@ -84,6 +87,30 @@ test("runtime role can revoke a principal but cannot directly reauthorize a reco
       signing,
     );
     expect(ledger.version).toBe(3);
+    const directory = await mkdtemp(join(tmpdir(), "akh-ledger-cli-"));
+    try {
+      const output = join(directory, "ledger.sealed");
+      execFileSync(
+        process.execPath,
+        ["scripts/k8s/operations-recovery-ledger.mts", output],
+        {
+          env: {
+            ...process.env,
+            DATABASE_URL: process.env.TEST_DATABASE_URL,
+            PGOPTIONS: `-c role=${backup}`,
+            AUDIT_EXPORT_KEY: key,
+            AUDIT_SIGNING_KEY: signing,
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      expect(
+        readRecoveryLedger(await readFile(output, "utf8"), key, signing)
+          .version,
+      ).toBe(3);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
     await db.query("RESET ROLE");
   } finally {
     await db.query("RESET ROLE");
