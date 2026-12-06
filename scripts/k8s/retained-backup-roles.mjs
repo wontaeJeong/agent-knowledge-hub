@@ -42,6 +42,7 @@ const options = {
   key,
   keyId: "current",
   gateConfirmed: true,
+  maxStagingBytes: 32 * 1024 ** 2,
 };
 
 try {
