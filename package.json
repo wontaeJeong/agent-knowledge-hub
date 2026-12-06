@@ -14,7 +14,7 @@
     "dev": "bun scripts/serve-web.mjs --dev --host 0.0.0.0",
     "build": "bun run typecheck && bun scripts/build-web.mjs",
     "preview": "bun scripts/serve-web.mjs --host 0.0.0.0",
-    "test": "bun test --isolate ./src && bun test --isolate ./scripts/model-api.test.mjs ./scripts/migrate.test.mjs ./scripts/doctor.test.mjs ./scripts/smoke.test.mjs ./scripts/wiki-connector/cli.test.mjs ./scripts/wiki-connector/client.test.mjs ./scripts/wiki-connector/mcp.test.mjs ./scripts/wiki-connector/service.test.mjs",
+    "test": "bun test --isolate ./src && bun test --isolate ./scripts/model-api.test.mjs ./scripts/migrate.test.mjs ./scripts/doctor.test.mjs ./scripts/smoke.test.mjs ./scripts/wiki-connector/cli.test.mjs ./scripts/wiki-connector/client.test.mjs ./scripts/wiki-connector/knowledge.test.mjs ./scripts/wiki-connector/mcp.test.mjs ./scripts/wiki-connector/service.test.mjs",
     "test:watch": "bun test --isolate --watch ./src",
     "typecheck": "bun --bun tsc -b --pretty",
     "doctor": "bun scripts/doctor.mjs",
