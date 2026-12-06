@@ -3,6 +3,45 @@
 ### 2026-12-07 — 개별 첨부 미리보기의 공간 간 파일 일치 노출
 
 독립 재검토에서 다른 공간의 파일 해시를 일치 값으로 바꾸자 현재 공간의 승인 지문과 `SHARED_LIVE_BLOB` 사유가 달라짐을 확인했다. 읽을 수 없는 발행본과 고정 공유도 구체적 사유를 추가했다. 미리보기와 승인 지문은 현재 공간으로 한정하고 구체적 사유는 권한 있는 참조에서만 계산한다. 불명확한 같은 공간의 참조는 기존 일반 사유를 유지한다. 실제 PostgreSQL에서 수정 전 두 경우를 실패로 확인했으며, 호스트의 전역 파일 참조·법적 보류 검사를 별도로 검증한다.
+인계 문서를 갱신하는 첫 명령은 입력 인코딩 오류로 실행되지 않았다. UTF-8 입력을 안전하게 인코딩해 다시 적용하고 인덱스 오류 검사를 통과했다.
+
+### 2026-12-07 — 보존·신원 복구 병합 검증 기록
+
+디렉터리 복구를 결합한 합성 PG17 24개 파일 실행에서 261건이 통과하고 Git 원본 복구 시험 1건이 57P01로 실패했다. 종료 중인 시험 연결에서 오류가 났고 같은 파일을 원래 제한으로 단독 재실행하면 16건이 통과했다. 첫 실패와 원인 미확정 상태를 유지하며, 두 결과를 전체 회귀 통과로 바꾸지 않는다.
+
+웹훅 패치를 최신 Git 출처 수정에 적용하기 전 `git apply --check`가 기존 맥락 차이로 실패해 검증된 두 변경을 수동으로 합쳤다. Git 출처 검증 지문을 확인할 때 존재하지 않는 `inputs.sha256` 경로를 읽어 명령이 실패했고, 실제 `SHA256SUMS`에서 두 제품 입력을 확인했다.
+
+### 2026-12-07 - Anonymous restore denial had a confounding blocked publisher
+
+The prior integrated restore test changed its anonymous-read expectation to UNAUTHENTICATED because the synthetic publisher remained directory-blocked. Independent review found this could not independently demonstrate stale publication policy enforcement. A separate synthetic test now performs publish, source-side revoke, older dump restore and signed policy release with an admissible publisher; its restored old publication stays inaccessible with STALE_VERSION. Guest session and invitation records in the separate integrated restore test are SQL-synthesized, not an actual guest enrollment.
+
+### 2026-12-07 - Incorrect Owner in recovery OIDC test
+
+The initial recovery test released quarantine with an independent reviewer as Owner but then deleted the blocked Owner's synthetic event rows and logged in as that blocked Owner. Independent review found the test did not prove the claimed login. A new assertion first reproduced the principal mismatch. The corrected synthetic provider logs in as the independent reviewer without deleting the blocked Owner's rows, and one database transaction checks the live reviewer group proof, retained blocked stream and both admission decisions. Actual IdP access was not tested.
+
+### 2026-12-07 - Group proof did not check recovered-only subject fences
+
+A verified group proof could be recorded for a synthetic subject whose recovery fence existed but whose directory event row was absent from the old backup. The regression reproduced the successful sync despite an expected denial. The group synchronization path now checks the same admission fence before recording proof or projecting membership. The existing access check also blocked the subject; no production identity was used.
+
+### 2026-12-07 - Directory recovery reauthorization and signing keys
+
+The initial recovery change treated a separately signed positive provider assertion as sufficient to clear a directory fence. Independent review found that the restored stream could not be re-established, preventing later signed disable events; the normal OIDC group synchronization also rejected the recovery-blocked stream. The regression first reproduced the incorrect release. Recovery now refuses this reauthorization and ignores historical exception flags. A second regression reproduced acceptance of the same actual ledger and policy signing key despite differing encryption keys. Recovery now checks a signed key identifier at preview and release. Distinct key values are not evidence of independent custody. Actual identity providers and production data were not used.
+
+### 2026-12-07 - Directory revocation test isolation
+
+The requester and reviewer cases shared a synthetic principal across workspaces in one UUID test database. The first case left its denial record behind, so the second failed before creating its plan. Cleaning only that test's synthetic subject and connection after each case produced two passing independent cases. No user data was used.
+
+### 2026-12-07 - Audience recovery test fixtures
+
+The first synthetic end-to-end test lacked the independent disclosure Owner, the second duplicated a source reader, and the third used that newly allowed reviewer as its purported ACL-widening subject. The fixtures were corrected to use an authorized Owner, idempotent setup, and a separate principal absent from the backup ACL. The final recovery test passed. No user data was used.
+
+### 2026-12-07 — 실행 중 migration 번호 변경
+
+합성 PG17 보존 시험이 실행되는 동안 새 migration 파일 번호를 159에서 다른 작업과 충돌하지 않는 163으로 바꿨다. 실행 중 DB에는 기존 번호의 테이블이 생성된 상태였고 이후 새 번호가 같은 테이블 생성을 다시 시도해 첫 충돌과 후속 fixture 오류 11건이 발생했다. 사용자 데이터는 사용하지 않았다. 실행 전 번호를 확정하고 작업 중인 시험을 중단·수정하지 않는 절차로 바꿨으며, 새 UUID DB에서 원래 시험을 다시 실행한다. 첫 실행을 성공으로 계산하지 않는다. 번호를 고정한 재실행은 81건 전부 통과했다.
+
+### 2026-12-07 — 복구 차단 테이블의 앱 역할 쓰기 권한
+
+새 복구 차단 테이블이 기본 일괄 GRANT에 포함돼 앱 DB 역할이 서명 없이 직접 재인가할 수 있었다. 자체 UUID 합성 역할 시험에서 쓰기 거부 예상이 성공해 실패했다. 역할 적용 SQL에서 앱을 SELECT로 제한하고 수동 비활성화가 서명 우회 없이 동작하도록 제한된 SECURITY DEFINER trigger를 추가했다. 같은 역할 시험은 수정 후 통과했다. 운영 역할이나 실데이터는 변경하지 않았다.
 
 ### 2026-12-07 — PR #65 통합 검사에서 하위 Bun 버전 불일치
 

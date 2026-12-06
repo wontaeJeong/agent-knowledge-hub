@@ -3,6 +3,25 @@
 ## 2026-12-07 · 첨부 정리 미리보기의 참조 범위
 
 LIF-005·VER-012. 미리보기와 검토 지문은 현재 공간의 저장 그래프에 연결하고, 읽기 가능한 버전과 자료의 구체적 의존성만 표시한다. 같은 공간의 비공개 참조는 일반 차단 사유를 사용한다. 실제 파일 제거는 전체 공간의 살아 있는 CAS 참조와 법적 보류를 확인한 뒤 진행한다. PostgreSQL에서 다른 공간의 동일 파일을 추가해도 기존 미리보기와 승인 지문이 일치하며, 논리 정리 후에도 호스트가 공유 파일을 보존하는 것을 검증했다.
+## 2026-12-07 · PR #65 통합 후 추가 경계
+
+LIF-005·LIF-006·VER-012·CORE-009. 정규 등록 영수증과 현재 읽을 수 있는 원본의 독립성이 입증된 과거 첨부는 새 승인으로 정리한다. 실제 슬롯·파일 참조, 불명 영수증과 보류는 계속 막는다. Git 동기화의 검증된 단일 버전은 본문과 원본 SHA·경로·현재 권한을 결속하며, 수정 또는 철회된 다중 버전은 보수적으로 막는다. 웹훅 영수증은 공개된 원본·작업 결속만 사용하며 비공개 열의 값에 따라 차단 사유를 바꾸지 않는다. 행 변경 뒤 기존 승인 지문은 재검토한다. 변경 파일은 server/retention/granular.ts, server/retention/granular.test.ts, server/retention/webhook-probe.test.ts다.
+
+디렉터리 복구 변경과 합친 사본의 기존 PG17 24파일은 261건 통과·1건 실패였고, 실패 파일은 같은 제한으로 단독 재실행해 16건 통과했다. 원인은 미확정이다. 합성 시험에서는 정상 게스트 초안과 공동 방이 무관한 첨부 정리·서명 복구를 차단함을 확인했다. 게스트 초안 수정, 공동 방 수정 및 Git 폐기 원장 불일치 검증은 완료 전이다. 디렉터리 관리 주체의 안전한 스트림 재수립과 실제 IdP·운영 인수도 별도다. 지식 및 에이전트 성능 효과는 평가 계약의 대조 실험 전까지 목표다.
+
+## 2026-12-07 - Independent anonymous publication restore test
+
+A separate synthetic test publishes an anonymous projection, revokes it in the source, restores an earlier dump and applies the signed current policy. The publisher remains independently admissible and an Owner, the old projection still has its published snapshot, and anonymous read is rejected with STALE_VERSION because its current policy binding changed. This establishes a different denial path from the integrated test's blocked publisher. Guest sessions and invitation values in that integrated test are inserted as synthetic SQL fixtures; actual guest enrollment, real provider state and production data were not tested.
+
+## 2026-12-07 - Independent Owner recovery login test correction
+
+The synthetic recovery login test now keeps the blocked Owner's event subject and recovery-blocked connection intact, signs in the independent reviewer Owner using a local synthetic OIDC provider, and checks that reviewer's fresh group proof and both Owner admission decisions in one database transaction. The previous test logged in as the blocked Owner only after deleting those event rows, so it did not prove the stated behavior. No real IdP or production identity was used.
+
+## 2026-12-07 - Directory event recovery review corrections
+
+ACL-007, ACL-013, SEC-009, LIF-006. Independent review found that the earlier positive reauthorization was unsafe: restored directory streams cannot receive later disables, and the normal OIDC group sync rejects their recovery-blocked connections. Reauthorization is now rejected and old `reauthorized=true` flags do not admit the principal. Recovery can release only with a separate admissible Owner; one synthetic fresh OIDC/group-sync path was exercised. This does not prove actual provider availability or that any particular production Owner can log in.
+
+Current v3 recovery ledgers bind a domain-separated signing-key identifier to the verified restore. Current-policy preview and release reject the same actual signing key, including when the encryption keys differ. Different key values alone do not prove independent control. Old ledgers without the identifier must be freshly captured; old backups can be restored using a current complete ledger. Runtime and backup roles have read-only fence access in the synthetic role test. There is no safe product path yet to restore a directory-managed subject or re-establish its event stream. Actual IdP and production role acceptance remain unverified. See [recovery contract](implementation/2026-12-07-directory-recovery.md).
 
 ## 2026-12-07 · PR #65와 선택 원본 지식 순환 통합
 
